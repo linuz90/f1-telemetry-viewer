@@ -636,6 +636,9 @@ const lapTelemetryFixture = (() => {
   ];
   const deploy = (stored: number) => (d: number) =>
     d < 2800 ? stored : Math.max(0, stored - ((d - 2800) / 900) * 1_500_000);
+  // Boost down the back straight, held longer by the lap with more to spend.
+  const boost = (until: number) => (d: number) =>
+    d >= 2800 && d < until ? 3 : 0;
   const variants: [string, string, number, Partial<SyntheticLapOptions>][] = [
     [
       "A",
@@ -646,11 +649,17 @@ const lapTelemetryFixture = (() => {
           corner.apex === 1120 ? { ...corner, brakeFor: 175 } : corner,
         ),
         battery: deploy(750_000),
+        deployMode: boost(3250),
         speedLoss: (d) =>
           d > 3250 && d < 4000 ? Math.min(9, (d - 3250) * 0.03) : 0,
       },
     ],
-    ["B", "LECLERC", 16, { battery: deploy(1_500_000) }],
+    [
+      "B",
+      "LECLERC",
+      16,
+      { battery: deploy(1_500_000), deployMode: boost(3700) },
+    ],
   ];
   const laps = variants.map(([key, driverName, index, options]) => {
     const lap = syntheticLap({ trackLengthM, corners, ...options });

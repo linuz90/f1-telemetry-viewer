@@ -8,13 +8,12 @@ import {
 } from "../../analysis/lapTelemetryAnalysis";
 import { CHART_THEME, ERS_MODE_COLORS } from "../../constants/colors";
 import { LAP_INPUT_GHOST_STORAGE_KEY } from "../../constants/storage";
-import { F1_26_COMPARISON_KEY } from "../../constants/formulas";
 import { cn } from "../../utils/cn";
 import { msToLapTime } from "../../utils/format";
-import { getFormulaComparisonKey } from "../../utils/sessionTypes";
 import { getTrackCorners } from "../../utils/tracks";
 import { readStoredBoolean, writeStoredBoolean } from "../../utils/storage";
 import { FocusToggle } from "../ui/FocusToggle";
+import { ersModeLabel, isF126 } from "./ers";
 import { useHoverDistance, type HoverStore } from "./hoverStore";
 import { PlaybackControls } from "./PlaybackControls";
 import type { LapPlayback } from "./useLapPlayback";
@@ -41,27 +40,6 @@ const TURN_LABEL_RANGE_M = 120;
 function formatElapsed(seconds: number): string {
   const minutes = Math.floor(seconds / 60);
   return `${minutes}:${(seconds - minutes * 60).toFixed(3).padStart(6, "0")}`;
-}
-
-/**
- * `ers.deploy_mode` is the game's UDP enum: 0 None, 1 Medium, 2 Hotlap,
- * 3 the manual burst. 2025 cars call that Overtake; the 2026 Season Pack
- * renamed it Boost, and its new Overtake Mode (unlocked within 1 s of the car
- * ahead) has no value of its own in current exports.
- */
-function ersModeLabel(mode: number, is2026: boolean): string | null {
-  switch (Math.round(mode)) {
-    case 0:
-      return "None";
-    case 1:
-      return "Medium";
-    case 2:
-      return "Hotlap";
-    case 3:
-      return is2026 ? "Boost" : "Overtake";
-    default:
-      return null;
-  }
 }
 
 function turnLabel(
@@ -244,11 +222,7 @@ function InputCard({
   const ersMode =
     ersModeValue === null
       ? null
-      : ersModeLabel(
-          ersModeValue,
-          getFormulaComparisonKey(recording.formula, recording.gameYear) ===
-            F1_26_COMPARISON_KEY,
-        );
+      : ersModeLabel(ersModeValue, isF126(recording));
   // The gauge takes the deploy mode's colour; recordings without the mode
   // channel keep the battery's.
   const ersColor =

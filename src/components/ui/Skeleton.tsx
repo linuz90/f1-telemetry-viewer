@@ -1,9 +1,16 @@
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { cn } from "../../utils/cn";
 
 /** A placeholder block in the shape of content still loading. Callers size
  *  and round it to match the element it stands in for. */
-export function Skeleton({ className }: { className?: string }) {
+export function Skeleton({
+  className,
+  style,
+}: {
+  className?: string;
+  /** For a size that is computed, such as a height a setting controls. */
+  style?: CSSProperties;
+}) {
   return (
     <div
       aria-hidden
@@ -11,6 +18,7 @@ export function Skeleton({ className }: { className?: string }) {
         "rounded-lg bg-tone-800/60 motion-safe:animate-pulse",
         className,
       )}
+      style={style}
     />
   );
 }

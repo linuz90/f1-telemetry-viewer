@@ -54,6 +54,7 @@ import { LapChips } from "./LapChips";
 import { LapComparisonView } from "./LapComparisonView";
 import { LapImportsRow } from "./LapImportsRow";
 import { LapPicker } from "./LapPicker";
+import { LapViewSwitch } from "./LapViewSwitch";
 import { SLOT_NAMES, type SlotLap } from "./types";
 
 export type LapTelemetryScope =
@@ -635,17 +636,20 @@ export function LapTelemetrySection({ scope }: { scope: LapTelemetryScope }) {
   return (
     <SectionShell
       action={
-        analyzerUrl && (
-          <a
-            href={analyzerUrl}
-            target="_blank"
-            rel="noopener"
-            className={buttonVariants({ variant: "secondary", size: "sm" })}
-          >
-            Open in Lap Analyzer
-            <ExternalLink className="size-3.5" />
-          </a>
-        )
+        <span className="flex flex-wrap items-center justify-end gap-2">
+          {preparedLaps && <LapViewSwitch track={family?.track} />}
+          {analyzerUrl && (
+            <a
+              href={analyzerUrl}
+              target="_blank"
+              rel="noopener"
+              className={buttonVariants({ variant: "secondary", size: "sm" })}
+            >
+              Open in Lap Analyzer
+              <ExternalLink className="size-3.5" />
+            </a>
+          )}
+        </span>
       }
     >
       <LapChips

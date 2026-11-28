@@ -85,6 +85,30 @@ function lap(
   );
 }
 
+test("a channel only counts as recorded when the lap's own samples carry it", () => {
+  const withChannels = (tweak: (channels: SyntheticChannels) => void) =>
+    lap("a", {}, {}, tweak);
+  const n = (channels: SyntheticChannels) => channels.lap_distance.length;
+
+  const recorded = withChannels((channels) => {
+    channels["motion.position.x"] = channels.lap_distance.map((d) => d);
+    channels["motion.position.z"] = channels.lap_distance.map(() => 5);
+  });
+  assert.ok(recorded.position);
+  assert.deepEqual(recorded.ersRecorded, { store: true, mode: true });
+
+  // One value before the timing line, where samples are dropped, then
+  // nothing: no position, never a line through the world's origin.
+  const stray = withChannels((channels) => {
+    const blank = Array.from({ length: n(channels) }, () => Number.NaN);
+    channels["motion.position.x"] = [12, ...blank.slice(1)];
+    channels["motion.position.z"] = [34, ...blank.slice(1)];
+    channels["ers.deploy_mode"] = blank;
+  });
+  assert.equal(stray.position, undefined);
+  assert.equal(stray.ersRecorded.mode, false);
+});
+
 function sumOfParts(comparison: ReturnType<typeof compareLaps>): number {
   return (
     comparison.tips.reduce((sum, tip) => sum + tip.timeS, 0) +
@@ -823,7 +847,9 @@ const ownSuzuka = (
   trackLengthM: 5_807,
   playerIndex: 3,
   completeLapCount: 1,
-  drivers: [{ index: 3, name: "RUSSELL", best: { lapNumber: 4, lapTime: lapTimeMs } }],
+  drivers: [
+    { index: 3, name: "RUSSELL", best: { lapNumber: 4, lapTime: lapTimeMs } },
+  ],
 });
 
 test("a friend's imported laps carry their name and never count as yours", () => {

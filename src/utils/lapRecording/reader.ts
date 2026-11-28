@@ -570,6 +570,12 @@ const LAP_CHANNELS: readonly LapChannel[] = [
   "tyre_wear.fr",
   "tyre_wear.rl",
   "tyre_wear.rr",
+  "motion.position.x",
+  "motion.position.z",
+  "surface_type.fl",
+  "surface_type.fr",
+  "surface_type.rl",
+  "surface_type.rr",
 ];
 
 /** Decode one lap's traces from the bytes served by the API or held in memory. */

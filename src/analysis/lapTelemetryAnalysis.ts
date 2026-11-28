@@ -308,10 +308,26 @@ export interface PreparedLap {
   rpm: Float64Array;
   /** Stored battery energy, joules. */
   ersJ: Float64Array;
-  /** Game ERS deploy mode (UDP enum, 0-3); see `ersModeLabel` in LapReadout. */
+  /** Game ERS deploy mode (UDP enum, 0-3); see `ersModeLabel` in lap-telemetry/ers.ts. */
   ersMode: Float64Array;
+  /**
+   * Which ERS sensors the recording had on. A missing one still fills its
+   * array with zeros, which must not be read as an empty store or as None.
+   */
+  ersRecorded: { store: boolean; mode: boolean };
   /** Worst-wheel tyre wear at the line, percent. */
   wearStartPct?: number;
+  /**
+   * The car's position in the game's world frame, metres, when the recording
+   * has it (`motion.position.x/z`, off by default in Pits n' Giggles). The
+   * road in `trackMap.ts` is in the same frame.
+   */
+  position?: { x: Float64Array; z: Float64Array };
+  /**
+   * What the wheels were on, when recorded (`surface_type.*`): 0 all four on
+   * the road, 1 at least one on a kerb, 2 at least one off it.
+   */
+  surface?: Float64Array;
 }
 
 /** First index whose value is at or above `target` in a sorted array. */
@@ -487,6 +503,28 @@ function lapClock(
   return { t, clockDriftS };
 }
 
+/** Share of a lap's samples a channel needs a value on to count as recorded. Judgement. */
+const RECORDED_MIN_SHARE = 0.9;
+
+const SURFACE_CHANNELS = [
+  "surface_type.fl",
+  "surface_type.fr",
+  "surface_type.rl",
+  "surface_type.rr",
+];
+
+/**
+ * The game's surface enum (UDP `surfaceType`) as road, kerb or off: 0 is
+ * tarmac, 1 a rumble strip and 11 a ridged kerb; the rest (concrete, rock,
+ * gravel, mud, sand, grass, water, cobblestone, metal) are off the road.
+ * Asphalt run-off also reports tarmac, so being past the white line is read
+ * from the car's position, not from here.
+ */
+function surfaceClass(type: number): 0 | 1 | 2 {
+  const value = Math.round(type);
+  return value === 0 ? 0 : value === 1 || value === 11 ? 1 : 2;
+}
+
 /**
  * Clean one recorded lap: drop samples before the line, fill NaNs, rebuild
  * the clock (`lapClock`) and pin it to 0 at the line and the official lap
@@ -550,6 +588,30 @@ export function prepareLap(
     .map((name) => channel(name)[0])
     .filter(Number.isFinite);
 
+  // A channel counts as recorded when nearly every sample the lap keeps has a
+  // value. A sensor left on but never fed records only NaN, and filling the
+  // gaps of a mostly empty channel would draw data that was never measured.
+  const recorded = (name: string) => {
+    const source = trace[name];
+    if (!source) return false;
+    let finite = 0;
+    for (const sourceIndex of keep) {
+      if (Number.isFinite(source[sourceIndex])) finite += 1;
+    }
+    return finite >= keep.length * RECORDED_MIN_SHARE;
+  };
+  const position =
+    recorded("motion.position.x") && recorded("motion.position.z")
+      ? { x: channel("motion.position.x"), z: channel("motion.position.z") }
+      : undefined;
+  const wheels = SURFACE_CHANNELS.filter(recorded).map(channel);
+  const surface =
+    wheels.length > 0
+      ? Float64Array.from(wheels[0], (_, i) =>
+          Math.max(...wheels.map((wheel) => surfaceClass(wheel[i]))),
+        )
+      : undefined;
+
   // 5.0.0-beta.2 records the store only as a percentage of its capacity.
   const capacityJ = context.ersMaxCapacityJ ?? DEFAULT_ERS_CAPACITY_J;
   const ersJ = trace["ers.store_energy_j"]
@@ -570,7 +632,13 @@ export function prepareLap(
     rpm: channel("engine_rpm"),
     ersJ,
     ersMode: channel("ers.deploy_mode"),
+    ersRecorded: {
+      store: recorded("ers.store_energy_j") || recorded("ers.store_energy"),
+      mode: recorded("ers.deploy_mode"),
+    },
     wearStartPct: wear.length > 0 ? Math.max(...wear) : undefined,
+    position,
+    surface,
   };
 }
 
@@ -593,6 +661,12 @@ export interface LapSeries {
   channels: Record<LapSeriesChannel, Float32Array>;
   /** Elapsed seconds at each grid point. */
   time: Float32Array;
+  /** See `PreparedLap.ersRecorded`. */
+  ersRecorded: { store: boolean; mode: boolean };
+  /** World position at each grid point; see `PreparedLap.position`. */
+  position?: { x: Float32Array; z: Float32Array };
+  /** Road, kerb or off at each grid point; see `PreparedLap.surface`. */
+  surface?: Float32Array;
 }
 
 export interface LapSeriesSet {
@@ -684,6 +758,12 @@ export function buildLapSeries(laps: readonly PreparedLap[]): LapSeriesSet {
         ersMj,
         ersMode: resample(lap, lap.ersMode, grid, "step"),
       },
+      ersRecorded: lap.ersRecorded,
+      position: lap.position && {
+        x: resample(lap, lap.position.x, grid),
+        z: resample(lap, lap.position.z, grid),
+      },
+      surface: lap.surface && resample(lap, lap.surface, grid, "step"),
     };
   });
   const [reference, ...comparisons] = series;
