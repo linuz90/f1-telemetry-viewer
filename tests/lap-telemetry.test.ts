@@ -107,6 +107,41 @@ test("a channel only counts as recorded when the lap's own samples carry it", ()
   });
   assert.equal(stray.position, undefined);
   assert.equal(stray.ersRecorded.mode, false);
+
+  // Each axis on nine samples in ten, but a different tenth missing from
+  // each: only eight in ten are positions.
+  const unpaired = withChannels((channels) => {
+    channels["motion.position.x"] = channels.lap_distance.map((d, i) =>
+      i % 10 === 3 ? Number.NaN : d,
+    );
+    channels["motion.position.z"] = channels.lap_distance.map((_, i) =>
+      i % 10 === 7 ? Number.NaN : 5,
+    );
+  });
+  assert.equal(unpaired.position, undefined);
+
+  // A joule channel that is there but empty must not hide the percentage.
+  const percentOnly = withChannels((channels) => {
+    channels["ers.store_energy_j"] = channels.lap_distance.map(
+      () => Number.NaN,
+    );
+  });
+  assert.equal(percentOnly.ersRecorded.store, true);
+  assert.ok(percentOnly.ersJ[10] > 1_000_000);
+
+  // Unknown ground between tarmac and grass stays unknown: no kerb is
+  // invented half way between the two codes.
+  const patchy = withChannels((channels) => {
+    const type = channels.lap_distance.map((d) =>
+      d < 1000 ? 0 : d < 1100 ? Number.NaN : 7,
+    );
+    for (const wheel of ["fl", "fr", "rl", "rr"]) {
+      channels[`surface_type.${wheel}`] = type;
+    }
+  });
+  assert.ok(patchy.surface);
+  const classes = new Set(patchy.surface);
+  assert.deepEqual([...classes].sort(), [0, 2]);
 });
 
 function sumOfParts(comparison: ReturnType<typeof compareLaps>): number {

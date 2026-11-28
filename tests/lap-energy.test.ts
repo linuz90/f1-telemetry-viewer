@@ -169,6 +169,15 @@ test("a sensor that was off is not read as an empty store or as None", () => {
     deployDifferences(series.grid, series.laps[0], series.laps[1]),
     [],
   );
+
+  // With both stores recorded there is a ledger, and it says whose mode it knows.
+  a.ersRecorded.store = true;
+  a.ersJ.set(b.ersJ);
+  const ledger = buildEnergyLedger(
+    buildLapSeries([a, b]),
+    compareLaps(a, b).units,
+  );
+  assert.deepEqual(ledger?.modeRecorded, [true, false]);
 });
 
 test("there is no ledger for cars that record no battery", () => {

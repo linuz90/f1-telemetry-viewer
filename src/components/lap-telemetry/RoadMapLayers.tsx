@@ -107,6 +107,41 @@ export const Road = memo(function Road({
   );
 });
 
+/** A stretch of the road lit up, from one lap fraction to another. */
+export function RoadStretch({
+  geometry,
+  from,
+  to,
+}: {
+  geometry: TrackMapGeometry;
+  from: number;
+  to: number;
+}) {
+  const steps = Math.max(4, Math.ceil((to - from) * 600));
+  const leftX: number[] = [];
+  const leftY: number[] = [];
+  const rightX: number[] = [];
+  const rightY: number[] = [];
+  for (let s = 0; s <= steps; s += 1) {
+    const road = roadAt(geometry, from + ((to - from) * s) / steps);
+    leftX.push(road.leftX);
+    leftY.push(road.leftY);
+    rightX.unshift(road.rightX);
+    rightY.unshift(road.rightY);
+  }
+  return (
+    <path
+      d={path([...leftX, ...rightX], [...leftY, ...rightY], true)}
+      className="pointer-events-none fill-tone-300 stroke-tone-300"
+      // The stroke keeps the stretch visible when the road is a hairline.
+      strokeWidth={5}
+      strokeLinejoin="round"
+      vectorEffect="non-scaling-stroke"
+      opacity={0.5}
+    />
+  );
+}
+
 export function StartLine({
   geometry,
   pxPerM,

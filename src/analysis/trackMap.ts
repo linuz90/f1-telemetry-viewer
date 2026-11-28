@@ -88,12 +88,20 @@ export interface TrackMapGeometry {
 /** About 3.5 m between points at the data's gate spacing. */
 const POINTS_PER_GATE = 4;
 /**
- * A recorded position is matched to the road within this many points either
- * side of where its lap distance says it is: about 55 m, more than the game's
- * distance and the gates' fractions should disagree, and too little to reach
- * a hairpin's other leg.
+ * A car off the road is matched within this many points either side of where
+ * its lap distance says it is: about 55 m, more than the game's distance and
+ * the gates' fractions should disagree, and too little to reach a hairpin's
+ * other leg.
  */
 const PROJECT_WINDOW_POINTS = 16;
+/**
+ * A car on the road is looked for much further, about 220 m either way:
+ * being inside a patch is certain wherever the lap distance pointed, short of
+ * the half lap that separates the two roads of a crossover.
+ */
+const ON_ROAD_WINDOW_POINTS = 64;
+/** A point this far past a white line still counts as on the road: a wheel on the paint. */
+const ON_ROAD_TOLERANCE_M = 0.3;
 /** A car this many road widths past a white line is still matched to the road. */
 const ACROSS_REACH = 3;
 
@@ -271,11 +279,15 @@ export function toMapFrame(
  *
  * The road between two neighbouring points is a four-sided patch whose ends
  * are cross-sections. The point is on exactly one cross-section of the patch
- * it is in, and its place along that cross-section is the answer. Patches are
- * tried outward from `fraction`, the point's own lap fraction, so a hairpin's
- * two legs or a straight running beside another are never confused. Measuring
+ * it is in, and its place along that cross-section is the answer; measuring
  * to the nearest centre-line point instead reads metres wrong in tight
  * corners, where cross-sections fan out.
+ *
+ * Patches are tried outward from `fraction`, the point's own lap fraction. A
+ * patch the point is inside settles it, however far the lap distance was
+ * out. A point on no patch is off the road: it is measured from the patch
+ * whose white line it is least far past, among those near its lap distance,
+ * so a car in the gravel is never handed to a hairpin's other leg.
  */
 export function acrossRoad(
   geometry: TrackMapGeometry,
@@ -285,7 +297,9 @@ export function acrossRoad(
 ): { across: number; widthM: number } {
   const { count } = geometry;
   const [centre, along] = locate(geometry, fraction);
-  for (let step = 0; step <= PROJECT_WINDOW_POINTS; step += 1) {
+  let offRoad: { across: number; widthM: number } | null = null;
+  let leastPastM = Infinity;
+  for (let step = 0; step <= ON_ROAD_WINDOW_POINTS; step += 1) {
     for (const offset of step === 0 ? [0] : [step, -step]) {
       const hit = onCrossSection(
         geometry,
@@ -293,12 +307,18 @@ export function acrossRoad(
         x,
         y,
       );
-      if (hit) return hit;
+      if (!hit) continue;
+      const pastM = (Math.abs(hit.across - 0.5) - 0.5) * hit.widthM;
+      if (pastM <= ON_ROAD_TOLERANCE_M) return hit;
+      if (step <= PROJECT_WINDOW_POINTS && pastM < leastPastM) {
+        leastPastM = pastM;
+        offRoad = hit;
+      }
     }
   }
-  // Far off the road, or the lap distance and the road disagree by more than
-  // the window: measure along the cross-section at the lap distance itself.
-  return measureAcross(geometry, centre, along, x, y);
+  // Further off than any nearby patch reaches: measure along the
+  // cross-section at the lap distance itself.
+  return offRoad ?? measureAcross(geometry, centre, along, x, y);
 }
 
 /** The point's place on cross-section `u` (0 to 1) of the patch starting at point `i`. */

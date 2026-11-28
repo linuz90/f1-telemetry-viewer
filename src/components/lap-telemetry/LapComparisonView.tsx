@@ -79,6 +79,10 @@ export function LapComparisonView({
   const [selectedTipId, setSelectedTipId] = useState<string | null>(null);
   // Hovering a row lights up its stretch on the map, and the other way round.
   const [hoveredTipId, setHoveredTipId] = useState<string | null>(null);
+  const [hoveredStretch, setHoveredStretch] = useState<{
+    from: number;
+    to: number;
+  } | null>(null);
   // A battery ledger row picked where no tip exists to carry the selection.
   const [selectedStretch, setSelectedStretch] = useState<{
     unitIndex: number;
@@ -219,6 +223,7 @@ export function LapComparisonView({
     : DEFAULT_PANE_VISIBILITY;
   const panes = availablePanes.filter((id) => visibility[id]);
   const selectedTip = comparison?.tips.find((tip) => tip.id === selectedTipId);
+  const hoveredTip = comparison?.tips.find((tip) => tip.id === hoveredTipId);
   const highlight = useMemo(
     () =>
       selectedTip ? { from: selectedTip.from, to: selectedTip.to } : undefined,
@@ -359,6 +364,11 @@ export function LapComparisonView({
       slots,
       lines,
       tips: comparison?.tips ?? [],
+      // A hovered ledger row lights its own stretch, since many rows have no
+      // tip; a hovered tip lights the tip's.
+      highlight:
+        hoveredStretch ??
+        (hoveredTip ? { from: hoveredTip.from, to: hoveredTip.to } : null),
       activeTipId: hoveredTipId ?? selectedTipId,
       onSelectTip: (tip: LapTip | null) =>
         selectTip(tip?.id === selectedTipId ? null : tip),
@@ -391,12 +401,13 @@ export function LapComparisonView({
           selectedUnitIndex={
             selectedTip?.unitIndex ?? selectedStretch?.unitIndex ?? null
           }
-          onHoverRow={(row) =>
+          onHoverRow={(row) => {
             setHoveredTipId(
               comparison.tips.find((tip) => tip.unitIndex === row?.unitIndex)
                 ?.id ?? null,
-            )
-          }
+            );
+            setHoveredStretch(row && { from: row.from, to: row.to });
+          }}
           onSelectRow={(row) => {
             const tip =
               row && comparison.tips.find((t) => t.unitIndex === row.unitIndex);

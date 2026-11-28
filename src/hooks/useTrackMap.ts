@@ -4,14 +4,16 @@ import { trackMapQueryOptions } from "../queries/trackMaps";
 
 /**
  * A layout's road and furniture: undefined while it loads (or without a
- * track), null when the game data has none for this layout.
+ * track), null when the game data has none for this layout or it failed to
+ * load.
  */
 export function useTrackMap(
   track: string | undefined,
 ): TrackMapGeometry | null | undefined {
-  const { data } = useQuery({
+  const { data, isError } = useQuery({
     ...trackMapQueryOptions(track ?? ""),
     enabled: !!track,
   });
-  return data;
+  // A road that failed to load is a layout without one, not one still loading.
+  return isError ? null : data;
 }

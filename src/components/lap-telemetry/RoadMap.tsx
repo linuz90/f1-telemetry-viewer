@@ -31,6 +31,7 @@ import {
   Furniture,
   LapLines,
   Road,
+  RoadStretch,
   StartLine,
   TipStretches,
   type Drawn,
@@ -122,6 +123,8 @@ export interface RoadMapProps {
   /** One per series lap, in the same order. */
   lines: readonly LapLine[];
   tips: readonly LapTip[];
+  /** A stretch to light up on the road, whatever the layer: a hovered row. */
+  highlight?: { from: number; to: number } | null;
   activeTipId: string | null;
   onSelectTip: (tip: LapTip | null) => void;
   onHoverTip: (tip: LapTip | null) => void;
@@ -152,6 +155,7 @@ export function RoadMap({
   slots,
   lines,
   tips,
+  highlight,
   activeTipId,
   onSelectTip,
   onHoverTip,
@@ -336,6 +340,8 @@ export function RoadMap({
     drag.current = { x: event.clientX, y: event.clientY, moved: false };
   };
   const onPointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
+    // A press released outside the map never reported its release here.
+    if (drag.current && !(event.buttons & 1)) drag.current = null;
     const start = drag.current;
     if (start && interactive) {
       const dx = event.clientX - start.x;
@@ -364,6 +370,8 @@ export function RoadMap({
     if (distance !== null) hoverStore.seek(distance);
   };
 
+  const cursorPath = useRef<{ x: Float32Array; y: Float32Array }>(centre);
+
   // Follow keeps lap A's cursor in the middle of a zoomed view. Subscribed
   // here rather than read with a hook, so the map only re-renders on every
   // cursor move while it is actually following.
@@ -373,9 +381,11 @@ export function RoadMap({
       const distance = hoverStore.get();
       if (distance === null) return;
       const current = viewRef.current;
+      // The path lap A's dot is drawn on, which at close zoom is its own line.
+      const path = cursorPath.current;
       setView([
-        valueAt(grid, centre.x, distance) - current[2] / 2,
-        valueAt(grid, centre.y, distance) - current[3] / 2,
+        valueAt(grid, path.x, distance) - current[2] / 2,
+        valueAt(grid, path.y, distance) - current[3] / 2,
         current[2],
         current[3],
       ]);
@@ -383,7 +393,7 @@ export function RoadMap({
     // A cursor already parked is followed at once, not on its next move.
     centreOnCursor();
     return hoverStore.subscribe(centreOnCursor);
-  }, [follow, hoverStore, centre, grid]);
+  }, [follow, hoverStore, grid]);
 
   // Laps as drawn at this zoom: on their recorded line, or as a lane.
   const zoomedIn =
@@ -417,6 +427,8 @@ export function RoadMap({
     [series.laps, lines, zoomedIn, laneKey, centre],
   );
 
+  cursorPath.current = layer === "time" ? centre : (drawn[0] ?? centre);
+
   const speedRange = useMemo<[number, number]>(() => {
     let lo = Infinity;
     let hi = -Infinity;
@@ -429,9 +441,11 @@ export function RoadMap({
     return [lo, hi];
   }, [series.laps]);
 
+  // Only modes a lap recorded, which are the ones the map draws.
   const usedModes = useMemo(() => {
-    const modes = new Set<number>([0]);
+    const modes = new Set<number>();
     for (const lap of series.laps) {
+      if (!lap.ersRecorded.mode) continue;
       for (const mode of lap.channels.ersMode) modes.add(Math.round(mode));
     }
     return modes;
@@ -486,6 +500,9 @@ export function RoadMap({
             onPointerUp={onPointerUp}
             onPointerCancel={() => (drag.current = null)}
             onPointerLeave={() => {
+              // An uncaptured press that leaves is over; a captured pan keeps
+              // reporting here until it is released.
+              if (drag.current && !drag.current.moved) drag.current = null;
               if (!drag.current) hoverStore.set(null);
             }}
             onDoubleClick={(event) => {
@@ -505,6 +522,14 @@ export function RoadMap({
                   upright={rotationDeg}
                   // Tip pills already name the corners that matter on the time layer.
                   corners={layer !== "time"}
+                />
+              )}
+              {/* On the time layer a hovered tip is already lit as its own stretch. */}
+              {highlight && !(layer === "time" && activeTipId) && (
+                <RoadStretch
+                  geometry={geometry}
+                  from={highlight.from / trackLengthM}
+                  to={highlight.to / trackLengthM}
                 />
               )}
               <StartLine geometry={geometry} pxPerM={pxPerM} />

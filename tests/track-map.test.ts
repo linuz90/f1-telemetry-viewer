@@ -258,27 +258,24 @@ test("every bundled layout is a closed road with its left line on the driver's l
       assert.ok(corner.startM >= 0 && corner.endM <= data.trackLengthM, file);
     }
 
-    // The road's own lines read as its edges everywhere, hairpins included,
-    // even when the lap distance is 10 m out.
-    const slip = 10 / data.trackLengthM;
-    for (let i = 0; i < geometry.count; i += 1) {
-      for (const hint of [geometry.frac[i], geometry.frac[i] + slip]) {
-        const left = acrossRoad(
-          geometry,
-          geometry.leftX[i],
-          geometry.leftY[i],
-          hint,
-        ).across;
-        const right = acrossRoad(
-          geometry,
-          geometry.rightX[i],
-          geometry.rightY[i],
-          hint,
-        ).across;
-        assert.ok(
-          Math.abs(left) < 0.02 && Math.abs(right - 1) < 0.02,
-          `${file} point ${i}: left line read ${left.toFixed(3)}, right ${right.toFixed(3)}`,
-        );
+    // Any point of the road reads as where it is, hairpins included, even
+    // when the lap distance that came with it is tens of metres out.
+    for (let i = 0; i < geometry.count; i += 2) {
+      for (const slipM of [0, 18, -18, 60, -60]) {
+        for (const across of [0, 0.05, 0.5, 0.95, 1]) {
+          const read = acrossRoad(
+            geometry,
+            geometry.leftX[i] +
+              (geometry.rightX[i] - geometry.leftX[i]) * across,
+            geometry.leftY[i] +
+              (geometry.rightY[i] - geometry.leftY[i]) * across,
+            geometry.frac[i] + slipM / data.trackLengthM,
+          ).across;
+          assert.ok(
+            Math.abs(read - across) < 0.02,
+            `${file} point ${i}, ${slipM} m out: ${across} across read ${read.toFixed(3)}`,
+          );
+        }
       }
     }
   }

@@ -29,6 +29,11 @@ interface PanelState {
 
 const DEFAULT_STATE: PanelState = { open: false, right: 16, bottom: 16 };
 const PANEL_WIDTH = 304;
+/** About what the collapsed pill takes, for keeping it on screen. */
+const PILL_WIDTH = 88;
+const PILL_HEIGHT = 32;
+/** The panel's height cap in px; keep in step with its `max-h` class (42rem). */
+const PANEL_MAX_HEIGHT = 672;
 
 function readPanelState(): PanelState {
   try {
@@ -75,38 +80,50 @@ export default function LabPanel() {
     writeStoredString(LAB_PANEL_STORAGE_KEY, JSON.stringify(state));
   }, [state]);
 
+  const [viewport, setViewport] = useState(() => ({
+    width: window.innerWidth,
+    height: window.innerHeight,
+  }));
+  useEffect(() => {
+    const onResize = () =>
+      setViewport({ width: window.innerWidth, height: window.innerHeight });
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
   const onDragStart = (event: PointerEvent<HTMLElement>) => {
     if (event.button !== 0 || (event.target as HTMLElement).closest("button"))
       return;
     event.currentTarget.setPointerCapture(event.pointerId);
-    drag.current = {
-      x: event.clientX,
-      y: event.clientY,
-      right: state.right,
-      bottom: state.bottom,
-    };
+    drag.current = { x: event.clientX, y: event.clientY, right, bottom };
   };
   const onDragMove = (event: PointerEvent<HTMLElement>) => {
     const start = drag.current;
     if (!start) return;
-    // Kept on screen, so a panel dragged off the edge can always be grabbed.
-    const clamp = (value: number, max: number) =>
-      Math.min(Math.max(8, value), Math.max(8, max));
     setState((current) => ({
       ...current,
-      right: clamp(
-        start.right - (event.clientX - start.x),
-        window.innerWidth - PANEL_WIDTH - 8,
-      ),
-      bottom: clamp(
-        start.bottom - (event.clientY - start.y),
-        window.innerHeight - 80,
-      ),
+      right: start.right - (event.clientX - start.x),
+      bottom: start.bottom - (event.clientY - start.y),
     }));
   };
   const onDragEnd = () => {
     drag.current = null;
   };
+
+  // Kept on screen at render, so a panel parked near an edge of a wide
+  // window can still be grabbed after the window shrinks.
+  const fit = (value: number, room: number) =>
+    Math.min(Math.max(8, value), Math.max(8, room));
+  const right = fit(
+    state.right,
+    viewport.width - (state.open ? PANEL_WIDTH : PILL_WIDTH) - 8,
+  );
+  // The open panel always fills its height cap, and its header, the drag
+  // handle, is at the top: leave room for all of it.
+  const height = state.open
+    ? Math.min(PANEL_MAX_HEIGHT, viewport.height - 32)
+    : PILL_HEIGHT;
+  const bottom = fit(state.bottom, viewport.height - height - 8);
 
   if (!state.open) {
     return (
@@ -117,7 +134,7 @@ export default function LabPanel() {
           floatingSurface,
           "fixed z-50 flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-tone-300 transition-colors hover:text-tone-50",
         )}
-        style={{ right: state.right, bottom: state.bottom }}
+        style={{ right, bottom }}
         title="Lab: try the UI choices still being tuned"
       >
         <FlaskConical className="size-3.5" />
@@ -138,7 +155,7 @@ export default function LabPanel() {
         floatingSurface,
         "fixed z-50 flex max-h-[min(42rem,calc(100dvh-2rem))] flex-col rounded-2xl",
       )}
-      style={{ right: state.right, bottom: state.bottom, width: PANEL_WIDTH }}
+      style={{ right, bottom, width: PANEL_WIDTH }}
     >
       <header
         className="flex cursor-grab touch-none items-center justify-between gap-2 border-b border-tone-800 px-3.5 py-2.5 select-none active:cursor-grabbing"

@@ -26,7 +26,13 @@ function signedS(value: number): string {
 }
 
 /** Metres in the strongest mode the lap used on the stretch: "Boost 434 m". */
-function modeMetres(row: EnergyLedgerRow, lap: 0 | 1, is2026: boolean) {
+function modeMetres(
+  row: EnergyLedgerRow,
+  lap: 0 | 1,
+  is2026: boolean,
+  recorded: boolean,
+) {
+  if (!recorded) return "mode not recorded";
   const { modeM } = row.laps[lap];
   for (const mode of [3, 2, 1] as const) {
     if (modeM[mode] >= 1)
@@ -182,7 +188,7 @@ export function EnergyLedger({
                             <span
                               key={slot.key}
                               className="flex items-center gap-2"
-                              title={`${slot.label}: ${modeMetres(row, index as 0 | 1, is2026)}`}
+                              title={`${slot.label}: ${modeMetres(row, index as 0 | 1, is2026, ledger.modeRecorded[index])}`}
                             >
                               <span className="h-1.5 min-w-0 flex-1 rounded-full bg-tone-800/80">
                                 <span
@@ -208,7 +214,12 @@ export function EnergyLedger({
                               {slot.slot}
                             </span>{" "}
                             {mj(row.laps[index].deployedMj)} MJ ·{" "}
-                            {modeMetres(row, index as 0 | 1, is2026)}
+                            {modeMetres(
+                              row,
+                              index as 0 | 1,
+                              is2026,
+                              ledger.modeRecorded[index],
+                            )}
                           </span>
                         ))}
                       </span>

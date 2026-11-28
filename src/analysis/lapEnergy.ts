@@ -143,6 +143,8 @@ export interface LedgerTotals extends LedgerLap {
 export interface EnergyLedger {
   rows: EnergyLedgerRow[];
   totals: [LedgerTotals, LedgerTotals];
+  /** Whether each lap recorded its deploy mode; without it `modeM` says nothing. */
+  modeRecorded: [boolean, boolean];
 }
 
 function capitalize(text: string): string {
@@ -219,5 +221,9 @@ export function buildEnergyLedger(
     startMj: lap.channels.ersMj[0],
     endMj: lap.channels.ersMj[last],
   });
-  return { rows, totals: [total(a), total(b)] };
+  return {
+    rows,
+    totals: [total(a), total(b)],
+    modeRecorded: [a.ersRecorded.mode, b.ersRecorded.mode],
+  };
 }

@@ -521,6 +521,7 @@ const SURFACE_CHANNELS = [
  * from the car's position, not from here.
  */
 function surfaceClass(type: number): 0 | 1 | 2 {
+  if (!Number.isFinite(type)) return 0;
   const value = Math.round(type);
   return value === 0 ? 0 : value === 1 || value === 11 ? 1 : 2;
 }
@@ -560,12 +561,16 @@ export function prepareLap(
     d[i + 1] = rawDistance[sourceIndex];
   });
 
-  const channel = (name: string): Float64Array => {
+  const channel = (
+    name: string,
+    /** Samples to treat as missing whatever the channel holds there. */
+    usable?: (sourceIndex: number) => boolean,
+  ): Float64Array => {
     const source = trace[name];
     const out = new Float64Array(n).fill(Number.NaN);
     if (source) {
       keep.forEach((sourceIndex, i) => {
-        out[i + 1] = source[sourceIndex];
+        if (!usable || usable(sourceIndex)) out[i + 1] = source[sourceIndex];
       });
     }
     fillGaps(out);
@@ -600,21 +605,39 @@ export function prepareLap(
     }
     return finite >= keep.length * RECORDED_MIN_SHARE;
   };
+  // A position is both axes at once: a sample missing one has neither, so a
+  // gap is filled on x and z together and never mixes a real x with a guess.
+  const positionX = trace["motion.position.x"];
+  const positionZ = trace["motion.position.z"];
+  const hasPosition = (sourceIndex: number) =>
+    Number.isFinite(positionX?.[sourceIndex]) &&
+    Number.isFinite(positionZ?.[sourceIndex]);
   const position =
-    recorded("motion.position.x") && recorded("motion.position.z")
-      ? { x: channel("motion.position.x"), z: channel("motion.position.z") }
+    keep.filter(hasPosition).length >= keep.length * RECORDED_MIN_SHARE
+      ? {
+          x: channel("motion.position.x", hasPosition),
+          z: channel("motion.position.z", hasPosition),
+        }
       : undefined;
-  const wheels = SURFACE_CHANNELS.filter(recorded).map(channel);
-  const surface =
-    wheels.length > 0
-      ? Float64Array.from(wheels[0], (_, i) =>
-          Math.max(...wheels.map((wheel) => surfaceClass(wheel[i]))),
-        )
-      : undefined;
+  // Surface types are categories: a missing sample is unknown, drawn as
+  // road, never a value interpolated between two kinds of ground.
+  const wheels = SURFACE_CHANNELS.filter(recorded).map((name) => trace[name]!);
+  let surface: Float64Array | undefined;
+  if (wheels.length > 0) {
+    surface = new Float64Array(n);
+    keep.forEach((sourceIndex, i) => {
+      surface![i + 1] = Math.max(
+        ...wheels.map((wheel) => surfaceClass(wheel[sourceIndex])),
+      );
+    });
+    surface[0] = surface[1];
+    surface[n - 1] = surface[n - 2];
+  }
 
   // 5.0.0-beta.2 records the store only as a percentage of its capacity.
   const capacityJ = context.ersMaxCapacityJ ?? DEFAULT_ERS_CAPACITY_J;
-  const ersJ = trace["ers.store_energy_j"]
+  const storeInJoules = recorded("ers.store_energy_j");
+  const ersJ = storeInJoules
     ? channel("ers.store_energy_j")
     : channel("ers.store_energy").map((percent) => (percent / 100) * capacityJ);
 
@@ -633,7 +656,7 @@ export function prepareLap(
     ersJ,
     ersMode: channel("ers.deploy_mode"),
     ersRecorded: {
-      store: recorded("ers.store_energy_j") || recorded("ers.store_energy"),
+      store: storeInJoules || recorded("ers.store_energy"),
       mode: recorded("ers.deploy_mode"),
     },
     wearStartPct: wear.length > 0 ? Math.max(...wear) : undefined,
@@ -2176,24 +2199,27 @@ function compareContext(
       tone: sameTyres ? "same" : "differs",
     });
   }
-  const startA = a.ersJ[0];
-  const startB = b.ersJ[0];
-  const endA = a.ersJ[a.ersJ.length - 1];
-  const endB = b.ersJ[b.ersJ.length - 1];
-  const startDiff = startA - startB;
-  const usedDiff = startA - endA - (startB - endB);
-  const sameBattery =
-    Math.abs(startDiff) <= BATTERY_SAME_J &&
-    Math.abs(usedDiff) <= BATTERY_SAME_J;
-  items.push({
-    id: "battery",
-    label: sameBattery
-      ? `Same battery (${fmtMj(startA)} → ${fmtMj(endA)})`
-      : Math.abs(usedDiff) > BATTERY_SAME_J
-        ? `${voice.subject} used ${fmtMj(usedDiff)} ${usedDiff > 0 ? "more" : "less"} battery`
-        : `${voice.subject} started with ${fmtMj(startDiff)} ${startDiff > 0 ? "more" : "less"} battery`,
-    tone: sameBattery ? "same" : "differs",
-  });
+  // A store that was not recorded reads as zero, which is not "the same".
+  if (a.ersRecorded.store && b.ersRecorded.store) {
+    const startA = a.ersJ[0];
+    const startB = b.ersJ[0];
+    const endA = a.ersJ[a.ersJ.length - 1];
+    const endB = b.ersJ[b.ersJ.length - 1];
+    const startDiff = startA - startB;
+    const usedDiff = startA - endA - (startB - endB);
+    const sameBattery =
+      Math.abs(startDiff) <= BATTERY_SAME_J &&
+      Math.abs(usedDiff) <= BATTERY_SAME_J;
+    items.push({
+      id: "battery",
+      label: sameBattery
+        ? `Same battery (${fmtMj(startA)} → ${fmtMj(endA)})`
+        : Math.abs(usedDiff) > BATTERY_SAME_J
+          ? `${voice.subject} used ${fmtMj(usedDiff)} ${usedDiff > 0 ? "more" : "less"} battery`
+          : `${voice.subject} started with ${fmtMj(startDiff)} ${startDiff > 0 ? "more" : "less"} battery`,
+      tone: sameBattery ? "same" : "differs",
+    });
+  }
   if (ca.weather && cb.weather) {
     items.push(
       ca.weather === cb.weather

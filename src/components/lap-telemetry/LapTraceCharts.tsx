@@ -194,6 +194,8 @@ const TracePane = memo(function TracePane({
           path: linePath(series.grid, gap.gapS, range, x, y, plotWidth),
         }))
       : series.laps
+          // A lap without the battery sensor has no store to draw, not a flat zero.
+          .filter((lap) => id !== "ers" || lap.ersRecorded.store)
           .map((lap) => ({
             key: lap.key,
             color:

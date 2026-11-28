@@ -153,7 +153,9 @@ export function layerLegend(
         ...deployModeLegend(is2026)
           .filter(({ mode }) => usedModes.has(mode))
           .map(({ label, color }) => ({ label, color })),
-        { label: "None", color: DEPLOY_COLORS[0] },
+        ...(usedModes.has(0)
+          ? [{ label: "None", color: DEPLOY_COLORS[0] }]
+          : []),
       ];
     case "speed":
       return [

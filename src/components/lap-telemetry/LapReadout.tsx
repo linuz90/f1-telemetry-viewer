@@ -216,8 +216,12 @@ function InputCard({
   const steering = read(channels?.steering);
   const gear = readStep(channels?.gear);
   const speed = read(channels?.speed);
-  const battery = read(channels?.ersMj);
-  const ersModeValue = readStep(channels?.ersMode);
+  // A sensor that was off fills with zeros; show a dash, not an empty store
+  // or mode None.
+  const battery = lap?.ersRecorded.store ? read(channels?.ersMj) : null;
+  const ersModeValue = lap?.ersRecorded.mode
+    ? readStep(channels?.ersMode)
+    : null;
   const recording = slot.candidate.recording;
   const ersMode =
     ersModeValue === null
@@ -349,7 +353,9 @@ function InputCard({
               }
               wide
               value={battery}
-              ghostValue={read(ghostChannels?.ersMj)}
+              ghostValue={
+                ghost?.ersRecorded.store ? read(ghostChannels?.ersMj) : null
+              }
               max={BATTERY_MAX_MJ}
               color={ersColor}
               title={battery === null ? undefined : `${battery.toFixed(2)} MJ`}

@@ -15,6 +15,7 @@
  * (short, reverse, Madring) take their base layout's turn, or none.
  */
 import {
+  existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -77,7 +78,9 @@ interface SegmentsFile {
   })[];
 }
 
-const source = process.argv[2] ?? process.env.PNG_REPO;
+const source =
+  process.argv.slice(2).find((arg) => !arg.startsWith("--")) ??
+  process.env.PNG_REPO;
 if (!source) {
   console.error(
     "Usage: pnpm generate-track-maps <path to a pits-n-giggles checkout>",
@@ -393,6 +396,24 @@ for (const { id, segments, gates } of layouts) {
     json: `${JSON.stringify(data)}\n`,
     summary: `${id}: ${n} gates, ${data.corners.length} corners, turned ${((turn.rotation * 180) / Math.PI).toFixed(0)}°${turns.has(id) ? "" : " (no reference lap)"}`,
   });
+}
+
+const ids = outputs.map((output) => output.id);
+const repeated = ids.filter((id, index) => ids.indexOf(id) !== index);
+if (repeated.length > 0) {
+  throw new Error(`Two layouts resolve to the same id: ${repeated.join(", ")}`);
+}
+// A partial source must not quietly shrink the bundle to what it happens to hold.
+const dropped = existsSync(outDir)
+  ? readdirSync(outDir)
+      .filter((file) => file.endsWith(".json"))
+      .map((file) => file.replace(/\.json$/, ""))
+      .filter((id) => !ids.includes(id))
+  : [];
+if (dropped.length > 0 && !process.argv.includes("--prune")) {
+  throw new Error(
+    `This source has no data for ${dropped.join(", ")}, which the app bundles now. Pass --prune to drop them.`,
+  );
 }
 
 rmSync(outDir, { recursive: true, force: true });
