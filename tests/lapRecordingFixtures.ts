@@ -35,6 +35,12 @@ export interface FixtureLap {
   valid?: boolean | number;
   isGood?: boolean;
   channels: FixtureChannels;
+  /** Coverage written into laps.json, as 5.0.0-beta.3 and later do. */
+  stored?: {
+    startM: number | null;
+    endM: number | null;
+    maxGapM: number | null;
+  };
 }
 
 export interface FixtureDriver {
@@ -92,6 +98,11 @@ export async function buildPngt(options: {
           pit_out_lap: false,
           num_points: lap.channels.lap_distance?.length ?? 0,
           is_good: lap.isGood ?? true,
+          ...(lap.stored && {
+            start_distance_m: lap.stored.startM,
+            end_distance_m: lap.stored.endM,
+            max_gap_m: lap.stored.maxGapM,
+          }),
         })),
       }),
     );

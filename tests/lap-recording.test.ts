@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -87,6 +94,161 @@ test("completeness comes from distance coverage, never the exporter's is_good", 
       [5, false, "not recorded past the line"],
     ],
   );
+});
+
+test("coverage the exporter stored in laps.json stands in for decoding the trace", async () => {
+  // The stored values disagree with the trace on purpose: only a reader that
+  // skips the decode judges lap 1 complete.
+  const midLapTrace = withDistance(range(2000, TRACK_LENGTH - 1, 2));
+  const bytes = await buildPngt({
+    drivers: [
+      {
+        index: 0,
+        name: "OCON",
+        laps: [
+          {
+            lapNumber: 1,
+            lapTimeMs: fullLap.lapTimeMs,
+            channels: midLapTrace,
+            stored: { startM: 1, endM: TRACK_LENGTH - 2, maxGapM: 2 },
+          },
+          {
+            lapNumber: 2,
+            lapTimeMs: fullLap.lapTimeMs,
+            channels: midLapTrace,
+            stored: { startM: null, endM: null, maxGapM: null },
+          },
+          // A pre-beta.3 lap in the same file is still measured from its trace.
+          {
+            lapNumber: 3,
+            lapTimeMs: fullLap.lapTimeMs,
+            channels: midLapTrace,
+          },
+        ],
+      },
+    ],
+  });
+  const { manifest } = await openLapRecording(bytes, {
+    fileName: "Short_Qualifying_Melbourne_2026_11_15_10_52_44.pngt",
+    pairing: { sessionSlug: "x", trackLengthM: TRACK_LENGTH },
+  });
+  assert.deepEqual(
+    manifest.drivers[0].laps.map((lap) => [
+      lap.lapNumber,
+      lap.complete,
+      lap.incompleteReason,
+    ]),
+    [
+      [1, true, undefined],
+      [2, false, "not recorded past the line"],
+      [3, false, "last 2000 m only"],
+    ],
+  );
+});
+
+test("a restarted index reuses persisted recordings and re-reads changed ones", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "lap-recording-index-"));
+  const cache = await mkdtemp(path.join(tmpdir(), "lap-recording-cache-"));
+  t.after(() =>
+    Promise.all([
+      rm(root, { recursive: true, force: true }),
+      rm(cache, { recursive: true, force: true }),
+    ]),
+  );
+  const file = path.join(
+    root,
+    "2026_11_15",
+    "Race_Miami_2026_11_15_11_24_56.pngt",
+  );
+  await mkdir(path.dirname(file), { recursive: true });
+  const lap = (lapNumber: number) => ({
+    lapNumber,
+    lapTimeMs: fullLap.lapTimeMs + lapNumber,
+    channels: fullLap.channels,
+  });
+  await writeFile(
+    file,
+    await buildPngt({
+      sessionType: "Race",
+      drivers: [{ index: 0, name: "OCON", laps: [lap(2)] }],
+    }),
+  );
+
+  const parses: string[] = [];
+  const open = () =>
+    createLapRecordingIndex({
+      telemetryDir: root,
+      indexFile: path.join(cache, "lap-index.json"),
+      logger: { info: (line: string) => parses.push(line), warn() {} },
+    });
+
+  const first = await open().list();
+  assert.equal(first[0].completeLapCount, 1);
+  assert.equal(parses.length, 1);
+
+  // A new process: everything comes from the persisted index.
+  assert.deepEqual(await open().list(), first);
+  assert.equal(parses.length, 1);
+
+  // The exporter rewrote the file with another lap.
+  await writeFile(
+    file,
+    await buildPngt({
+      sessionType: "Race",
+      drivers: [{ index: 0, name: "OCON", laps: [lap(2), lap(3)] }],
+    }),
+  );
+  const [changed] = await open().list();
+  assert.equal(changed.completeLapCount, 2);
+  assert.match(parses[1], /parsed=1/);
+
+  // A cache entry that no longer summarizes is rebuilt, not served or thrown.
+  const indexFile = path.join(cache, "lap-index.json");
+  const persisted = JSON.parse(await readFile(indexFile, "utf8"));
+  delete persisted.entries[0][1].manifest.drivers[0].laps;
+  await writeFile(indexFile, JSON.stringify(persisted));
+  const [rebuilt] = await open().list();
+  assert.equal(rebuilt.completeLapCount, 2);
+});
+
+test("a session JSON that could not be read is paired once it can, across restarts", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "lap-recording-index-"));
+  const cache = await mkdtemp(path.join(tmpdir(), "lap-recording-cache-"));
+  t.after(() =>
+    Promise.all([
+      rm(root, { recursive: true, force: true }),
+      rm(cache, { recursive: true, force: true }),
+    ]),
+  );
+  const day = path.join(root, "2026_11_15");
+  await mkdir(day, { recursive: true });
+  await writeFile(
+    path.join(day, "Race_Miami_2026_11_15_11_24_56.pngt"),
+    await buildPngt({
+      sessionType: "Race",
+      drivers: [{ index: 0, name: "OCON", laps: [] }],
+    }),
+  );
+  const json = path.join(day, "Race_Miami_2026_11_15_11_24_56.json");
+  await writeFile(
+    json,
+    JSON.stringify({
+      "session-info": { "track-length": TRACK_LENGTH },
+      "classification-data": [{ index: 0, "is-player": true }],
+    }),
+  );
+  const open = () =>
+    createLapRecordingIndex({
+      telemetryDir: root,
+      indexFile: path.join(cache, "lap-index.json"),
+      logger: { info() {}, warn() {} },
+    });
+
+  // Permissions change neither size nor mtime, so only a retry can recover.
+  await chmod(json, 0o000);
+  assert.equal((await open().list())[0].playerIndex, undefined);
+  await chmod(json, 0o644);
+  assert.equal((await open().list())[0].playerIndex, 0);
 });
 
 test("recordings keep the 64-bit session UID and reject unknown format versions", async () => {
@@ -287,8 +449,11 @@ test("the API lists, describes and serves recorded laps from a telemetry folder"
       "classification-data": [{ index: 21, "is-player": true }],
     }),
   );
+  const cache = await mkdtemp(path.join(tmpdir(), "lap-recording-cache-"));
+  t.after(() => rm(cache, { recursive: true, force: true }));
   const index = createLapRecordingIndex({
     telemetryDir: root,
+    indexFile: path.join(cache, "lap-index.json"),
     logger: { info() {}, warn() {} },
   });
 

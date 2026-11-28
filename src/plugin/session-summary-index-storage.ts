@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { BigIntStats } from "node:fs";
 import { chmod, mkdir, open, rename, unlink } from "node:fs/promises";
 import { basename, dirname, resolve } from "node:path";
@@ -18,14 +18,33 @@ export interface PersistedSessionEntry {
   built?: BuiltSessionSummary;
 }
 
-interface PersistedSessionIndex {
+interface PersistedIndex<Entry> {
   formatVersion: number;
   summaryVersion: number;
   rootHash: string;
-  entries: [relativePath: string, entry: PersistedSessionEntry][];
+  entries: [relativePath: string, entry: Entry][];
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+const ROOT_HASH_LENGTH = 16;
+
+/** Names one telemetry folder's cache files, so two folders never share one. */
+export function telemetryRootHash(telemetryRoot: string): string {
+  return createHash("sha256")
+    .update(telemetryRoot)
+    .digest("hex")
+    .slice(0, ROOT_HASH_LENGTH);
+}
+
+/** A private cache file under the viewer's working directory. */
+export function defaultIndexFile(name: string, rootHash: string): string {
+  return resolve(
+    process.cwd(),
+    ".cache/f1-telemetry-viewer",
+    `${name}-${rootHash}.json`,
+  );
+}
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return value != null && typeof value === "object" && !Array.isArray(value);
 }
 
@@ -33,7 +52,7 @@ function isDecimalString(value: unknown): value is string {
   return typeof value === "string" && /^-?\d+$/.test(value);
 }
 
-function isFileSignature(value: unknown): value is FileSignature {
+export function isFileSignature(value: unknown): value is FileSignature {
   if (!isRecord(value)) return false;
   return (
     isDecimalString(value.size) &&
@@ -182,18 +201,19 @@ export function cacheSignaturesEqual(
   );
 }
 
-interface WritePersistedIndexOptions {
+interface WritePersistedIndexOptions<Entry> {
   indexFile: string;
   formatVersion: number;
   summaryVersion: number;
   rootHash: string;
-  entries: ReadonlyMap<string, PersistedSessionEntry>;
+  entries: ReadonlyMap<string, Entry>;
 }
 
-export async function writePersistedIndex(
-  options: WritePersistedIndexOptions,
+/** Atomically writes a private index envelope, shared by the session and lap indexes. */
+export async function writePersistedIndex<Entry>(
+  options: WritePersistedIndexOptions<Entry>,
 ): Promise<void> {
-  const payload: PersistedSessionIndex = {
+  const payload: PersistedIndex<Entry> = {
     formatVersion: options.formatVersion,
     summaryVersion: options.summaryVersion,
     rootHash: options.rootHash,

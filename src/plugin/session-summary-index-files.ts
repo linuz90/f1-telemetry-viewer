@@ -119,6 +119,22 @@ export async function pathResolvesInsideAny(
   return false;
 }
 
+/**
+ * Whether a cache file would land inside source telemetry or publicly served
+ * build output. Containment that cannot be proven counts as an overlap.
+ */
+export async function cacheOverlapsProtectedRoots(
+  cacheFile: string,
+  roots: readonly string[],
+): Promise<boolean> {
+  if (roots.some((root) => isPathInsideOrEqual(root, cacheFile))) return true;
+  try {
+    return await pathResolvesInsideAny(cacheFile, roots);
+  } catch {
+    return true;
+  }
+}
+
 export function absolutePathFor(
   telemetryRoot: string,
   relativePath: string,

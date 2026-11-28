@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { lstat, open, readFile, type FileHandle } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { SessionSummary, TelemetrySession } from "../types/telemetry.ts";
@@ -10,17 +9,18 @@ import {
 } from "../utils/sessionSummary.ts";
 import {
   absolutePathFor,
+  cacheOverlapsProtectedRoots,
   collectCandidateStats,
   discoverTelemetryFiles,
-  isPathInsideOrEqual,
   isSafeRelativePath,
   openIndexedFile,
-  pathResolvesInsideAny,
 } from "./session-summary-index-files.ts";
 import {
   cacheSignaturesEqual,
+  defaultIndexFile,
   signatureFromStats,
   signaturesEqual,
+  telemetryRootHash,
   validatePersistedIndex,
   writePersistedIndex,
   type FileSignature,
@@ -30,7 +30,6 @@ import {
 export const SESSION_INDEX_FORMAT_VERSION = 1;
 
 const CORRUPT_FILE_SETTLE_MS = 5_000;
-const ROOT_HASH_LENGTH = 16;
 
 interface PendingParseFailure {
   signature: FileSignature;
@@ -185,17 +184,9 @@ export function createSessionSummaryIndex(
   options: SessionSummaryIndexOptions,
 ): SessionSummaryIndex {
   const telemetryRoot = resolve(options.telemetryDir);
-  const rootHash = createHash("sha256")
-    .update(telemetryRoot)
-    .digest("hex")
-    .slice(0, ROOT_HASH_LENGTH);
+  const rootHash = telemetryRootHash(telemetryRoot);
   const indexFile = resolve(
-    options.indexFile ??
-      resolve(
-        process.cwd(),
-        ".cache/f1-telemetry-viewer",
-        `session-index-${rootHash}.json`,
-      ),
+    options.indexFile ?? defaultIndexFile("session-index", rootHash),
   );
   const logger = options.logger ?? console;
   const cacheExclusionRoots = [
@@ -212,26 +203,15 @@ export function createSessionSummaryIndex(
   let persistenceWarningEmitted = false;
   let refreshPromise: Promise<SessionIndexSnapshot> | undefined;
   let cacheSafetyChecked = false;
-  let cacheLocationUnsafe = cacheExclusionRoots.some((root) =>
-    isPathInsideOrEqual(root, indexFile),
-  );
+  let cacheLocationUnsafe = false;
 
   async function isCacheLocationUnsafe(): Promise<boolean> {
     if (cacheSafetyChecked) return cacheLocationUnsafe;
     cacheSafetyChecked = true;
-
-    if (!cacheLocationUnsafe) {
-      try {
-        cacheLocationUnsafe = await pathResolvesInsideAny(
-          indexFile,
-          cacheExclusionRoots,
-        );
-      } catch {
-        // If containment cannot be proven, do not risk writing beside source
-        // telemetry or publicly served build output.
-        cacheLocationUnsafe = true;
-      }
-    }
+    cacheLocationUnsafe = await cacheOverlapsProtectedRoots(
+      indexFile,
+      cacheExclusionRoots,
+    );
 
     if (cacheLocationUnsafe) {
       persistenceDisabled = true;
