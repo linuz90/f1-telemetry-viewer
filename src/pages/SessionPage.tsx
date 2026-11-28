@@ -12,6 +12,8 @@ import { LongRunView } from "./session/LongRunView";
 import { TimeTrialView } from "./session/TimeTrialView";
 import { Button, buttonVariants } from "../components/ui/Button";
 import { HStack } from "../components/ui/Stack";
+import { LoadingRegion, Skeleton } from "../components/ui/Skeleton";
+import { pageClass } from "../components/ui/page";
 
 /**
  * Wrapper that loads session data from the URL path
@@ -26,13 +28,7 @@ export function SessionPage() {
     useTelemetry();
   const backToDashboardPath = dashboardPath(activeFormulaKey);
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-full text-tone-500">
-        Loading session...
-      </div>
-    );
-  }
+  if (loading) return <SessionPageSkeleton />;
 
   if (error || !session) {
     const isUploadWithNoData = mode === "upload" && sessions.length === 0;
@@ -128,4 +124,32 @@ export function SessionPage() {
     default:
       return <QualifyingView key={slug} session={session} slug={slug} />;
   }
+}
+
+/** `SessionShell`'s header and tab row, then the first panels. */
+function SessionPageSkeleton() {
+  return (
+    <LoadingRegion label="Loading session" className={pageClass}>
+      <div className="flex items-start gap-3">
+        <div className="min-w-0 flex-1">
+          <Skeleton className="h-4 w-32" />
+          <Skeleton className="mt-2 h-8 w-72 max-w-full" />
+          <Skeleton className="mt-2 h-4 w-60 max-w-full" />
+        </div>
+        <div className="flex shrink-0 gap-1.5 pt-5">
+          <Skeleton className="size-8" />
+          <Skeleton className="size-8" />
+        </div>
+      </div>
+      <div className="mt-1 flex h-12 items-end gap-6 overflow-hidden border-b border-tone-800 pb-3.5">
+        {["w-20", "w-12", "w-16", "w-24", "w-12"].map((width, index) => (
+          <Skeleton key={index} className={`h-4 ${width}`} />
+        ))}
+      </div>
+      <div className="mt-6 space-y-6">
+        <Skeleton className="h-96 rounded-2xl" />
+        <Skeleton className="h-28 rounded-2xl" />
+      </div>
+    </LoadingRegion>
+  );
 }

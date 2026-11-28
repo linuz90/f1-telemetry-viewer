@@ -36,6 +36,7 @@ import {
   WorthList,
 } from "../components/session/SessionParts";
 import { Panel, panelGridClass } from "../components/ui/Panel";
+import { LoadingRegion, Skeleton } from "../components/ui/Skeleton";
 import { SessionLog } from "../components/sessions/SessionLog";
 import { LapTelemetrySection } from "../components/lap-telemetry/LapTelemetrySection";
 import {
@@ -357,13 +358,7 @@ export function TrackProgressPage() {
     (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime(),
   );
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-full text-tone-500">
-        Loading track data...
-      </div>
-    );
-  }
+  if (loading) return <TrackPageSkeleton />;
 
   if (!data.length) {
     const isUploadWithNoData = mode === "upload" && sessions.length === 0;
@@ -1117,6 +1112,37 @@ const TRACK_PAGE_TAB_LABELS: Record<TrackPageTab, string> = {
   setups: "Setups",
   sessions: "Sessions",
 };
+
+/** The hero card, tab row and first panels while sessions load. */
+function TrackPageSkeleton() {
+  return (
+    <LoadingRegion label="Loading track" className={pageClass}>
+      <div className={heroCardClass}>
+        <Skeleton className="h-4 w-28" />
+        <Skeleton className="mt-1 h-14 w-60 rounded-xl" />
+        <Skeleton className="mt-3 h-4 w-48" />
+        <div className="mt-6 flex gap-8">
+          {[0, 1].map((stat) => (
+            <div key={stat} className="space-y-1.5">
+              <Skeleton className="h-4 w-20" />
+              <Skeleton className="h-6 w-24" />
+              <Skeleton className="h-4 w-12" />
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="mt-2 flex h-11 items-end gap-6 overflow-hidden border-b border-tone-800 pb-3.5">
+        {["w-16", "w-20", "w-14", "w-24", "w-14"].map((width, index) => (
+          <Skeleton key={index} className={cn("h-4", width)} />
+        ))}
+      </div>
+      <div className="mt-6 space-y-6">
+        <Skeleton className="h-48 rounded-2xl" />
+        <Skeleton className="h-72 rounded-2xl" />
+      </div>
+    </LoadingRegion>
+  );
+}
 
 const TRACK_KIND_LABELS: Record<TrackSessionKind, string> = {
   qualifying: "Qualifying",
