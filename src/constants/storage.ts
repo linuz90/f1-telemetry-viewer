@@ -16,3 +16,17 @@ export const LAP_TIPS_OPEN_STORAGE_KEY = "f1.lapTelemetry.tipsOpen";
 /** IndexedDB database and object store holding imported `.pngt` files. */
 export const LAP_IMPORTS_DB_NAME = "f1-telemetry-viewer";
 export const LAP_IMPORTS_STORE_NAME = "lap-imports";
+
+/** Lab flag overrides, the floating panel's state, and whether the panel shows outside dev. */
+export const LAB_FLAGS_STORAGE_KEY = "f1.lab.flags";
+export const LAB_PANEL_STORAGE_KEY = "f1.lab.panel";
+export const LAB_ENABLED_STORAGE_KEY = "f1.lab.enabled";
+
+/** Lap telemetry's Traces or Map view, and the map's colour layer. */
+export const LAP_VIEW_STORAGE_KEY = "f1.lapTelemetry.view";
+export const LAP_MAP_LAYER_STORAGE_KEY = "f1.lapTelemetry.mapLayer";
+
+/** Whether the battery ledger's stretch rows are open. */
+export const LAP_LEDGER_OPEN_STORAGE_KEY = "f1.lapTelemetry.ledgerOpen";
+/** The "no car position in these recordings" note was dismissed. */
+export const LAP_POSITION_HINT_STORAGE_KEY = "f1.lapTelemetry.positionHint";
