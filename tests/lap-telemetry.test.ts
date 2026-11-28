@@ -144,6 +144,26 @@ test("a channel only counts as recorded when the lap's own samples carry it", ()
   assert.deepEqual([...classes].sort(), [0, 2]);
 });
 
+test("no battery tip is written about a store that was not recorded", () => {
+  // Lap A ran out of battery on the back straight and lost speed there.
+  const drained = (d: number) =>
+    d < 2800 ? 750_000 : Math.max(0, 750_000 - ((d - 2800) / 300) * 750_000);
+  const loss = (d: number) => (d > 3100 && d < 3900 ? 9 : 0);
+  const a = lap("a", { battery: drained, speedLoss: loss });
+  const b = lap("b", { battery: () => 2_000_000 });
+  assert.ok(
+    compareLaps(a, b).tips.some((tip) => tip.category === "Battery"),
+    "the fixture should produce a battery tip while both stores are known",
+  );
+  // The same laps with A's battery sensor off: the store reads zero, which
+  // must not become "ran dry".
+  a.ersRecorded = { ...a.ersRecorded, store: false };
+  a.ersJ.fill(0);
+  const comparison = compareLaps(a, b);
+  assert.ok(comparison.tips.every((tip) => tip.category !== "Battery"));
+  assert.ok(comparison.comparability.every((item) => item.id !== "battery"));
+});
+
 function sumOfParts(comparison: ReturnType<typeof compareLaps>): number {
   return (
     comparison.tips.reduce((sum, tip) => sum + tip.timeS, 0) +

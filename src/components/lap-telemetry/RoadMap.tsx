@@ -370,31 +370,6 @@ export function RoadMap({
     if (distance !== null) hoverStore.seek(distance);
   };
 
-  const cursorPath = useRef<{ x: Float32Array; y: Float32Array }>(centre);
-
-  // Follow keeps lap A's cursor in the middle of a zoomed view. Subscribed
-  // here rather than read with a hook, so the map only re-renders on every
-  // cursor move while it is actually following.
-  useEffect(() => {
-    if (!follow) return;
-    const centreOnCursor = () => {
-      const distance = hoverStore.get();
-      if (distance === null) return;
-      const current = viewRef.current;
-      // The path lap A's dot is drawn on, which at close zoom is its own line.
-      const path = cursorPath.current;
-      setView([
-        valueAt(grid, path.x, distance) - current[2] / 2,
-        valueAt(grid, path.y, distance) - current[3] / 2,
-        current[2],
-        current[3],
-      ]);
-    };
-    // A cursor already parked is followed at once, not on its next move.
-    centreOnCursor();
-    return hoverStore.subscribe(centreOnCursor);
-  }, [follow, hoverStore, grid]);
-
   // Laps as drawn at this zoom: on their recorded line, or as a lane.
   const zoomedIn =
     pxPerM >=
@@ -427,7 +402,36 @@ export function RoadMap({
     [series.laps, lines, zoomedIn, laneKey, centre],
   );
 
-  cursorPath.current = layer === "time" ? centre : (drawn[0] ?? centre);
+  // The path lap A's dot is drawn on, which at close zoom is its own line.
+  const cursorLine = layer === "time" ? centre : (drawn[0] ?? centre);
+  // Follow keeps lap A's cursor in the middle of a zoomed view. Subscribed
+  // here rather than read with a hook, so the map only re-renders on every
+  // cursor move while it is actually following. It runs again when the dot's
+  // path changes (another layer, another zoom), so the view re-centres then.
+  useEffect(() => {
+    if (!follow) return;
+    const centreOnCursor = () => {
+      const distance = hoverStore.get();
+      if (distance === null) return;
+      const current = viewRef.current;
+      setView([
+        valueAt(grid, cursorLine.x, distance) - current[2] / 2,
+        valueAt(grid, cursorLine.y, distance) - current[3] / 2,
+        current[2],
+        current[3],
+      ]);
+    };
+    // A cursor already parked is followed at once, not on its next move.
+    centreOnCursor();
+    return hoverStore.subscribe(centreOnCursor);
+  }, [follow, hoverStore, grid, cursorLine]);
+
+  const activeTip = tips.find((tip) => tip.id === activeTipId);
+  const highlightIsActiveTip =
+    layer === "time" &&
+    !!highlight &&
+    activeTip?.from === highlight.from &&
+    activeTip?.to === highlight.to;
 
   const speedRange = useMemo<[number, number]>(() => {
     let lo = Infinity;
@@ -524,8 +528,8 @@ export function RoadMap({
                   corners={layer !== "time"}
                 />
               )}
-              {/* On the time layer a hovered tip is already lit as its own stretch. */}
-              {highlight && !(layer === "time" && activeTipId) && (
+              {/* On the time layer the active tip already lights its own stretch. */}
+              {highlight && !highlightIsActiveTip && (
                 <RoadStretch
                   geometry={geometry}
                   from={highlight.from / trackLengthM}

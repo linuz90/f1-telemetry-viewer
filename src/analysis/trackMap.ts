@@ -90,18 +90,20 @@ const POINTS_PER_GATE = 4;
 /**
  * A car off the road is matched within this many points either side of where
  * its lap distance says it is: about 55 m, more than the game's distance and
- * the gates' fractions should disagree, and too little to reach a hairpin's
- * other leg.
+ * the gates' fractions should disagree. A patch the car is inside can be
+ * further away, at its cost in `STEP_COST_M`.
  */
 const PROJECT_WINDOW_POINTS = 16;
+/** A point this far past a white line still counts as inside: room for rounding on the paint. */
+const ON_LINE_SLACK_M = 0.01;
 /**
- * A car on the road is looked for much further, about 220 m either way:
- * being inside a patch is certain wherever the lap distance pointed, short of
- * the half lap that separates the two roads of a crossover.
+ * What each point of distance along the lap costs a match, in metres past
+ * the line. Judgement: a patch 10 points (about 35 m) from where the lap
+ * distance points must be 5 m nearer the car to be preferred, so a car 3 m
+ * wide of its own road is not handed to a road running alongside, while a
+ * lap distance 20 m out still finds the patch the car is really on.
  */
-const ON_ROAD_WINDOW_POINTS = 64;
-/** A point this far past a white line still counts as on the road: a wheel on the paint. */
-const ON_ROAD_TOLERANCE_M = 0.3;
+const STEP_COST_M = 0.5;
 /** A car this many road widths past a white line is still matched to the road. */
 const ACROSS_REACH = 3;
 
@@ -283,11 +285,13 @@ export function toMapFrame(
  * to the nearest centre-line point instead reads metres wrong in tight
  * corners, where cross-sections fan out.
  *
- * Patches are tried outward from `fraction`, the point's own lap fraction. A
- * patch the point is inside settles it, however far the lap distance was
- * out. A point on no patch is off the road: it is measured from the patch
- * whose white line it is least far past, among those near its lap distance,
- * so a car in the gravel is never handed to a hairpin's other leg.
+ * Patches are tried outward from `fraction`, the point's own lap fraction,
+ * and the likeliest wins: the one the car is least far past the white line
+ * of (not at all, when it is inside), with distance along the lap counting
+ * against a patch. A car on its road at its lap distance matches at once; a
+ * lap distance some metres out still finds the patch the car is in; and a
+ * car wide of its road is not handed to a hairpin's other leg or to a road
+ * running alongside.
  */
 export function acrossRoad(
   geometry: TrackMapGeometry,
@@ -297,9 +301,15 @@ export function acrossRoad(
 ): { across: number; widthM: number } {
   const { count } = geometry;
   const [centre, along] = locate(geometry, fraction);
-  let offRoad: { across: number; widthM: number } | null = null;
-  let leastPastM = Infinity;
-  for (let step = 0; step <= ON_ROAD_WINDOW_POINTS; step += 1) {
+  let best: { across: number; widthM: number } | null = null;
+  let leastCost = Infinity;
+  // Half the lap either way covers every patch once. The search stops once
+  // distance along the lap alone costs more than the best match so far.
+  for (
+    let step = 0;
+    step <= count >> 1 && step * STEP_COST_M < leastCost;
+    step += 1
+  ) {
     for (const offset of step === 0 ? [0] : [step, -step]) {
       const hit = onCrossSection(
         geometry,
@@ -308,17 +318,22 @@ export function acrossRoad(
         y,
       );
       if (!hit) continue;
-      const pastM = (Math.abs(hit.across - 0.5) - 0.5) * hit.widthM;
-      if (pastM <= ON_ROAD_TOLERANCE_M) return hit;
-      if (step <= PROJECT_WINDOW_POINTS && pastM < leastPastM) {
-        leastPastM = pastM;
-        offRoad = hit;
+      const pastM = Math.max(
+        0,
+        (Math.abs(hit.across - 0.5) - 0.5) * hit.widthM - ON_LINE_SLACK_M,
+      );
+      // Off the road only patches near the lap distance are candidates.
+      if (pastM > 0 && step > PROJECT_WINDOW_POINTS) continue;
+      const cost = pastM + step * STEP_COST_M;
+      if (cost < leastCost) {
+        leastCost = cost;
+        best = hit;
       }
     }
   }
   // Further off than any nearby patch reaches: measure along the
   // cross-section at the lap distance itself.
-  return offRoad ?? measureAcross(geometry, centre, along, x, y);
+  return best ?? measureAcross(geometry, centre, along, x, y);
 }
 
 /** The point's place on cross-section `u` (0 to 1) of the patch starting at point `i`. */

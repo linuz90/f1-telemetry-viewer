@@ -122,11 +122,18 @@ export function LapComparisonView({
 
   // Cars without ERS record a flat or missing battery trace.
   const hasBattery = useMemo(
-    () => series.laps.some((lap) => lap.channels.ersMj.some((v) => v > 0)),
+    () =>
+      series.laps.some(
+        (lap) => lap.ersRecorded.store && lap.channels.ersMj.some((v) => v > 0),
+      ),
     [series],
   );
   const hasDeploy = useMemo(
-    () => series.laps.some((lap) => lap.channels.ersMode.some((v) => v >= 1)),
+    () =>
+      series.laps.some(
+        (lap) =>
+          lap.ersRecorded.mode && lap.channels.ersMode.some((v) => v >= 1),
+      ),
     [series],
   );
 

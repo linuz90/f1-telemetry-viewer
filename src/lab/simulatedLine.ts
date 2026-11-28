@@ -25,8 +25,12 @@ export function simulateLapLine(
   const gain = 55 + random() * 25;
   const lookIn = 70 + random() * 35;
   const lookOut = 75 + random() * 40;
-  const reach = 0.34 + random() * 0.07;
+  const reach = 0.28 + random() * 0.14;
   const phase = random() * Math.PI * 2;
+  // Each lap turns in a little earlier or later and wanders at its own
+  // rhythm, so two simulated laps differ enough to compare.
+  const turnInM = (random() - 0.5) * 36;
+  const wanderM = 90 + random() * 80;
   const step = grid[1] - grid[0] || 2;
 
   const roads = Array.from(grid, (d) => roadAt(geometry, d / trackLengthM));
@@ -57,10 +61,10 @@ export function simulateLapLine(
     const across =
       0.5 +
       reach *
-        (Math.tanh(gain * bend[i]) * 1.25 -
-          0.75 * Math.tanh(gain * bendAt(i, lookIn)) -
-          0.75 * Math.tanh(gain * bendAt(i, -lookOut))) +
-      0.03 * Math.sin(grid[i] / 61 + phase);
+        (Math.tanh(gain * bendAt(i, turnInM)) * 1.25 -
+          0.75 * Math.tanh(gain * bendAt(i, turnInM + lookIn)) -
+          0.75 * Math.tanh(gain * bendAt(i, turnInM - lookOut))) +
+      0.07 * Math.sin((grid[i] / wanderM) * Math.PI * 2 + phase);
     target[i] = Math.min(0.93, Math.max(0.07, across));
   }
   // A car cannot step sideways: average over about 45 m.

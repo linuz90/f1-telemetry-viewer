@@ -259,16 +259,18 @@ test("every bundled layout is a closed road with its left line on the driver's l
     }
 
     // Any point of the road reads as where it is, hairpins included, even
-    // when the lap distance that came with it is tens of metres out.
+    // when the lap distance that came with it is 18 m out. (Past about 30 m
+    // out, a handful of hairpin points match the other leg.)
     for (let i = 0; i < geometry.count; i += 2) {
-      for (const slipM of [0, 18, -18, 60, -60]) {
+      const at = (across: number): [number, number] => [
+        geometry.leftX[i] + (geometry.rightX[i] - geometry.leftX[i]) * across,
+        geometry.leftY[i] + (geometry.rightY[i] - geometry.leftY[i]) * across,
+      ];
+      for (const slipM of [0, 18, -18]) {
         for (const across of [0, 0.05, 0.5, 0.95, 1]) {
           const read = acrossRoad(
             geometry,
-            geometry.leftX[i] +
-              (geometry.rightX[i] - geometry.leftX[i]) * across,
-            geometry.leftY[i] +
-              (geometry.rightY[i] - geometry.leftY[i]) * across,
+            ...at(across),
             geometry.frac[i] + slipM / data.trackLengthM,
           ).across;
           assert.ok(
@@ -276,6 +278,22 @@ test("every bundled layout is a closed road with its left line on the driver's l
             `${file} point ${i}, ${slipM} m out: ${across} across read ${read.toFixed(3)}`,
           );
         }
+      }
+      // A car 3 m wide of either line is measured from its own road, not
+      // from a hairpin's other leg or a road running alongside.
+      for (const across of [
+        -3 / geometry.width[i],
+        1 + 3 / geometry.width[i],
+      ]) {
+        const read = acrossRoad(
+          geometry,
+          ...at(across),
+          geometry.frac[i],
+        ).across;
+        assert.ok(
+          Math.abs(read - across) < 0.05,
+          `${file} point ${i}: ${across.toFixed(2)} across read ${read.toFixed(2)}`,
+        );
       }
     }
   }

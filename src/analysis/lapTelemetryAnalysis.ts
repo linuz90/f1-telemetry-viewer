@@ -1616,6 +1616,8 @@ function tipTitle(unit: CornerUnit, category: TipCategory): string {
  */
 function explainBattery(facts: UnitFacts, voice: Voice): Explanation | null {
   const { unit, a, b } = facts;
+  // A store that was not recorded reads as empty, which is not "ran dry".
+  if (!a.ersRecorded.store || !b.ersRecorded.store) return null;
   const from = unit.flatD;
   const to = unit.to;
   if (to - from < BATTERY_STRETCH_MIN_M) return null;
@@ -2339,11 +2341,14 @@ export function compareLaps(
     marker: markers[i],
   }));
 
-  const extraSpend = units.map(
-    (unit) =>
-      storeAt(a, unit.from) -
-      storeAt(a, unit.to) -
-      (storeAt(b, unit.from) - storeAt(b, unit.to)),
+  // No spend is attributed when either lap's store was not recorded.
+  const bothStores = a.ersRecorded.store && b.ersRecorded.store;
+  const extraSpend = units.map((unit) =>
+    bothStores
+      ? storeAt(a, unit.from) -
+        storeAt(a, unit.to) -
+        (storeAt(b, unit.from) - storeAt(b, unit.to))
+      : 0,
   );
 
   const tips: LapTip[] = [];
