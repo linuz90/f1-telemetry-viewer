@@ -29,7 +29,13 @@ export function useLapRecordingList() {
   const query = useQuery(
     lapRecordingListQueryOptions(mode, lapRecordingStore, ready),
   );
-  return { recordings: query.data ?? EMPTY, loading: query.isLoading };
+  return {
+    recordings: query.data ?? EMPTY,
+    // Pending, not isLoading: the query waits disabled for stored imports,
+    // and an empty list then would read as "nothing recorded".
+    loading: query.isPending,
+    failed: query.isError,
+  };
 }
 
 /** Complete-lap counts by paired session slug, for list badges. */

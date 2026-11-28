@@ -183,6 +183,9 @@ interface RawLap {
   pit_in_lap?: unknown;
   pit_out_lap?: unknown;
   num_points?: unknown;
+  start_distance_m?: unknown;
+  end_distance_m?: unknown;
+  max_gap_m?: unknown;
 }
 
 interface DistanceCoverage {
@@ -190,6 +193,38 @@ interface DistanceCoverage {
   startDistanceM: number | null;
   endDistanceM: number | null;
   maxGapM: number | null;
+}
+
+const isCoverageValue = (value: unknown): value is number | null =>
+  value === null || (typeof value === "number" && Number.isFinite(value));
+
+/**
+ * Coverage Pits n' Giggles measured while writing the lap (laps.json since
+ * 5.0.0-beta.3), with its port of `measureCoverage`. Older files lack the
+ * keys and are measured from the lap's own distance trace instead, which
+ * costs a decode per lap and dominates opening a recording.
+ */
+function storedCoverage(lap: RawLap): DistanceCoverage | undefined {
+  const {
+    num_points: samples,
+    start_distance_m: start,
+    end_distance_m: end,
+    max_gap_m: gap,
+  } = lap;
+  if (
+    typeof samples !== "number" ||
+    !isCoverageValue(start) ||
+    !isCoverageValue(end) ||
+    !isCoverageValue(gap)
+  ) {
+    return undefined;
+  }
+  return {
+    sampleCount: samples,
+    startDistanceM: start,
+    endDistanceM: end,
+    maxGapM: gap,
+  };
 }
 
 function measureCoverage(distance: Float32Array | undefined): DistanceCoverage {
@@ -343,8 +378,17 @@ export async function openLapArchive(
 }
 
 /**
+ * Version of what `openLapRecording` builds into a manifest. The servers
+ * persist manifests (`src/plugin/lap-recording-index.ts`), so bump it whenever
+ * the manifest, completeness rules, pairing, or anything else a manifest is
+ * computed from changes.
+ */
+export const LAP_MANIFEST_CACHE_VERSION = 1;
+
+/**
  * Open a `.pngt` and build its manifest: session metadata, drivers, and every
- * lap with its distance coverage. Decodes only `lap_distance` per lap.
+ * lap with its distance coverage, read from laps.json when the exporter stored
+ * it, else measured from the lap's `lap_distance`.
  */
 export async function openLapRecording(
   data: Uint8Array | ArrayBuffer | Blob,
@@ -390,11 +434,13 @@ export async function openLapRecording(
           const entry = Number.isInteger(lapNumber)
             ? zip.file(lapEntryPath(folder, lapNumber))
             : null;
-          const trace = entry
-            ? await decodeLapNpz(await entry.async("uint8array"), [
-                "lap_distance",
-              ])
-            : undefined;
+          const stored = entry ? storedCoverage(lap) : undefined;
+          const trace =
+            entry && !stored
+              ? await decodeLapNpz(await entry.async("uint8array"), [
+                  "lap_distance",
+                ])
+              : undefined;
           const lapTimeMs = finitePositive(lap.lap_time_ms) ?? null;
           return {
             lapNumber,
@@ -409,7 +455,7 @@ export async function openLapRecording(
               typeof lap.tyre_laps === "number" ? lap.tyre_laps : undefined,
             pitInLap: lap.pit_in_lap === true,
             pitOutLap: lap.pit_out_lap === true,
-            coverage: measureCoverage(trace?.lap_distance),
+            coverage: stored ?? measureCoverage(trace?.lap_distance),
           };
         }),
       );

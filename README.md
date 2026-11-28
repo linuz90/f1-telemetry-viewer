@@ -100,7 +100,7 @@ This serves the app at [http://localhost:3080](http://localhost:3080) on macOS, 
 | `DIST_DIR`      | `./dist`              | Path to the built frontend                         |
 | `VITE_APP_NAME` | `F1 Telemetry Viewer` | Optional product-name override for embedded builds |
 
-The viewer keeps a derived summary index in `.cache/f1-telemetry-viewer/`, in the folder it starts from. The first start reads every file once; after that it only reads what changed. The index can hold driver and rival names, so it gets private file permissions where the system supports them. It never contains full telemetry, it never writes to your telemetry folder, and it's safe to delete while the viewer is stopped.
+The viewer keeps derived indexes of your sessions and lap recordings in `.cache/f1-telemetry-viewer/`, in the folder it starts from, and builds them as it starts. The first start reads every file once; after that it only reads what changed. The indexes can hold driver and rival names, so they get private file permissions where the system supports them. They never contain full telemetry, the viewer never writes to your telemetry folder, and the folder is safe to delete while the viewer is stopped.
 
 ### Embedding
 

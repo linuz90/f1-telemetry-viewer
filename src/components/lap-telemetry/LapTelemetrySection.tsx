@@ -47,6 +47,7 @@ import { Panel } from "../ui/Panel";
 import { buttonVariants } from "../ui/Button";
 import { scrollBelowPageTabsClass } from "../ui/pageTabs";
 import { SectionHeader } from "../ui/SectionHeader";
+import { LoadingRegion, Skeleton } from "../ui/Skeleton";
 import { driverLabel, recordingLabel } from "./labels";
 import { CompareSuggestions } from "./CompareSuggestions";
 import { LapChips } from "./LapChips";
@@ -76,14 +77,51 @@ const LAP_ANALYZER_URL = import.meta.env.VITE_LAP_ANALYZER_URL as
   | string
   | undefined;
 
-function SectionShell({ children }: { children: ReactNode }) {
+const KIND_NOUNS: Record<TrackSessionKind, string> = {
+  qualifying: "qualifying",
+  race: "race",
+  "time-trial": "time trial",
+};
+
+function SectionShell({
+  action,
+  children,
+}: {
+  action?: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <Panel
       id={LAP_TELEMETRY_ANCHOR}
       className={cn("space-y-4", scrollBelowPageTabsClass)}
     >
+      <SectionHeader
+        title="Lap telemetry"
+        hint="Recorded laps, aligned by distance"
+        action={action}
+      />
       {children}
     </Panel>
+  );
+}
+
+/** A glyph and one line: why there is nothing to compare here. */
+function EmptyNote({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex items-start gap-3">
+      <CircleOff className="mt-0.5 size-4 shrink-0 text-tone-600" />
+      <p className="text-sm text-tone-400">{children}</p>
+    </div>
+  );
+}
+
+/** Stand-ins for the span picker and traces of `LapComparisonView`. */
+function TraceSkeletons() {
+  return (
+    <>
+      <Skeleton className="h-8 w-44" />
+      <Skeleton className="h-96 rounded-xl" />
+    </>
   );
 }
 
@@ -94,7 +132,11 @@ function SectionShell({ children }: { children: ReactNode }) {
  * laps and the candidate pool differ.
  */
 export function LapTelemetrySection({ scope }: { scope: LapTelemetryScope }) {
-  const { recordings } = useLapRecordingList();
+  const {
+    recordings,
+    loading: recordingsLoading,
+    failed: recordingsFailed,
+  } = useLapRecordingList();
   const { sessions } = useSessionList();
   const [searchParams] = useSearchParams();
   const location = useLocation();
@@ -451,7 +493,29 @@ export function LapTelemetrySection({ scope }: { scope: LapTelemetryScope }) {
     );
   };
 
-  if (scope.kind === "session" && !sessionRecording) return null;
+  // The section always fills its own tab, so every state below says what is
+  // happening rather than leaving the tab blank.
+  if (recordingsLoading) {
+    return (
+      <SectionShell>
+        <LoadingRegion label="Loading recorded laps" className="space-y-4">
+          <Skeleton className="h-11.5 w-64 rounded-xl" />
+          <TraceSkeletons />
+        </LoadingRegion>
+      </SectionShell>
+    );
+  }
+  if (scope.kind === "session" && !sessionRecording) {
+    return (
+      <SectionShell>
+        <EmptyNote>
+          {recordingsFailed
+            ? "Could not load the lap recordings."
+            : "No laps were recorded in this session."}
+        </EmptyNote>
+      </SectionShell>
+    );
+  }
   // The track pool holds valid, pit-free bests only; a family whose complete
   // laps are all invalid has nothing to default to. URL refs count only when
   // they name a recording here, so a shared link never shows an empty card.
@@ -460,7 +524,16 @@ export function LapTelemetrySection({ scope }: { scope: LapTelemetryScope }) {
     familyPool.length === 0 &&
     urlRefs.length === 0
   ) {
-    return null;
+    return (
+      <SectionShell>
+        <EmptyNote>
+          {recordingsFailed
+            ? "Could not load the lap recordings."
+            : `No complete ${KIND_NOUNS[scope.sessionKind]} laps recorded at ${getTrackDisplayName(scope.track)} yet.`}
+        </EmptyNote>
+        <LapImportsRow slugs={trackSlugs} />
+      </SectionShell>
+    );
   }
   if (
     scope.kind === "session" &&
@@ -480,32 +553,24 @@ export function LapTelemetrySection({ scope }: { scope: LapTelemetryScope }) {
       : "";
     const elsewhere = familyRecordings.some(
       (recording) =>
-        recording.id !== sessionRecording.id &&
-        recording.completeLapCount > 0,
+        recording.id !== sessionRecording.id && recording.completeLapCount > 0,
     );
     return (
       <SectionShell>
-        <SectionHeader
-          title="Lap telemetry"
-          hint="Recorded laps, aligned by distance"
-        />
-        <div className="flex items-start gap-3">
-          <CircleOff className="mt-0.5 size-4 shrink-0 text-tone-600" />
-          <p className="text-sm text-tone-400">
-            This session was recorded, but no lap start to finish
-            {partial ? (
-              <>
-                : {whose === "You" ? "your" : `${whose}'s`}{" "}
-                <span className="font-mono text-tone-200">
-                  {msToLapTime(partial.lapTime)}
-                </span>{" "}
-                on lap {partial.lapNumber} is incomplete ({partial.reason})
-              </>
-            ) : null}
-            . The Pits n' Giggles beta still cuts some laps short, so there is
-            nothing to compare here.
-          </p>
-        </div>
+        <EmptyNote>
+          This session was recorded, but no lap start to finish
+          {partial ? (
+            <>
+              : {whose === "You" ? "your" : `${whose}'s`}{" "}
+              <span className="font-mono text-tone-200">
+                {msToLapTime(partial.lapTime)}
+              </span>{" "}
+              on lap {partial.lapNumber} is incomplete ({partial.reason})
+            </>
+          ) : null}
+          . The Pits n' Giggles beta still cuts some laps short, so there is
+          nothing to compare here.
+        </EmptyNote>
         {elsewhere && family && (
           <Link
             to={trackPath(family.formulaKey, family.track, family.kind)}
@@ -528,7 +593,19 @@ export function LapTelemetrySection({ scope }: { scope: LapTelemetryScope }) {
     undefined,
   )?.key;
   const traceFailed = prepared === "failed";
-  const loading = !prepared && (urlPending || selected.length > 0);
+  // Summaries seed the pool with eligible bests only, so a session whose
+  // complete laps are all invalid or pit laps has nothing to select until a
+  // manifest of its recordings (restart runs included) arrives.
+  const awaitingSessionLaps =
+    selected.length === 0 &&
+    sessionRecordings.some(
+      (recording) =>
+        !manifests.has(recording.id) && !failedManifests.has(recording.id),
+    );
+  const loading =
+    !prepared && (urlPending || selected.length > 0 || awaitingSessionLaps);
+  // Nothing resolved to a lap A: a manifest failed, or a linked lap is gone.
+  const nothingSelected = selected.length === 0 && !loading;
 
   const pickLap = (candidate: LapCandidate) => {
     if (pickerSlot === null) return;
@@ -556,25 +633,21 @@ export function LapTelemetrySection({ scope }: { scope: LapTelemetryScope }) {
     candidateByKey.size > slots.length;
 
   return (
-    <SectionShell>
-      <SectionHeader
-        title="Lap telemetry"
-        hint="Recorded laps, aligned by distance"
-        action={
-          analyzerUrl && (
-            <a
-              href={analyzerUrl}
-              target="_blank"
-              rel="noopener"
-              className={buttonVariants({ variant: "secondary", size: "sm" })}
-            >
-              Open in Lap Analyzer
-              <ExternalLink className="size-3.5" />
-            </a>
-          )
-        }
-      />
-
+    <SectionShell
+      action={
+        analyzerUrl && (
+          <a
+            href={analyzerUrl}
+            target="_blank"
+            rel="noopener"
+            className={buttonVariants({ variant: "secondary", size: "sm" })}
+          >
+            Open in Lap Analyzer
+            <ExternalLink className="size-3.5" />
+          </a>
+        )
+      }
+    >
       <LapChips
         slots={slots}
         fastestKey={slots.length > 1 ? fastestKey : undefined}
@@ -607,12 +680,17 @@ export function LapTelemetrySection({ scope }: { scope: LapTelemetryScope }) {
           Could not load the recorded traces for these laps.
         </p>
       )}
+      {nothingSelected && (
+        <EmptyNote>
+          {manifestSlugs.some((slug) => failedManifests.has(slug))
+            ? "Could not load the recorded laps."
+            : "No complete lap to show here yet."}
+        </EmptyNote>
+      )}
       {loading && (
-        <div
-          role="status"
-          className="h-64 animate-pulse rounded-xl bg-tone-800/30"
-          aria-label="Loading lap traces"
-        />
+        <LoadingRegion label="Loading lap traces" className="space-y-4">
+          <TraceSkeletons />
+        </LoadingRegion>
       )}
 
       {preparedLaps && (

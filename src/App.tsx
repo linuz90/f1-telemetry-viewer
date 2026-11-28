@@ -8,7 +8,9 @@ import {
   useParams,
 } from "react-router-dom";
 import { Analytics } from "@vercel/analytics/react";
+import { AppLogo } from "./components/AppLogo";
 import { Layout } from "./components/Layout";
+import { LoadingRegion } from "./components/ui/Skeleton";
 import { SessionsPage } from "./pages/SessionsPage";
 import { FormPage } from "./pages/FormPage";
 import { TracksPage } from "./pages/TracksPage";
@@ -43,8 +45,10 @@ function AppRoutes() {
 
   if (!isUiDebugRoute && (mode === "detecting" || sessionsLoading)) {
     return (
-      <div className="flex h-screen items-center justify-center bg-tone-1000">
-        <div className="h-10 w-10 animate-spin rounded-full border-4 border-tone-600 border-t-red-500" />
+      <div className="flex h-dvh items-center justify-center bg-canvas">
+        <LoadingRegion label="Loading telemetry">
+          <AppLogo className="size-8 text-tone-600 motion-safe:animate-pulse" />
+        </LoadingRegion>
       </div>
     );
   }

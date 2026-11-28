@@ -283,3 +283,16 @@ body {
     }
   }
 }
+
+/* Loading placeholders (`ui/Skeleton.tsx`) stay invisible for their first
+ * 300 ms, so a quick load never flashes them, then fade in. They hold their
+ * space the whole time, so the page does not jump when content arrives. */
+@keyframes loading-reveal {
+  from {
+    opacity: 0;
+  }
+}
+
+@utility loading-reveal {
+  animation: loading-reveal 200ms ease-out 300ms both;
+}

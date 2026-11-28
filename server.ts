@@ -43,6 +43,7 @@ import {
   createLapRecordingIndex,
   isLapRecordingPath,
   resolveLapRecordingRequest,
+  warmIndexes,
   type LapRecordingIndex,
 } from "./src/plugin/lap-recording-index.ts";
 import {
@@ -407,7 +408,8 @@ export function createProductionServer({
       cacheExclusionRoots: [distDir],
     });
   const effectiveLapRecordingIndex =
-    lapRecordingIndex ?? createLapRecordingIndex({ telemetryDir });
+    lapRecordingIndex ??
+    createLapRecordingIndex({ telemetryDir, cacheExclusionRoots: [distDir] });
   const writeSessionList = createSessionListResponder();
   const indexPath = join(distDir, "index.html");
 
@@ -487,11 +489,25 @@ function startProductionServer(): void {
     process.exit(1);
   }
 
-  const server = createProductionServer({ telemetryDir, distDir });
+  const sessionIndex = createSessionSummaryIndex({
+    telemetryDir,
+    cacheExclusionRoots: [distDir],
+  });
+  const lapRecordingIndex = createLapRecordingIndex({
+    telemetryDir,
+    cacheExclusionRoots: [distDir],
+  });
+  const server = createProductionServer({
+    telemetryDir,
+    distDir,
+    sessionIndex,
+    lapRecordingIndex,
+  });
   server.listen(port, () => {
     console.log(`F1 Telemetry Viewer running on http://localhost:${port}`);
     console.log(`Telemetry dir: ${telemetryDir}`);
     console.log(`Serving build: ${distDir}`);
+    warmIndexes(sessionIndex, lapRecordingIndex);
   });
 }
 

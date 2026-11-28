@@ -4,6 +4,7 @@ import {
   createLapRecordingIndex,
   isLapRecordingPath,
   resolveLapRecordingRequest,
+  warmIndexes,
   type LapRecordingIndex,
 } from "./lap-recording-index.ts";
 import {
@@ -132,6 +133,9 @@ export function telemetryServer(telemetryDir?: string, base = "/"): Plugin {
   return {
     name: "telemetry-server",
     configureServer(server) {
+      if (sessionIndex && lapRecordingIndex) {
+        warmIndexes(sessionIndex, lapRecordingIndex);
+      }
       server.middlewares.use((req, res, next) => {
         const rawUrl = req.url ?? "";
         const strippedUrl =
