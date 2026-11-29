@@ -440,9 +440,6 @@ export async function openLapRecording(
 ): Promise<OpenedLapRecording> {
   const archive = await openLapArchive(data);
   const { zip, folders } = archive;
-  const embedded = archive.sessionDataPath
-    ? await zip.file(archive.sessionDataPath)?.async("text")
-    : undefined;
 
   const sessionText = await zip.file("session.json")?.async("text");
   if (!sessionText) throw new Error("Recording is missing session.json");
@@ -518,9 +515,12 @@ export async function openLapRecording(
   );
 
   let pairing = options.pairing;
-  if (embedded) {
+  if (archive.sessionDataPath) {
     try {
-      pairing = buildRecordingPairing(options.fileName, JSON.parse(embedded));
+      const embedded = await zip.file(archive.sessionDataPath)?.async("text");
+      if (embedded) {
+        pairing = buildRecordingPairing(options.fileName, JSON.parse(embedded));
+      }
     } catch {
       // A broken embedded session leaves the laps readable, unpaired.
     }

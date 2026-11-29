@@ -621,6 +621,8 @@ const CAR_MIN_WIDTH_PX = 8;
 const CAR_B_SCALE = 0.85;
 /** Either side of the cursor, for the direction the road or line runs. */
 const TANGENT_SPAN_M = 3;
+/** A driven line that moves less than this over the span is held, not driving. */
+const MIN_TANGENT_M = 0.5;
 
 /** A real car, metres, as Pits n' Giggles' track radar draws it. */
 function carSize(recording: { formula?: string; gameYear?: number }) {
@@ -675,13 +677,17 @@ export function Cars({
       if (heading) {
         angle = valueAt(grid, heading, distance);
       } else {
-        const along = line.driven ? line : centre;
         const before = Math.max(0, distance - TANGENT_SPAN_M);
         const after = Math.min(trackLengthM, distance + TANGENT_SPAN_M);
-        angle = Math.atan2(
-          valueAt(grid, along.y, after) - valueAt(grid, along.y, before),
+        const step = (along: { x: Float32Array; y: Float32Array }) => [
           valueAt(grid, along.x, after) - valueAt(grid, along.x, before),
-        );
+          valueAt(grid, along.y, after) - valueAt(grid, along.y, before),
+        ];
+        // A driven line stands still where its positions are held (before
+        // the first sample, after the last, across a gap): follow the road.
+        let [dx, dy] = line.driven ? step(line) : [0, 0];
+        if (Math.hypot(dx, dy) < MIN_TANGENT_M) [dx, dy] = step(centre);
+        angle = Math.atan2(dy, dx);
       }
       const car = carSize(slot?.candidate.recording ?? {});
       const scale = index === 0 ? 1 : CAR_B_SCALE;

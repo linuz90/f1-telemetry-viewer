@@ -146,7 +146,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /**
  * Whether an all-in-one `.pngt` has a valid `.json` of the same name beside
  * it: a save written both ways lists once, from its JSON, and a sidecar that
- * is mid-write or invalid leaves the archive's own session listed.
+ * is invalid, or mid-write before it was ever read whole, leaves the
+ * archive's own session listed. A sidecar rewritten after a good read keeps
+ * its row through the parse-failure grace, like any `.json`.
  */
 function hasValidSidecar(
   entries: ReadonlyMap<string, PersistedSessionEntry>,

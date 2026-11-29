@@ -131,10 +131,14 @@ export async function loadZipFile(file: File): Promise<LoadResult> {
     }
   });
   for (const [relativePath, entry] of recordingEntries) {
-    recordingFiles.push({
-      fileName: relativePath,
-      data: await entry.async("uint8array"),
-    });
+    try {
+      recordingFiles.push({
+        fileName: relativePath,
+        data: await entry.async("uint8array"),
+      });
+    } catch {
+      // A member the zip cannot extract is skipped like an unreadable recording.
+    }
   }
 
   for (const [relativePath, entry] of jsonEntries) {

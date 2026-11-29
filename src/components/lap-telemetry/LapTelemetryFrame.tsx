@@ -20,10 +20,11 @@ const FULL_BLEED_MAX_PX = 2560;
 
 /**
  * The Lap telemetry card. On the page it runs past the page column out to
- * the window's gutters, since traces read better long. Full screen, it covers
- * the window, page header and tabs included, and scrolls on its own. Both are
+ * the app's gutters, since traces read better long. Full screen, it covers
+ * the app, page header and tabs included, and scrolls on its own. Both are
  * the same elements restyled, so the laps' zoom and picked tip survive the
- * switch.
+ * switch. The app is measured by its root, not the window: Pits n' Giggles
+ * pins its own sidebar beside it.
  */
 export function LapTelemetryFrame({
   action,
@@ -42,9 +43,14 @@ export function LapTelemetryFrame({
    * it cannot scroll above the card's top or past its end.
    */
   const entryShift = useRef(0);
-  const viewportWidth = useSyncExternalStore(
+  const appWidth = useSyncExternalStore(
     subscribeToResize,
-    () => document.documentElement.clientWidth,
+    () => appRoot().clientWidth,
+    () => 0,
+  );
+  const appLeft = useSyncExternalStore(
+    subscribeToResize,
+    () => appRoot().getBoundingClientRect().left,
     () => 0,
   );
 
@@ -131,16 +137,20 @@ export function LapTelemetryFrame({
     };
   }, [full]);
 
-  // On the page, equal negative margins centre the card on the window, since
-  // the page column is centred; the document's client width leaves out a
-  // classic scrollbar, where 100vw would count it.
-  const gutter = viewportWidth >= 640 ? 24 : 16;
-  const width = Math.min(viewportWidth - 2 * gutter, FULL_BLEED_MAX_PX);
+  // On the page, equal negative margins centre the card on the app, since
+  // the page column is centred; the root's client width leaves out a classic
+  // scrollbar, where 100vw would count it.
+  const gutter = appWidth >= 640 ? 24 : 16;
+  const width = Math.min(appWidth - 2 * gutter, FULL_BLEED_MAX_PX);
   // Full screen drops the margin the page's `space-y` gives the card, which
   // would leave a strip of page under it.
   const style: CSSProperties = full
-    ? ({ "--lap-sticky-top": "0px", margin: 0 } as CSSProperties)
-    : viewportWidth > 0
+    ? ({
+        "--lap-sticky-top": "0px",
+        margin: 0,
+        left: appLeft,
+      } as CSSProperties)
+    : appWidth > 0
       ? { width, marginInline: `calc((100% - ${width}px) / 2)` }
       : {};
 
@@ -194,9 +204,14 @@ export function LapTelemetryFrame({
   );
 }
 
+/** Where the app renders; the document when mounted elsewhere, as in tests. */
+function appRoot(): HTMLElement {
+  return document.getElementById("root") ?? document.documentElement;
+}
+
 function subscribeToResize(listener: () => void) {
   const observer = new ResizeObserver(listener);
-  observer.observe(document.documentElement);
+  observer.observe(appRoot());
   window.addEventListener("resize", listener);
   return () => {
     observer.disconnect();

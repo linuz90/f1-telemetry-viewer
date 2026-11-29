@@ -38,21 +38,32 @@ export function useLoadFiles() {
         ACCEPTED_EXTENSIONS.some((extension) => file.name.endsWith(extension)),
       );
       if (valid.length === 0) return { kind: "none" };
+      const importLaps = async (): Promise<LoadFilesResult> => {
+        const { slugs, failed } = await importFiles(valid);
+        if (slugs.length === 0) throw new Error(failed.join("\n"));
+        return { kind: "laps", failed };
+      };
       // With nothing loaded there is no lap of yours to compare with, and
       // loadFiles says which files to add instead.
-      if (
+      const lapsOnly =
         sessions.length > 0 &&
-        valid.every((file) => file.name.endsWith(LAP_RECORDING_EXTENSION)) &&
+        valid.every((file) => file.name.endsWith(LAP_RECORDING_EXTENSION));
+      if (
+        lapsOnly &&
         !(
           opensSaves &&
           (await Promise.all(valid.map(isAllInOneSave))).some(Boolean)
         )
       ) {
-        const { slugs, failed } = await importFiles(valid);
-        if (slugs.length === 0) throw new Error(failed.join("\n"));
-        return { kind: "laps", failed };
+        return importLaps();
       }
-      await loadFiles(valid);
+      try {
+        await loadFiles(valid);
+      } catch (error) {
+        // An all-in-one save whose session cannot be read still has laps.
+        if (!lapsOnly) throw error;
+        return importLaps();
+      }
       return { kind: "sessions" };
     },
     [importFiles, loadFiles, opensSaves, sessions.length],
