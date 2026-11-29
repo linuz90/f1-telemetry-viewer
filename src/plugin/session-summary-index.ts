@@ -1,5 +1,6 @@
 import { lstat, open, readFile, type FileHandle } from "node:fs/promises";
 import { resolve } from "node:path";
+import type { Readable } from "node:stream";
 import type { SessionSummary, TelemetrySession } from "../types/telemetry.ts";
 import { deduplicateSessions } from "../utils/deduplicateSessions.ts";
 import {
@@ -8,12 +9,19 @@ import {
   type BuiltSessionSummary,
 } from "../utils/sessionSummary.ts";
 import {
+  findEmbeddedSession,
+  readEmbeddedSession,
+  streamEmbeddedSession,
+} from "./embedded-session.ts";
+import {
   absolutePathFor,
   cacheOverlapsProtectedRoots,
   collectCandidateStats,
   discoverTelemetryFiles,
-  isSafeRelativePath,
+  isSafeSessionSourcePath,
   openIndexedFile,
+  SESSION_SOURCE_EXTENSIONS,
+  sessionSourceExtension,
 } from "./session-summary-index-files.ts";
 import {
   cacheSignaturesEqual,
@@ -71,6 +79,11 @@ export interface SessionIndexSnapshot {
 export interface OpenedSessionFile {
   path: string;
   handle: FileHandle;
+  /**
+   * The session JSON, closing the handle once it ends or is destroyed: the
+   * file itself, or the entry inflated out of an all-in-one `.pngt`.
+   */
+  createReadStream(): Readable;
 }
 
 export interface SessionSummaryIndex {
@@ -130,11 +143,28 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value != null && typeof value === "object" && !Array.isArray(value);
 }
 
+/**
+ * Whether an all-in-one `.pngt` has a valid `.json` of the same name beside
+ * it: a save written both ways lists once, from its JSON, and a sidecar that
+ * is mid-write or invalid leaves the archive's own session listed.
+ */
+function hasValidSidecar(
+  entries: ReadonlyMap<string, PersistedSessionEntry>,
+  relativePath: string,
+): boolean {
+  return (
+    relativePath.endsWith(".pngt") &&
+    entries.get(`${relativePath.slice(0, -5)}.json`)?.built?.valid === true
+  );
+}
+
 function finalizeEntries(
   entries: ReadonlyMap<string, PersistedSessionEntry>,
   logger: Pick<Console, "warn">,
 ): FinalizedIndex {
-  const rawSessions = [...entries.values()]
+  const rawSessions = [...entries]
+    .filter(([relativePath]) => !hasValidSidecar(entries, relativePath))
+    .map(([, entry]) => entry)
     .filter(
       (
         entry,
@@ -235,7 +265,7 @@ export function createSessionSummaryIndex(
         rootHash,
         formatVersion: SESSION_INDEX_FORMAT_VERSION,
         summaryVersion: SESSION_SUMMARY_CACHE_VERSION,
-        isSafeRelativePath,
+        isSafeRelativePath: isSafeSessionSourcePath,
       });
       if (!loaded) {
         persistenceDirty = true;
@@ -287,12 +317,23 @@ export function createSessionSummaryIndex(
     }
   }
 
+  /**
+   * A candidate's session JSON, read only while the file keeps the signature
+   * it was listed with; undefined when it changed or could not be read, so
+   * the next refresh retries it. A `.pngt` that holds laps only reads as
+   * `lapOnly`; one that is not a complete zip yet reads with no `json`.
+   */
   async function readStableCandidate(
     relativePath: string,
     expectedSignature: FileSignature,
     counters: RefreshCounters,
-  ): Promise<Buffer | undefined> {
-    const absolutePath = absolutePathFor(telemetryRoot, relativePath);
+  ): Promise<{ json?: Buffer; size: number; lapOnly?: boolean } | undefined> {
+    const extension = sessionSourceExtension(relativePath);
+    const absolutePath = absolutePathFor(
+      telemetryRoot,
+      relativePath,
+      extension,
+    );
     if (!absolutePath) return undefined;
 
     let handle: Awaited<ReturnType<typeof open>> | undefined;
@@ -307,9 +348,24 @@ export function createSessionSummaryIndex(
         return undefined;
       }
 
-      const raw = await handle.readFile();
+      let read: { json?: Buffer; size: number; lapOnly?: boolean };
+      if (extension === ".json") {
+        read = {
+          json: await handle.readFile(),
+          size: Number(BigInt(expectedSignature.size)),
+        };
+      } else {
+        const lookup = await findEmbeddedSession(handle);
+        read =
+          lookup.kind === "session"
+            ? {
+                json: await readEmbeddedSession(handle, lookup.entry),
+                size: lookup.entry.size,
+              }
+            : { size: 0, lapOnly: lookup.kind === "none" };
+      }
       counters.filesRead += 1;
-      counters.rawBytesRead += raw.byteLength;
+      counters.rawBytesRead += read.json?.byteLength ?? 0;
       await options.testHooks?.afterReadBeforeRestat?.(relativePath);
       const after = await handle.stat({ bigint: true });
       const currentPathStats = await lstat(absolutePath, { bigint: true });
@@ -326,7 +382,7 @@ export function createSessionSummaryIndex(
         counters.unstable += 1;
         return undefined;
       }
-      return raw;
+      return read;
     } catch {
       counters.ioFailures += 1;
       logger.warn(`Unable to read telemetry file: ${relativePath}`);
@@ -343,7 +399,10 @@ export function createSessionSummaryIndex(
 
     let discovered: string[];
     try {
-      discovered = await discoverTelemetryFiles(telemetryRoot);
+      discovered = await discoverTelemetryFiles(
+        telemetryRoot,
+        SESSION_SOURCE_EXTENSIONS,
+      );
     } catch {
       if (!finalized) throw new Error("Unable to scan the telemetry directory");
       const stats: SessionIndexRefreshStats = {
@@ -413,17 +472,25 @@ export function createSessionSummaryIndex(
       }
       pendingParseFailures.delete(relativePath);
 
-      const raw = await readStableCandidate(relativePath, signature, counters);
-      if (!raw) continue;
+      const read = await readStableCandidate(relativePath, signature, counters);
+      if (!read) continue;
+      if (read.lapOnly) {
+        // Remembered by signature so it is not reopened every refresh.
+        nextEntries.set(relativePath, { signature });
+        entriesChanged = true;
+        persistenceDirty = true;
+        continue;
+      }
 
       counters.parsed += 1;
       try {
-        const session = JSON.parse(raw.toString("utf8")) as TelemetrySession;
-        const built = buildSessionSummary(
-          relativePath,
-          session,
-          Number(BigInt(signature.size)),
-        );
+        // A truncated or corrupt archive takes the malformed-JSON path below,
+        // so a save caught mid-rewrite keeps its last good row for a while.
+        if (!read.json) throw new Error("Unreadable all-in-one save");
+        const session = JSON.parse(
+          read.json.toString("utf8"),
+        ) as TelemetrySession;
+        const built = buildSessionSummary(relativePath, session, read.size);
         if (!built.valid) counters.invalid += 1;
         nextEntries.set(relativePath, { signature, built });
         entriesChanged = true;
@@ -504,7 +571,30 @@ export function createSessionSummaryIndex(
     relativePath: string,
   ): Promise<OpenedSessionFile | undefined> {
     await options.testHooks?.afterResolveBeforeOpen?.(relativePath);
-    return openIndexedFile(telemetryRoot, relativePath);
+    const extension = sessionSourceExtension(relativePath);
+    const file = await openIndexedFile(telemetryRoot, relativePath, extension);
+    if (!file) return undefined;
+    if (extension === ".json") {
+      return {
+        ...file,
+        createReadStream: () =>
+          file.handle.createReadStream({ autoClose: true }),
+      };
+    }
+    try {
+      const lookup = await findEmbeddedSession(file.handle);
+      if (lookup.kind === "session") {
+        return {
+          ...file,
+          createReadStream: () =>
+            streamEmbeddedSession(file.handle, lookup.entry),
+        };
+      }
+    } catch {
+      // An I/O error reads as a missing session, as in `openIndexedFile()`.
+    }
+    await file.handle.close().catch(() => undefined);
+    return undefined;
   }
 
   async function openSession(

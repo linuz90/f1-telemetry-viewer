@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { useTelemetry } from "../context/TelemetryContext";
 import { useLapRecordingList } from "../hooks/useLapRecordings";
-import { useLoadFiles } from "../hooks/useLoadFiles";
+import { useDropOpensSaves, useLoadFiles } from "../hooks/useLoadFiles";
 import {
   AUTHOR_GITHUB_URL,
   AUTHOR_NAME,
@@ -43,6 +43,7 @@ export function ZipUploadScreen({
   const loadFiles = useLoadFiles();
   // Only Pits n' Giggles 5 records laps, so only its users hear about them.
   const recordsLaps = useLapRecordingList().recordings.length > 0;
+  const opensSaves = useDropOpensSaves();
   const navigate = useNavigate();
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -172,8 +173,13 @@ export function ZipUploadScreen({
                   Drop or select telemetry files
                 </p>
                 <p className="mt-1 text-xs text-tone-500">
-                  .json session files, or a .zip of your data folder
-                  {recordsLaps && ", or a friend's .pngt laps to compare"}
+                  {opensSaves
+                    ? ".json or .pngt session files"
+                    : ".json session files"}
+                  , or a .zip of your data folder
+                  {recordsLaps &&
+                    !opensSaves &&
+                    ", or a friend's .pngt laps to compare"}
                 </p>
               </div>
               {error && <p className="text-xs text-behind">{error}</p>}

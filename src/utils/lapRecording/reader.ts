@@ -330,9 +330,50 @@ async function readJson<T>(zip: JSZip, path: string): Promise<T> {
   return JSON.parse(await entry.async("text")) as T;
 }
 
+/**
+ * Where an all-in-one save keeps its session JSON. Since 5.0.0-beta.4 Pits n'
+ * Giggles can write each session as one `.pngt` with no sidecar `.json`: its
+ * header.json names the embedded file in `contents.session_data.path`. Lap-only
+ * recordings, older ones included, have no such entry.
+ */
+export function embeddedSessionPath(header: unknown): string | undefined {
+  if (typeof header !== "object" || header === null) return undefined;
+  const { format, contents } = header as {
+    format?: unknown;
+    contents?: { session_data?: { path?: unknown } };
+  };
+  const path = contents?.session_data?.path;
+  return format === "pngt" && typeof path === "string" && path.length > 0
+    ? path
+    : undefined;
+}
+
+async function openEmbeddedSession(data: Uint8Array | ArrayBuffer | Blob) {
+  const zip = await JSZip.loadAsync(data);
+  const header = await zip.file("header.json")?.async("text");
+  const path = header ? embeddedSessionPath(JSON.parse(header)) : undefined;
+  return path ? zip.file(path) : null;
+}
+
+/** The session JSON text an all-in-one `.pngt` embeds, or undefined for a lap-only one. */
+export async function readEmbeddedSession(
+  data: Uint8Array | ArrayBuffer | Blob,
+): Promise<string | undefined> {
+  return (await openEmbeddedSession(data))?.async("text");
+}
+
+/** Whether a file is an all-in-one save, without reading its session. */
+export async function isAllInOneSave(
+  data: Uint8Array | ArrayBuffer | Blob,
+): Promise<boolean> {
+  return !!(await openEmbeddedSession(data).catch(() => null));
+}
+
 /** An opened `.pngt` that can read single laps. */
 export interface LapArchive {
   zip: JSZip;
+  /** The all-in-one save's session JSON entry; see `embeddedSessionPath()`. */
+  sessionDataPath?: string;
   /** Driver index -> folder name under `drivers/`. */
   folders: Map<number, string>;
   readLapBytes(
@@ -353,6 +394,7 @@ export async function openLapArchive(
     zip,
     "header.json",
   );
+  const sessionDataPath = embeddedSessionPath(header);
   if (
     header.format !== "pngt" ||
     header.version !== LAP_RECORDING_FORMAT_VERSION
@@ -368,6 +410,7 @@ export async function openLapArchive(
   });
   return {
     zip,
+    sessionDataPath,
     folders,
     async readLapBytes(driverIndex, lapNumber) {
       const folder = folders.get(driverIndex);
@@ -383,12 +426,13 @@ export async function openLapArchive(
  * the manifest, completeness rules, pairing, or anything else a manifest is
  * computed from changes.
  */
-export const LAP_MANIFEST_CACHE_VERSION = 1;
+export const LAP_MANIFEST_CACHE_VERSION = 2;
 
 /**
  * Open a `.pngt` and build its manifest: session metadata, drivers, and every
  * lap with its distance coverage, read from laps.json when the exporter stored
- * it, else measured from the lap's `lap_distance`.
+ * it, else measured from the lap's `lap_distance`. An all-in-one save pairs
+ * with its own embedded session, which wins over `options.pairing`.
  */
 export async function openLapRecording(
   data: Uint8Array | ArrayBuffer | Blob,
@@ -396,6 +440,9 @@ export async function openLapRecording(
 ): Promise<OpenedLapRecording> {
   const archive = await openLapArchive(data);
   const { zip, folders } = archive;
+  const embedded = archive.sessionDataPath
+    ? await zip.file(archive.sessionDataPath)?.async("text")
+    : undefined;
 
   const sessionText = await zip.file("session.json")?.async("text");
   if (!sessionText) throw new Error("Recording is missing session.json");
@@ -470,7 +517,14 @@ export async function openLapRecording(
     }),
   );
 
-  const pairing = options.pairing;
+  let pairing = options.pairing;
+  if (embedded) {
+    try {
+      pairing = buildRecordingPairing(options.fileName, JSON.parse(embedded));
+    } catch {
+      // A broken embedded session leaves the laps readable, unpaired.
+    }
+  }
   // Without the paired JSON, the longest timed lap is the best length estimate.
   const recordedLength = Math.max(
     0,

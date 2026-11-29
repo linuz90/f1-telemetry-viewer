@@ -72,7 +72,7 @@ The folder is scanned recursively, so your normal Pits n' Giggles layout can sta
 SessionType_Track_YYYY_MM_DD_HH_mm_ss.json
 ```
 
-Lap recordings (`.pngt`) anywhere under the folder pair with their session automatically.
+Lap recordings (`.pngt`) anywhere under the folder pair with their session automatically. Pits n' Giggles' all-in-one saves, one `.pngt` per session with no `.json`, work as they are.
 
 ## Supported Data
 

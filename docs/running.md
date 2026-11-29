@@ -12,7 +12,7 @@ The app tries the local telemetry API, then the bundled demo, then browser uploa
 
 ## Finding a session's JSON
 
-When given a localhost URL or screenshot, open the telemetry file behind that exact page before guessing. `pnpm find-session <slug-or-url>` resolves it, but searches only `.env`'s `TELEMETRY_DIR`; for a `dev:telemetry` or `dev:debug` server, search that folder for the slug with `-` turned back into `_` (case-insensitive). Uploaded files and `dev:prod` have no file on disk.
+When given a localhost URL or screenshot, open the telemetry file behind that exact page before guessing. `pnpm find-session <slug-or-url>` resolves it (an all-in-one `.pngt` when there is no `.json`: `unzip -p <file> 'session_data/*'` prints its session), but searches only `.env`'s `TELEMETRY_DIR`; for a `dev:telemetry` or `dev:debug` server, search that folder for the slug with `-` turned back into `_` (case-insensitive). Uploaded files and `dev:prod` have no file on disk.
 
 ## Worktrees and ports
 

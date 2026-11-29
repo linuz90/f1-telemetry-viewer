@@ -61,7 +61,8 @@ export interface BuiltSessionSummary {
 // each stint's best valid lap, and setup, for stint comparison. (10 and 11
 // were this work in progress.)
 // 13: summaries carry `firstLapMs`, so dedupe keeps separate runs listed.
-export const SESSION_SUMMARY_CACHE_VERSION = 13;
+// 14: an all-in-one `.pngt` is a session source; its slug drops `.pngt`.
+export const SESSION_SUMMARY_CACHE_VERSION = 14;
 
 function getDrivers(session: TelemetrySession | undefined): DriverData[] {
   return session?.["classification-data"] ?? [];

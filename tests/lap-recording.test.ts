@@ -29,6 +29,8 @@ import type {
 import { range, syntheticLap } from "../src/utils/lapRecording/syntheticLap";
 import { lapRefKey, parseLapRefs } from "../src/analysis/lapTelemetrySelection";
 import { openDroppedFile } from "../src/context/lapImports";
+import { loadEmbeddedSessions } from "../src/context/zipLoader";
+import { toSlug } from "../src/utils/parseFilename";
 import { buildPngt } from "./lapRecordingFixtures";
 
 const TRACK_LENGTH = 4000;
@@ -396,6 +398,86 @@ test("a recording pairs with its Just_in_case session JSON", () => {
     "race_suzuka_2026_10_17_10_34_14",
   );
   assert.equal(pair("Race_Suzuka_2026_10_17_10_34_08.pngt"), undefined);
+});
+
+test("an all-in-one save pairs its laps with its own session, and a dropped one opens it", async (t) => {
+  const stem = "Short_Qualifying_Zandvoort_2026_02_07_11_33_48";
+  const sessionText = await readFile(
+    new URL(
+      "./fixtures/session-index/short-qualifying-zandvoort-2026-02-07-11-33-48.json",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  const own = buildRecordingPairing(`${stem}.pngt`, JSON.parse(sessionText));
+  const bytes = await buildPngt({
+    track: "Zandvoort",
+    sessionData: { path: `session_data/${stem}.json`, text: sessionText },
+    drivers: [
+      {
+        index: 19,
+        name: "RUSSELL",
+        laps: [
+          {
+            lapNumber: 1,
+            lapTimeMs: fullLap.lapTimeMs,
+            channels: fullLap.channels,
+          },
+        ],
+      },
+    ],
+  });
+
+  const root = await mkdtemp(path.join(tmpdir(), "lap-recording-aio-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(path.join(root, "2026_02_07"));
+  await writeFile(path.join(root, "2026_02_07", `${stem}.pngt`), bytes);
+  // A sidecar that would pair by name loses to the archive's own session.
+  await writeFile(
+    path.join(
+      root,
+      "2026_02_07",
+      stem.replace("Zandvoort", "Zandvoort_Manual") + ".json",
+    ),
+    JSON.stringify({ "session-info": { "track-length": 9999 } }),
+  );
+  const index = createLapRecordingIndex({
+    telemetryDir: root,
+    indexFile: path.join(root, ".cache", "lap-index.json"),
+    logger: { info() {}, warn() {} },
+  });
+  const [summary] = await index.list();
+  assert.equal(summary.sessionSlug, toSlug(`${stem}.pngt`));
+  assert.equal(summary.playerIndex, 19);
+  assert.equal(summary.trackLengthM, own.trackLengthM);
+  const manifest = await index.manifest(summary.id);
+  assert.equal(manifest?.weather, "Clear");
+
+  // Dropped in the browser, its session opens too, unless its JSON came along.
+  const file = { fileName: `${stem}.pngt`, data: bytes };
+  const dropped = await loadEmbeddedSessions([file], new Set());
+  assert.deepEqual(
+    dropped.sessions.map((session) => session.slug),
+    [summary.sessionSlug],
+  );
+  assert.ok(dropped.sessionData.has(summary.sessionSlug!));
+  const withJson = await loadEmbeddedSessions(
+    [file],
+    new Set([summary.sessionSlug!]),
+  );
+  assert.equal(withJson.sessions.length, 0);
+  // Two saves sharing a name, one per folder of a zip: the first wins.
+  const twice = await loadEmbeddedSessions(
+    [file, { fileName: `copy/${stem}.pngt`, data: bytes }],
+    new Set(),
+  );
+  assert.equal(twice.sessions.length, 1);
+  assert.equal(twice.sessions[0].relativePath, `${stem}.pngt`);
+  const lapOnly = await loadEmbeddedSessions(
+    [{ fileName: `${stem}.pngt`, data: await buildPngt({ drivers: [] }) }],
+    new Set(),
+  );
+  assert.equal(lapOnly.sessions.length, 0);
 });
 
 test("the API lists, describes and serves recorded laps from a telemetry folder", async (t) => {
