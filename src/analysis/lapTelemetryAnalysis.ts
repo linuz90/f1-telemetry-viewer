@@ -2,6 +2,7 @@ import type { LapTrace } from "../utils/lapRecording/types";
 import { titleCaseName } from "../utils/format";
 import { isRaceSessionType } from "../utils/sessionTypes";
 import type { TrackCorner } from "../utils/tracks";
+import { unwrapAngles } from "./trackMap";
 
 /**
  * Lap-against-lap analysis for Pits n' Giggles lap recordings.
@@ -324,6 +325,12 @@ export interface PreparedLap {
    */
   position?: { x: Float64Array; z: Float64Array };
   /**
+   * Where the car pointed, radians in the same world frame, when recorded
+   * (`motion.yaw`, part of the same Position preset). Unwrapped, so it runs
+   * on past ±π instead of jumping and can be interpolated.
+   */
+  yaw?: Float64Array;
+  /**
    * What the wheels were on, when recorded (`surface_type.*`): 0 all four on
    * the road, 1 at least one on a kerb, 2 at least one off it.
    */
@@ -619,6 +626,11 @@ export function prepareLap(
           z: channel("motion.position.z", hasPosition),
         }
       : undefined;
+  // Unwrapped after the gaps are held, so a gap that spans the wrap at ±π
+  // is never blended through the opposite heading.
+  const yaw = recorded("motion.yaw")
+    ? unwrapAngles(channel("motion.yaw"))
+    : undefined;
   // Surface types are categories: a missing sample is unknown, drawn as
   // road, never a value interpolated between two kinds of ground.
   const wheels = SURFACE_CHANNELS.filter(recorded).map((name) => trace[name]!);
@@ -661,6 +673,7 @@ export function prepareLap(
     },
     wearStartPct: wear.length > 0 ? Math.max(...wear) : undefined,
     position,
+    yaw,
     surface,
   };
 }
@@ -688,6 +701,8 @@ export interface LapSeries {
   ersRecorded: { store: boolean; mode: boolean };
   /** World position at each grid point; see `PreparedLap.position`. */
   position?: { x: Float32Array; z: Float32Array };
+  /** Where the car pointed at each grid point; see `PreparedLap.yaw`. */
+  yaw?: Float32Array;
   /** Road, kerb or off at each grid point; see `PreparedLap.surface`. */
   surface?: Float32Array;
 }
@@ -786,6 +801,7 @@ export function buildLapSeries(laps: readonly PreparedLap[]): LapSeriesSet {
         x: resample(lap, lap.position.x, grid),
         z: resample(lap, lap.position.z, grid),
       },
+      yaw: lap.yaw && resample(lap, lap.yaw, grid),
       surface: lap.surface && resample(lap, lap.surface, grid, "step"),
     };
   });

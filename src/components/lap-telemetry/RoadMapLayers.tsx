@@ -8,12 +8,15 @@ import {
   bendAt,
   pointOnRoad,
   roadAt,
+  type LapLine,
   type MapBox,
   type TrackMapGeometry,
   type TrackMarkers,
 } from "../../analysis/trackMap";
 import { CHART_THEME } from "../../constants/colors";
 import { cn } from "../../utils/cn";
+import { getFormulaKey } from "../../utils/sessionTypes";
+import { isF126 } from "./ers";
 import { useHoverDistance, type HoverStore } from "./hoverStore";
 import { tipTone } from "./LapTipsList";
 import { colorLap, colorRuns, type MapLayer } from "./mapLayers";
@@ -611,26 +614,53 @@ export const LapLines = memo(function LapLines({
   );
 });
 
+/** The marker's size on screen while the real car would be smaller. */
+const CAR_MIN_LENGTH_PX = 16;
+const CAR_MIN_WIDTH_PX = 8;
+/** Lap B's marker, at that minimum, beside lap A's. */
+const CAR_B_SCALE = 0.85;
+/** Either side of the cursor, for the direction the road or line runs. */
+const TANGENT_SPAN_M = 3;
+
+/** A real car, metres, as Pits n' Giggles' track radar draws it. */
+function carSize(recording: { formula?: string; gameYear?: number }) {
+  if (isF126(recording)) return { lengthM: 5.4, widthM: 1.9 };
+  if (getFormulaKey(recording.formula) === "f2")
+    return { lengthM: 5.285, widthM: 1.9 };
+  return { lengthM: 5.63, widthM: 2 };
+}
+
 /**
- * Lap B's cursor shows where it was at the same moment as A, so the gap
- * reads as distance on the road.
+ * Each lap's car at the cursor, a top-down silhouette with a pointed nose.
+ * Lap B's shows where it was at the same moment as A, so the gap reads as
+ * distance on the road. On its own driven line a car points where it
+ * pointed, from a recorded yaw, so its angle to the line is the slip through
+ * a corner. Everywhere else (a lane, the time layer's centre line, a lap
+ * without yaw) it points along the road: a lane folds back on itself in a
+ * tight corner when zoomed out, and yaw against a line the car never drove
+ * would read as slip. Drawn to scale once the view is close enough.
  */
-export function Cursors({
+export function Cars({
   store,
   series,
   slots,
   drawn,
-  radius,
+  lines,
+  centre,
+  pxPerM,
 }: {
   store: HoverStore;
   series: LapSeriesSet;
   slots: readonly SlotLap[];
   drawn: readonly Drawn[];
-  radius: number;
+  lines: readonly LapLine[];
+  /** The road's centre line, for its direction. */
+  centre: { x: Float32Array; y: Float32Array };
+  pxPerM: number;
 }) {
   const hover = useHoverDistance(store);
-  if (hover === null) return null;
-  const { grid, laps } = series;
+  if (hover === null || pxPerM <= 0) return null;
+  const { grid, laps, trackLengthM } = series;
   const elapsed = valueAt(grid, laps[0].time, hover);
   return laps
     .map((lap, index) => {
@@ -638,19 +668,57 @@ export function Cursors({
       // One drawn line means the laps share it (the time layer's centre line).
       const line = drawn[index] ?? drawn[0];
       const distance = index === 0 ? hover : valueAt(lap.time, grid, elapsed);
+      const x = valueAt(grid, line.x, distance);
+      const y = valueAt(grid, line.y, distance);
+      const heading = line.driven ? lines[index]?.heading : undefined;
+      let angle: number;
+      if (heading) {
+        angle = valueAt(grid, heading, distance);
+      } else {
+        const along = line.driven ? line : centre;
+        const before = Math.max(0, distance - TANGENT_SPAN_M);
+        const after = Math.min(trackLengthM, distance + TANGENT_SPAN_M);
+        angle = Math.atan2(
+          valueAt(grid, along.y, after) - valueAt(grid, along.y, before),
+          valueAt(grid, along.x, after) - valueAt(grid, along.x, before),
+        );
+      }
+      const car = carSize(slot?.candidate.recording ?? {});
+      const scale = index === 0 ? 1 : CAR_B_SCALE;
+      // Screen pixels, turned into metres by the transform's scale.
+      const length = Math.max(CAR_MIN_LENGTH_PX * scale, car.lengthM * pxPerM);
+      const width = Math.max(CAR_MIN_WIDTH_PX * scale, car.widthM * pxPerM);
       return (
-        <circle
+        <path
           key={lap.key}
-          cx={valueAt(grid, line.x, distance)}
-          cy={valueAt(grid, line.y, distance)}
-          r={index === 0 ? radius : radius * 0.8}
+          d={carPath(length, width)}
+          transform={`translate(${x.toFixed(2)} ${y.toFixed(2)}) rotate(${((angle * 180) / Math.PI).toFixed(1)}) scale(${(1 / pxPerM).toFixed(5)})`}
           fill={slot?.color ?? CHART_THEME.muted}
           stroke="var(--color-tone-950)"
-          strokeWidth={2}
+          strokeWidth={1.5}
+          strokeLinejoin="round"
           vectorEffect="non-scaling-stroke"
           className="pointer-events-none"
         />
       );
     })
     .reverse();
+}
+
+/** A car seen from above, nose along +x, centred on the origin. */
+function carPath(length: number, width: number): string {
+  const back = -length / 2;
+  const shoulder = length * 0.2;
+  const nose = length / 2;
+  const half = width / 2;
+  const tip = half * 0.35;
+  return [
+    `M${back} ${-half}`,
+    `L${shoulder} ${-half}`,
+    `L${nose} ${-tip}`,
+    `L${nose} ${tip}`,
+    `L${shoulder} ${half}`,
+    `L${back} ${half}`,
+    "Z",
+  ].join("");
 }

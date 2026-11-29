@@ -146,6 +146,7 @@ export function LapComparisonView({
               series.grid,
               series.trackLengthM,
               lap.position,
+              lap.yaw,
             ),
           )
         : undefined,
@@ -211,10 +212,11 @@ export function LapComparisonView({
       selectedTip ? { from: selectedTip.from, to: selectedTip.to } : undefined,
     [selectedTip],
   );
-  // Without a hover the readouts rest on the tip in focus, else the one
-  // worth most, so the cards open on a moment that matters, not on dashes.
-  // Zoomed to a sector, only tips in view count, and the resting point
-  // stays inside it.
+  // Without a hover the cursor rests on the tip in focus, else the one worth
+  // most, so the readouts and the cars on the map open on a moment that
+  // matters, not on dashes. It rests at the corner's slowest point, inside
+  // what the map frames, or halfway down a straight. Zoomed to a sector,
+  // only tips in view count, and the resting point stays inside it.
   const [viewFrom, viewTo] = zoom ?? [0, trackLengthM];
   const restTip =
     selectedTip ??
@@ -228,19 +230,21 @@ export function LapComparisonView({
           : best,
       undefined,
     );
-  const rest = useMemo(
-    () =>
-      restTip
-        ? {
-            distance: Math.min(
-              viewTo,
-              Math.max(viewFrom, (restTip.from + restTip.to) / 2),
-            ),
-            label: restTip.title,
-          }
-        : undefined,
-    [restTip, viewFrom, viewTo],
+  const restUnit = comparison?.units.find(
+    (unit) => unit.index === restTip?.unitIndex,
   );
+  const restDistance = !restTip
+    ? null
+    : Math.min(
+        viewTo,
+        Math.max(
+          viewFrom,
+          restUnit?.kind === "corner"
+            ? restUnit.apexD
+            : (restTip.from + restTip.to) / 2,
+        ),
+      );
+  useEffect(() => hoverStore.setRest(restDistance), [hoverStore, restDistance]);
   const comparisonSlot = slots[1];
   const comparisonName = !comparisonSlot
     ? ""
@@ -260,6 +264,11 @@ export function LapComparisonView({
   const selectTip = (tip: LapTip | null) => {
     setSelectedStretch(null);
     setSelectedTipId(tip?.id ?? null);
+    // The tip takes the cursor: a parked head lets go, and so does a hover
+    // until the pointer moves again, such as the click on a map pill that
+    // the map then glides away from.
+    hoverStore.set(null);
+    if (!hoverStore.isPlaying()) hoverStore.seek(null);
     if (!tip) {
       setZoom(null);
       return;
@@ -428,9 +437,11 @@ export function LapComparisonView({
     <p className="flex items-start justify-between gap-3 rounded-lg bg-tone-800/40 px-3 py-2 text-xs text-tone-400">
       <span>
         To compare racing lines, record the car's position: turn on{" "}
-        <span className="text-tone-200">Position X</span> and{" "}
-        <span className="text-tone-200">Position Z</span> in the Lap analyzer's
-        sensors in Pits n' Giggles.
+        <span className="text-tone-200">Position X</span>,{" "}
+        <span className="text-tone-200">Position Z</span> and{" "}
+        <span className="text-tone-200">Yaw</span> in the Lap analyzer's sensors
+        in Pits n' Giggles. Yaw turns each car on the map to show its slip
+        through corners.
       </span>
       <button
         type="button"
@@ -565,7 +576,7 @@ export function LapComparisonView({
             sectorStarts={sectorStarts}
             track={track}
             showBattery={hasBattery}
-            rest={rest}
+            restLabel={restTip?.title}
           />
         </>
       }

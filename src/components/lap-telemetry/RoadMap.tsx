@@ -24,7 +24,7 @@ import { cn } from "../../utils/cn";
 import type { HoverStore } from "./hoverStore";
 import { layerLegend, type MapLayer } from "./mapLayers";
 import {
-  Cursors,
+  Cars,
   Furniture,
   LapLines,
   Road,
@@ -346,11 +346,11 @@ export function RoadMap({
     [series.laps, lines, zoomedIn, laneKey, centre],
   );
 
-  // The path lap A's dot is drawn on, which at close zoom is its own line.
+  // The path lap A's car is drawn on, which at close zoom is its own line.
   const cursorLine = layer === "time" ? centre : (drawn[0] ?? centre);
   // Follow keeps lap A's cursor in the middle of a zoomed view. Subscribed
   // here rather than read with a hook, so the map only re-renders on every
-  // cursor move while it is actually following. It runs again when the dot's
+  // cursor move while it is actually following. It runs again when the car's
   // path changes (another layer, another zoom), so the view re-centres then.
   useEffect(() => {
     if (!follow) return;
@@ -490,14 +490,16 @@ export function RoadMap({
                   width={MAP_LINE_WIDTH_PX}
                 />
               )}
-              <Cursors
+              <Cars
                 store={hoverStore}
                 series={series}
                 slots={slots}
                 drawn={
                   layer === "time" ? [{ ...centre, driven: false }] : drawn
                 }
-                radius={px(6)}
+                lines={lines}
+                centre={centre}
+                pxPerM={pxPerM}
               />
             </>
           </svg>

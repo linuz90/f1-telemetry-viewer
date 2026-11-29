@@ -30,6 +30,7 @@ export type LapChannel =
   // has them only when the driver turned them on.
   | "motion.position.x"
   | "motion.position.z"
+  | "motion.yaw"
   | "surface_type.fl"
   | "surface_type.fr"
   | "surface_type.rl"

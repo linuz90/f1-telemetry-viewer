@@ -159,6 +159,116 @@ test("a recorded lap is placed through the layout's turn into the map frame", ()
   assert.ok(Math.abs(Math.hypot(lane.x[20], lane.y[20]) - RADIUS) < 0.1);
 });
 
+/** World (x, z) of a map-frame point or direction: `toMapFrame` undone. */
+function toWorld(
+  mapX: number,
+  mapY: number,
+  { rotation = 0, mirror = false }: { rotation?: number; mirror?: boolean },
+): [x: number, z: number] {
+  const x = mapX * Math.cos(rotation) + mapY * Math.sin(rotation);
+  const z = -mapX * Math.sin(rotation) + mapY * Math.cos(rotation);
+  return [mirror ? -x : x, z];
+}
+
+test("a recorded yaw turns each car on its line, and one that disagrees is dropped", () => {
+  const grid = Float64Array.from({ length: 200 }, (_, i) => i * 6);
+  for (const frame of [{ rotation: 0.6 }, { rotation: -1.2, mirror: true }]) {
+    const geometry = buildTrackMapGeometry(circle(frame));
+    const x = new Float32Array(grid.length);
+    const z = new Float32Array(grid.length);
+    /** Yaw for a car pointing `slip` radians off the road, in the radar's frame. */
+    const yawFor = (slip: number) =>
+      Float32Array.from(grid, (d) => {
+        const angle = d / RADIUS;
+        const facing = angle + Math.PI / 2 + slip;
+        const [fx, fz] = toWorld(Math.cos(facing), Math.sin(facing), frame);
+        return Math.atan2(fx, fz);
+      });
+    grid.forEach((d, i) => {
+      const angle = d / RADIUS;
+      [x[i], z[i]] = toWorld(
+        RADIUS * Math.cos(angle),
+        RADIUS * Math.sin(angle),
+        frame,
+      );
+    });
+
+    // Square to the road, the car points along its own line.
+    const straight = buildLapLine(
+      geometry,
+      grid,
+      CIRCLE_LENGTH,
+      { x, z },
+      yawFor(0),
+    );
+    assert.ok(straight.heading, "a yaw that agrees is kept");
+    grid.forEach((d, i) => {
+      const along = d / RADIUS + Math.PI / 2;
+      assert.ok(Math.cos(straight.heading![i] - along) > 0.9999);
+    });
+    // Unwrapped, so a car can be drawn between two grid points.
+    for (let i = 1; i < grid.length; i += 1) {
+      assert.ok(
+        Math.abs(straight.heading![i] - straight.heading![i - 1]) < 0.1,
+      );
+    }
+
+    // Sliding 8 degrees, it sits 8 degrees off its line.
+    const sliding = buildLapLine(
+      geometry,
+      grid,
+      CIRCLE_LENGTH,
+      { x, z },
+      yawFor(0.14),
+    );
+    const along = grid[8] / RADIUS + Math.PI / 2;
+    const off = Math.abs(
+      Math.atan2(
+        Math.sin(sliding.heading![8] - along),
+        Math.cos(sliding.heading![8] - along),
+      ),
+    );
+    assert.ok(Math.abs(off - 0.14) < 0.001, `off by ${off}`);
+
+    // A yaw facing backwards is not the car's: the map falls back on the line.
+    const backwards = buildLapLine(
+      geometry,
+      grid,
+      CIRCLE_LENGTH,
+      { x, z },
+      yawFor(Math.PI),
+    );
+    assert.equal(backwards.heading, undefined);
+
+    // Positions held through gaps in the recording, four points in ten, give
+    // the check nothing to compare and do not sink a yaw that agrees.
+    const hold = (values: Float32Array) =>
+      values.map((value, i) =>
+        i % 10 >= 4 && i % 10 <= 7 ? values[i - (i % 10) + 3] : value,
+      );
+    const heldX = hold(x);
+    const heldZ = hold(z);
+    const held = buildLapLine(
+      geometry,
+      grid,
+      CIRCLE_LENGTH,
+      { x: heldX, z: heldZ },
+      yawFor(0),
+    );
+    assert.ok(held.heading, "held positions are left out of the check");
+
+    // Slip needs the line the car drove: a lane down the middle gets none.
+    const lane = buildLapLine(
+      geometry,
+      grid,
+      CIRCLE_LENGTH,
+      undefined,
+      yawFor(0),
+    );
+    assert.equal(lane.heading, undefined);
+  }
+});
+
 test("markers follow the car: active aero and overtake in 2026, DRS before", () => {
   const data = circle({
     aeroZones: [

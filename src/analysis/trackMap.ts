@@ -263,6 +263,17 @@ export function bendAt(
   return cross > 0 ? 1 : -1;
 }
 
+/** An angle series without its jumps at ±π, in place. */
+export function unwrapAngles<T extends Float32Array | Float64Array>(
+  values: T,
+): T {
+  for (let i = 1; i < values.length; i += 1) {
+    values[i] +=
+      2 * Math.PI * Math.round((values[i - 1] - values[i]) / (2 * Math.PI));
+  }
+  return values;
+}
+
 /** Game world (x, z) in the map frame the road is stored in. */
 export function toMapFrame(
   data: Pick<TrackMapData, "rotation" | "mirror">,
@@ -420,17 +431,39 @@ export interface LapLine {
   across: Float32Array;
   /** Road width at each grid point, metres. */
   widthM: Float32Array;
+  /**
+   * Where the car pointed at each grid point, as a map-frame angle (radians
+   * from +x towards +y, which runs down), unwrapped. Only for a recorded
+   * line, from a recorded yaw that agrees with it; the angle between the two
+   * is the car's slip.
+   */
+  heading?: Float32Array;
 }
 
 /**
+ * Below this mean cosine between yaw and the line's own direction, the yaw
+ * is not trusted: real slip is a few degrees, so this only trips on a
+ * channel that holds something else. Judgement.
+ */
+const HEADING_MIN_AGREEMENT = 0.9;
+/**
+ * A line that moves less than this between a grid point's neighbours (4 m
+ * apart) has a held position there, from a gap in the recording, and no
+ * direction to compare the yaw with.
+ */
+const HEADING_MIN_STEP_M = 1;
+
+/**
  * Put a lap on the road. `position` is the car's world x and z at each grid
- * point; without it the lap runs down the middle of the road.
+ * point; without it the lap runs down the middle of the road. `yaw` turns
+ * into `heading` on a recorded line, the only one slip can be read against.
  */
 export function buildLapLine(
   geometry: TrackMapGeometry,
   grid: Float64Array,
   trackLengthM: number,
   position: { x: Float32Array; z: Float32Array } | undefined,
+  yaw?: Float32Array,
 ): LapLine {
   const n = grid.length;
   const line: LapLine = {
@@ -457,7 +490,44 @@ export function buildLapLine(
       line.widthM[i] = section.widthM;
     }
   }
+  if (position && yaw) line.heading = headingOnMap(geometry, line, yaw);
   return line;
+}
+
+/**
+ * A recorded yaw as a map-frame angle, or undefined when it disagrees with
+ * the direction the line runs. The world frame is Pits n' Giggles' track
+ * radar's: at yaw ψ a car points along world (x, z) = (sin ψ, cos ψ).
+ * `toMapFrame` is linear, so it turns that direction as it turns a position,
+ * mirror included.
+ */
+function headingOnMap(
+  geometry: TrackMapGeometry,
+  line: Pick<LapLine, "x" | "y">,
+  yaw: Float32Array,
+): Float32Array | undefined {
+  const n = yaw.length;
+  const heading = new Float32Array(n);
+  let agreement = 0;
+  let compared = 0;
+  for (let i = 0; i < n; i += 1) {
+    const [dx, dy] = toMapFrame(
+      geometry.data,
+      Math.sin(yaw[i]),
+      Math.cos(yaw[i]),
+    );
+    heading[i] = Math.atan2(dy, dx);
+    const before = Math.max(0, i - 1);
+    const after = Math.min(n - 1, i + 1);
+    const stepX = line.x[after] - line.x[before];
+    const stepY = line.y[after] - line.y[before];
+    if (Math.hypot(stepX, stepY) < HEADING_MIN_STEP_M) continue;
+    agreement += Math.cos(heading[i] - Math.atan2(stepY, stepX));
+    compared += 1;
+  }
+  return compared > 0 && agreement / compared >= HEADING_MIN_AGREEMENT
+    ? unwrapAngles(heading)
+    : undefined;
 }
 
 /** A zone as plain stretches, split where it crosses the timing line. */

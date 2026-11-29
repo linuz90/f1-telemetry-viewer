@@ -144,6 +144,30 @@ test("a channel only counts as recorded when the lap's own samples carry it", ()
   assert.deepEqual([...classes].sort(), [0, 2]);
 });
 
+test("a recorded yaw runs on across ±π, through gaps and onto the grid", () => {
+  // A heading that turns steadily through a lap and a half, recorded the way
+  // the game reports it: wrapped into ±π, with a gap across one wrap.
+  const turned = lap("a", {}, {}, (channels) => {
+    channels["motion.yaw"] = channels.lap_distance.map((d) => {
+      if (d > 1500 && d < 1560) return Number.NaN;
+      const angle = (d / TRACK_LENGTH) * 3 * Math.PI;
+      return Math.atan2(Math.sin(angle), Math.cos(angle));
+    });
+  });
+  assert.ok(turned.yaw);
+  for (let i = 1; i < turned.yaw.length; i += 1) {
+    const step = turned.yaw[i] - turned.yaw[i - 1];
+    assert.ok(Math.abs(step) < 0.2, `jumped ${step} at ${turned.d[i]}`);
+  }
+  const series = buildLapSeries([turned]);
+  const end = series.laps[0].yaw!;
+  assert.ok(Math.abs(end[end.length - 1] - end[0] - 3 * Math.PI) < 0.05);
+
+  // A sensor left off records nothing, and no heading is invented.
+  const off = lap("b");
+  assert.equal(off.yaw, undefined);
+});
+
 test("no battery tip is written about a store that was not recorded", () => {
   // Lap A ran out of battery on the back straight and lost speed there.
   const drained = (d: number) =>

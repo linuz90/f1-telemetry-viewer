@@ -14,7 +14,7 @@ import { getTrackCorners } from "../../utils/tracks";
 import { readStoredBoolean, writeStoredBoolean } from "../../utils/storage";
 import { FocusToggle } from "../ui/FocusToggle";
 import { ersModeLabel, isF126 } from "./ers";
-import { useHoverDistance, type HoverStore } from "./hoverStore";
+import { useHoverDistance, useIsResting, type HoverStore } from "./hoverStore";
 import { PlaybackControls } from "./PlaybackControls";
 import type { LapPlayback } from "./useLapPlayback";
 import type { SlotLap } from "./types";
@@ -84,7 +84,7 @@ export function LapReadout({
   sectorStarts,
   track,
   showBattery,
-  rest,
+  restLabel,
 }: {
   series: LapSeriesSet;
   slots: readonly SlotLap[];
@@ -95,11 +95,12 @@ export function LapReadout({
   sectorStarts?: [number, number];
   /** False for cars that record no battery trace. */
   showBattery: boolean;
-  /** Where the cards rest without a hover or playback: a tip's stretch. */
-  rest?: { distance: number; label: string };
+  /** The tip the cursor rests on without a hover or playback. */
+  restLabel?: string;
 }) {
-  const hover = useHoverDistance(hoverStore);
-  const shown = hover ?? rest?.distance ?? null;
+  const shown = useHoverDistance(hoverStore);
+  const resting = useIsResting(hoverStore);
+  const hover = resting ? null : shown;
   const corners = useMemo(
     () => (track ? getTrackCorners(track, series.trackLengthM) : []),
     [track, series.trackLengthM],
@@ -119,8 +120,8 @@ export function LapReadout({
     hover === null || !lapA ? null : valueAt(series.grid, lapA.time, hover);
   const head =
     hover === null
-      ? rest
-        ? `${rest.label} · hover the traces or play the lap`
+      ? resting && restLabel
+        ? `${restLabel} · hover the traces or play the lap`
         : "Play the lap or hover the traces"
       : [
           elapsed === null ? null : formatElapsed(elapsed),
@@ -380,22 +381,26 @@ function InputCard({
           />
         </div>
         <div className="flex w-14 shrink-0 flex-col items-end justify-center font-mono tabular-nums leading-none">
-          {/* Captioned so the big number never reads as a turn number. */}
+          {/* Captioned so the big number never reads as a turn number. Each
+              size keeps the column's tight leading, so the three lines fit
+              the row and sit centred in it. */}
           <span className="flex items-baseline gap-1">
             <span className="text-[9px] uppercase text-tone-600">Gear</span>
-            <span className="text-2xl font-semibold text-tone-100">
+            <span className="text-2xl/none font-semibold text-tone-100">
               {gear === null ? "–" : gear <= 0 ? "N" : Math.round(gear)}
             </span>
           </span>
-          <span className="mt-1 text-sm text-tone-300">
-            {speed === null ? "–" : Math.round(speed)}
+          <span className="mt-1.5 flex items-baseline gap-1">
+            <span className="text-sm/none text-tone-300">
+              {speed === null ? "–" : Math.round(speed)}
+            </span>
+            <span className="text-[9px] text-tone-600">km/h</span>
           </span>
-          <span className="mt-0.5 text-[9px] text-tone-600">km/h</span>
           {showBattery && (
             // Never empty, so the centred column cannot jump.
             <span
               className={cn(
-                "mt-1 flex items-center gap-1 text-[9px] font-semibold uppercase tracking-wide",
+                "mt-1.5 flex items-center gap-1 text-[9px] font-semibold uppercase tracking-wide",
                 // The dot carries the mode's colour; the word stays ink.
                 derating ? "text-tone-600" : "text-tone-500",
               )}
