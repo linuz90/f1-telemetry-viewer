@@ -39,14 +39,10 @@ import {
   useLapTraces,
 } from "../../hooks/useLapRecordings";
 import { useSessionList } from "../../hooks/useSessionList";
-import { cn } from "../../utils/cn";
 import { msToLapTime } from "../../utils/format";
 import { trackPath } from "../../utils/routes";
 import { getTrackDisplayName } from "../../utils/tracks";
-import { Panel } from "../ui/Panel";
 import { buttonVariants } from "../ui/Button";
-import { scrollBelowPageTabsClass } from "../ui/pageTabs";
-import { SectionHeader } from "../ui/SectionHeader";
 import { LoadingRegion, Skeleton } from "../ui/Skeleton";
 import { driverLabel, recordingLabel } from "./labels";
 import { CompareSuggestions } from "./CompareSuggestions";
@@ -54,7 +50,7 @@ import { LapChips } from "./LapChips";
 import { LapComparisonView } from "./LapComparisonView";
 import { LapImportsRow } from "./LapImportsRow";
 import { LapPicker } from "./LapPicker";
-import { LapViewSwitch } from "./LapViewSwitch";
+import { LapTelemetryFrame } from "./LapTelemetryFrame";
 import { SLOT_NAMES, type SlotLap } from "./types";
 
 export type LapTelemetryScope =
@@ -83,28 +79,6 @@ const KIND_NOUNS: Record<TrackSessionKind, string> = {
   race: "race",
   "time-trial": "time trial",
 };
-
-function SectionShell({
-  action,
-  children,
-}: {
-  action?: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <Panel
-      id={LAP_TELEMETRY_ANCHOR}
-      className={cn("space-y-4", scrollBelowPageTabsClass)}
-    >
-      <SectionHeader
-        title="Lap telemetry"
-        hint="Recorded laps, aligned by distance"
-        action={action}
-      />
-      {children}
-    </Panel>
-  );
-}
 
 /** A glyph and one line: why there is nothing to compare here. */
 function EmptyNote({ children }: { children: ReactNode }) {
@@ -498,23 +472,23 @@ export function LapTelemetrySection({ scope }: { scope: LapTelemetryScope }) {
   // happening rather than leaving the tab blank.
   if (recordingsLoading) {
     return (
-      <SectionShell>
+      <LapTelemetryFrame>
         <LoadingRegion label="Loading recorded laps" className="space-y-4">
           <Skeleton className="h-11.5 w-64 rounded-xl" />
           <TraceSkeletons />
         </LoadingRegion>
-      </SectionShell>
+      </LapTelemetryFrame>
     );
   }
   if (scope.kind === "session" && !sessionRecording) {
     return (
-      <SectionShell>
+      <LapTelemetryFrame>
         <EmptyNote>
           {recordingsFailed
             ? "Could not load the lap recordings."
             : "No laps were recorded in this session."}
         </EmptyNote>
-      </SectionShell>
+      </LapTelemetryFrame>
     );
   }
   // The track pool holds valid, pit-free bests only; a family whose complete
@@ -526,14 +500,14 @@ export function LapTelemetrySection({ scope }: { scope: LapTelemetryScope }) {
     urlRefs.length === 0
   ) {
     return (
-      <SectionShell>
+      <LapTelemetryFrame>
         <EmptyNote>
           {recordingsFailed
             ? "Could not load the lap recordings."
             : `No complete ${KIND_NOUNS[scope.sessionKind]} laps recorded at ${getTrackDisplayName(scope.track)} yet.`}
         </EmptyNote>
         <LapImportsRow slugs={trackSlugs} />
-      </SectionShell>
+      </LapTelemetryFrame>
     );
   }
   if (
@@ -557,7 +531,7 @@ export function LapTelemetrySection({ scope }: { scope: LapTelemetryScope }) {
         recording.id !== sessionRecording.id && recording.completeLapCount > 0,
     );
     return (
-      <SectionShell>
+      <LapTelemetryFrame>
         <EmptyNote>
           This session was recorded, but no lap start to finish
           {partial ? (
@@ -582,7 +556,7 @@ export function LapTelemetrySection({ scope }: { scope: LapTelemetryScope }) {
             <ArrowRight className="size-3.5" />
           </Link>
         )}
-      </SectionShell>
+      </LapTelemetryFrame>
     );
   }
 
@@ -633,37 +607,42 @@ export function LapTelemetrySection({ scope }: { scope: LapTelemetryScope }) {
     slots.length < MAX_SELECTED_LAPS &&
     candidateByKey.size > slots.length;
 
+  const chips = (
+    <LapChips
+      slots={slots}
+      fastestKey={slots.length > 1 ? fastestKey : undefined}
+      // Alone, lap A gets the suggestions row below instead of a bare add.
+      canAdd={canAdd && slots.length > 1}
+      onOpenPicker={setPickerSlot}
+      // Removing A promotes B; the lone lap is written as solo so the
+      // default comparison does not come straight back.
+      onRemove={(index) =>
+        writeSelection(selected.filter((_, i) => i !== index))
+      }
+    />
+  );
+  // With two laps the gap at the line sits beside the chips, so the
+  // comparison view draws them.
+  const chipsInView = !!preparedLaps && slots.length > 1;
+
   return (
-    <SectionShell
+    <LapTelemetryFrame
+      canExpand={!!preparedLaps}
       action={
-        <span className="flex flex-wrap items-center justify-end gap-2">
-          {preparedLaps && <LapViewSwitch track={family?.track} />}
-          {analyzerUrl && (
-            <a
-              href={analyzerUrl}
-              target="_blank"
-              rel="noopener"
-              className={buttonVariants({ variant: "secondary", size: "sm" })}
-            >
-              Open in Lap Analyzer
-              <ExternalLink className="size-3.5" />
-            </a>
-          )}
-        </span>
+        analyzerUrl && (
+          <a
+            href={analyzerUrl}
+            target="_blank"
+            rel="noopener"
+            className={buttonVariants({ variant: "secondary", size: "sm" })}
+          >
+            Open in Lap Analyzer
+            <ExternalLink className="size-3.5" />
+          </a>
+        )
       }
     >
-      <LapChips
-        slots={slots}
-        fastestKey={slots.length > 1 ? fastestKey : undefined}
-        // Alone, lap A gets the suggestions row below instead of a bare add.
-        canAdd={canAdd && slots.length > 1}
-        onOpenPicker={setPickerSlot}
-        // Removing A promotes B; the lone lap is written as solo so the
-        // default comparison does not come straight back.
-        onRemove={(index) =>
-          writeSelection(selected.filter((_, i) => i !== index))
-        }
-      />
+      {!chipsInView && chips}
 
       {slots.length === 1 && canAdd && (
         <CompareSuggestions
@@ -704,6 +683,7 @@ export function LapTelemetrySection({ scope }: { scope: LapTelemetryScope }) {
           laps={preparedLaps}
           sectorStarts={sectorStarts}
           track={family?.track}
+          chips={chipsInView ? chips : undefined}
         />
       )}
 
@@ -725,6 +705,6 @@ export function LapTelemetrySection({ scope }: { scope: LapTelemetryScope }) {
           onClose={() => setPickerSlot(null)}
         />
       )}
-    </SectionShell>
+    </LapTelemetryFrame>
   );
 }

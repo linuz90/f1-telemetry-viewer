@@ -6,7 +6,6 @@ import {
 } from "../../analysis/lapTelemetryAnalysis";
 import { bendAt, type LapLine } from "../../analysis/trackMap";
 import { CHART_THEME } from "../../constants/colors";
-import type { LabFlags } from "../../lab/flags";
 import { chartTickClass } from "../charts/chartStyles";
 import { useHoverDistance, type HoverStore } from "./hoverStore";
 import { type FrameProps, PaneBackdrop, paneLabelProps } from "./paneParts";
@@ -23,26 +22,15 @@ const LINE_MARGIN = 0.18;
 /** However far a car left the road, the lane never shows more than this past a line. */
 const LINE_MAX_MARGIN = 1;
 
-interface LineScale {
-  /** Pane y for a place across the road at grid index `i`. */
-  y: (across: number, i: number) => number;
-  /** Pane y of the left and right white lines at grid index `i`. */
-  edge: (side: 0 | 1, i: number) => number;
-}
-
 function lineScale(
   lines: readonly LapLine[],
   range: [number, number],
   height: number,
-  flags: LabFlags,
-): LineScale {
+) {
   const recorded = lines.filter((line) => line.recorded);
-  const reference = recorded[0] ?? lines[0];
   let lo = 0;
   let hi = 1;
-  let widest = 0;
   for (let i = range[0]; i <= range[1]; i += 1) {
-    widest = Math.max(widest, reference.widthM[i]);
     for (const line of recorded) {
       lo = Math.min(lo, line.across[i]);
       hi = Math.max(hi, line.across[i]);
@@ -51,18 +39,7 @@ function lineScale(
   lo = Math.max(-LINE_MAX_MARGIN, lo) - LINE_MARGIN;
   hi = Math.min(1 + LINE_MAX_MARGIN, hi) + LINE_MARGIN;
   const inner = height - 8;
-  const place = (t: number) => 4 + (flags.lineFlip ? 1 - t : t) * inner;
-  if (flags.lineScale === "road") {
-    const y = (across: number) => place((across - lo) / (hi - lo));
-    return { y, edge: (side) => y(side) };
-  }
-  // Metres from the centre line, so a wider stretch of road looks wider.
-  const half = (Math.max(widest, 1) / 2) * (hi - lo);
-  const metres = (across: number, i: number) =>
-    (across - 0.5) * reference.widthM[i];
-  const y = (across: number, i: number) =>
-    place((metres(across, i) + half) / (2 * half));
-  return { y, edge: (side, i) => y(side, i) };
+  return (across: number) => 4 + ((across - lo) / (hi - lo)) * inner;
 }
 
 function tracePath(
@@ -165,7 +142,7 @@ export const LinePane = memo(function LinePane({
   extras: TraceExtras;
   hoverStore: HoverStore;
 }) {
-  const { lines, flags, markers, geometry } = extras;
+  const { lines, markers, geometry } = extras;
   if (!lines || lines.length === 0) return null;
   const plotWidth = plotWidthOf(width);
   const x = distanceScale(width, domain);
@@ -174,16 +151,15 @@ export const LinePane = memo(function LinePane({
     Math.max(0, lowerBound(grid, domain[0]) - 1),
     Math.min(grid.length - 1, lowerBound(grid, domain[1])),
   ];
-  const scale = lineScale(lines, range, height, flags);
-  const edgePath = (side: 0 | 1) =>
-    tracePath(grid, range, x, (i) => scale.edge(side, i));
+  const y = lineScale(lines, range, height);
+  const edgePath = (side: 0 | 1) => tracePath(grid, range, x, () => y(side));
   const leftEdge = edgePath(0);
   const rightEdge = edgePath(1);
   // The road is the left line forward, then the right line back.
   const reversedRight = (() => {
     const parts: string[] = [];
     for (let i = range[1]; i >= range[0]; i -= 1) {
-      parts.push(`L${x(grid[i]).toFixed(1)} ${scale.edge(1, i).toFixed(1)}`);
+      parts.push(`L${x(grid[i]).toFixed(1)} ${y(1).toFixed(1)}`);
     }
     return parts.join("");
   })();
@@ -199,22 +175,21 @@ export const LinePane = memo(function LinePane({
     color: slot?.color ?? CHART_THEME.muted,
     surface: lap.surface,
     line,
-    d: tracePath(grid, range, x, (i) => scale.y(line.across[i], i)),
+    d: tracePath(grid, range, x, (i) => y(line.across[i])),
   }));
   const between =
-    flags.lineFill && paths.length === 2
+    paths.length === 2
       ? `${paths[0].d}${(() => {
           const parts: string[] = [];
           for (let i = range[1]; i >= range[0]; i -= 1) {
             parts.push(
-              `L${x(grid[i]).toFixed(1)} ${scale.y(paths[1].line.across[i], i).toFixed(1)}`,
+              `L${x(grid[i]).toFixed(1)} ${y(paths[1].line.across[i]).toFixed(1)}`,
             );
           }
           return parts.join("");
         })()}Z`
       : null;
   const clipId = `${useId()}-clip`;
-  const mid = Math.round((range[0] + range[1]) / 2);
   const missing = series.laps.length - recorded.length;
 
   return (
@@ -246,8 +221,7 @@ export const LinePane = memo(function LinePane({
             strokeWidth={1}
           />
         ))}
-        {flags.lineApexMarks &&
-          markers &&
+        {markers &&
           geometry &&
           markers.corners
             .filter(
@@ -257,10 +231,9 @@ export const LinePane = memo(function LinePane({
               const at = (corner.startM + corner.endM) / 2;
               const bend = bendAt(geometry, at / series.trackLengthM);
               if (bend === 0) return null;
-              const i = Math.min(grid.length - 1, lowerBound(grid, at));
-              const inside = scale.edge(bend > 0 ? 1 : 0, i);
+              const inside = y(bend > 0 ? 1 : 0);
               // Points from the inside line into the road.
-              const into = Math.sign(scale.edge(bend > 0 ? 0 : 1, i) - inside);
+              const into = Math.sign(y(bend > 0 ? 0 : 1) - inside);
               const px = x(at);
               return (
                 <path
@@ -283,7 +256,7 @@ export const LinePane = memo(function LinePane({
                 <path
                   key={`${run.from}-${run.level}`}
                   d={tracePath(grid, [run.from, run.to], x, (i) =>
-                    scale.y(path.line.across[i], i),
+                    y(path.line.across[i]),
                   )}
                   fill="none"
                   stroke={
@@ -308,18 +281,13 @@ export const LinePane = memo(function LinePane({
       <text x={GUTTER_LEFT + 6} y={13} {...paneLabelProps}>
         <tspan className="fill-tone-400">Line</tspan>
         <tspan className="fill-tone-600" dx={5}>
-          {flags.lineScale === "road" ? "across the road" : "m"}
+          across the road
         </tspan>
         {missing > 0 && (
           <tspan className="fill-tone-600" dx={8}>
             {recorded.length === 0
               ? "no position recorded"
               : "one lap has no position"}
-          </tspan>
-        )}
-        {recorded.some((entry) => entry.line.simulated) && (
-          <tspan className="fill-warning" dx={8}>
-            simulated
           </tspan>
         )}
       </text>
@@ -332,7 +300,7 @@ export const LinePane = memo(function LinePane({
       />
       <text
         x={GUTTER_LEFT - 6}
-        y={scale.edge(0, mid)}
+        y={y(0)}
         textAnchor="end"
         dominantBaseline="central"
         className={chartTickClass}
@@ -341,7 +309,7 @@ export const LinePane = memo(function LinePane({
       </text>
       <text
         x={GUTTER_LEFT - 6}
-        y={scale.edge(1, mid)}
+        y={y(1)}
         textAnchor="end"
         dominantBaseline="central"
         className={chartTickClass}

@@ -12,8 +12,8 @@ Page, chart and styling rules for the viewer. Keep this file current when a rule
 - The track Setups tab shows the quali setup (fastest or latest), the race setup and every setup run there, split into Dry and Wet (`sessionConditions()`: wet tyres or rain at save) with a selector when the track has both; each history row opens its full setup. `setupIdentity()` ignores brake bias and fuel, which drivers change mid-session.
 - The session log (`buildSessionLog()`, `SessionLog`) groups each day by circuit: a one-circuit day names it in the day header, a day across several gives each circuit a flag-and-name heading over its online event and practice group, so every card sits under its track.
 - `/ui-debug` is a dev-only page of UI fixtures (`src/pages/UiDebugPage.tsx`).
-- UI choices still being tuned are lab flags (`src/lab/flags.ts`): each has a default, the current recommendation, and the floating Lab panel overrides it per browser. The panel shows in dev and after `?lab=1` (off again with `?lab=0`). A flag is temporary: once its choice is settled, delete it and inline the winner. Read flags with `useLabFlags()` in the component that renders the choice, never in `src/analysis/`.
 - `src/components/ui/pageTabs.ts` owns the sticky tab bar shared by session and track pages and its tab-switch scroll. A sticky element or scroll target inside a tab panel takes its offset from there so it clears the stuck bar.
+- Lap telemetry is the one card wider than the page column, with its own full screen ([lap-telemetry.md](lap-telemetry.md#picking-and-showing-laps)).
 
 ## Charts
 

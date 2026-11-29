@@ -10,21 +10,13 @@ export const LAP_TRACE_PANES_STORAGE_KEY = "f1.lapTelemetry.panes";
 export const LAP_TRACE_HEIGHTS_STORAGE_KEY = "f1.lapTelemetry.paneHeights";
 export const LAP_INPUT_GHOST_STORAGE_KEY = "f1.lapTelemetry.inputGhost";
 
-/** Circuits whose collapsed-by-default section the user left open. */
-export const LAP_TIPS_OPEN_STORAGE_KEY = "f1.lapTelemetry.tipsOpen";
-
 /** IndexedDB database and object store holding imported `.pngt` files. */
 export const LAP_IMPORTS_DB_NAME = "f1-telemetry-viewer";
 export const LAP_IMPORTS_STORE_NAME = "lap-imports";
 
-/** Lab flag overrides, the floating panel's state, and whether the panel shows outside dev. */
-export const LAB_FLAGS_STORAGE_KEY = "f1.lab.flags";
-export const LAB_PANEL_STORAGE_KEY = "f1.lab.panel";
-export const LAB_ENABLED_STORAGE_KEY = "f1.lab.enabled";
-
-/** Lap telemetry's Traces or Map view, and the map's colour layer. */
-export const LAP_VIEW_STORAGE_KEY = "f1.lapTelemetry.view";
+/** Lap telemetry's map colour layer, and its Tips and Track panels as the driver last left them. */
 export const LAP_MAP_LAYER_STORAGE_KEY = "f1.lapTelemetry.mapLayer";
+export const LAP_PANELS_STORAGE_KEY = "f1.lapTelemetry.panels";
 
 /** Whether the battery ledger's stretch rows are open. */
 export const LAP_LEDGER_OPEN_STORAGE_KEY = "f1.lapTelemetry.ledgerOpen";

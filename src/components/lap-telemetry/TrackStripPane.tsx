@@ -1,5 +1,4 @@
 import { memo } from "react";
-import type { LabFlags } from "../../lab/flags";
 import {
   type FrameProps,
   GutterLabel,
@@ -21,14 +20,8 @@ const NAME_CHAR_PX = 5.4;
 /** Glyph width of the 9 px mono labels under the corners. */
 const LABEL_CHAR_PX = 5.6;
 
-export function trackStripHeight(flags: LabFlags): number {
-  return (
-    (flags.cornerLabels === "names" ? STRIP_NAME_ROW : 0) +
-    STRIP_PILL_HEIGHT +
-    (flags.trackZones || flags.brakeBoards ? STRIP_ZONE_ROW : 0) +
-    6
-  );
-}
+export const TRACK_STRIP_HEIGHT =
+  STRIP_NAME_ROW + STRIP_PILL_HEIGHT + STRIP_ZONE_ROW + 6;
 
 /**
  * The lap's corners as spans on the distance axis, so every trace below reads
@@ -43,15 +36,14 @@ export const TrackStripPane = memo(function TrackStripPane({
   sectorStarts,
   extras,
 }: FrameProps & { extras: TraceExtras }) {
-  const { markers, flags } = extras;
+  const { markers } = extras;
   if (!markers) return null;
   const plotWidth = plotWidthOf(width);
   const right = GUTTER_LEFT + plotWidth;
   const x = distanceScale(width, domain);
   const clamp = (value: number) =>
     Math.min(right, Math.max(GUTTER_LEFT, value));
-  const named = flags.cornerLabels === "names";
-  const pillY = 3 + (named ? STRIP_NAME_ROW : 0);
+  const pillY = 3 + STRIP_NAME_ROW;
   const zoneY = pillY + STRIP_PILL_HEIGHT + 4;
   const visible = (from: number, to: number) =>
     to > domain[0] && from < domain[1];
@@ -65,16 +57,13 @@ export const TrackStripPane = memo(function TrackStripPane({
     });
   // One name over each run of corners that share it ("Variante Tamburello" over 2, 3 and 4).
   const names: { name: string; x0: number; x1: number }[] = [];
-  if (named) {
-    for (const { corner, x0, x1 } of pills) {
-      if (!corner.name) continue;
-      const last = names[names.length - 1];
-      if (last?.name === corner.name) last.x1 = x1;
-      else names.push({ name: corner.name, x0, x1 });
-    }
+  for (const { corner, x0, x1 } of pills) {
+    if (!corner.name) continue;
+    const last = names[names.length - 1];
+    if (last?.name === corner.name) last.x1 = x1;
+    else names.push({ name: corner.name, x0, x1 });
   }
-  const showBoards =
-    flags.brakeBoards && domain[1] - domain[0] <= BOARD_HAIRLINE_SPAN_M * 2;
+  const showBoards = domain[1] - domain[0] <= BOARD_HAIRLINE_SPAN_M * 2;
   const boardLabels = domain[1] - domain[0] <= BOARD_HAIRLINE_SPAN_M;
   const inView = (d: number) => d >= domain[0] && d <= domain[1];
 
@@ -100,7 +89,7 @@ export const TrackStripPane = memo(function TrackStripPane({
         dashed: false,
         priority: 0,
       })),
-    ...(flags.trackZones ? markers.points : [])
+    ...markers.points
       .filter((point) => inView(point.atM))
       .map((point) => ({
         key: `${point.kind}-${point.atM}`,
@@ -116,7 +105,7 @@ export const TrackStripPane = memo(function TrackStripPane({
         priority: 1,
       })),
   ];
-  const zoneLabels: Tick[] = (flags.trackZones ? markers.wingZones : [])
+  const zoneLabels: Tick[] = markers.wingZones
     .filter((zone) => visible(zone.startM, zone.endM))
     .filter((zone) => clamp(x(zone.endM)) - clamp(x(zone.startM)) > 46)
     .map((zone) => ({
@@ -203,24 +192,23 @@ export const TrackStripPane = memo(function TrackStripPane({
           </g>
         );
       })}
-      {flags.trackZones &&
-        markers.wingZones
-          .filter((zone) => visible(zone.startM, zone.endM))
-          .map((zone) => {
-            const x0 = clamp(x(zone.startM));
-            const x1 = clamp(x(zone.endM));
-            return (
-              <rect
-                key={`${zone.startM}-${zone.endM}`}
-                x={x0}
-                y={zoneY}
-                width={Math.max(1, x1 - x0)}
-                height={3}
-                rx={1.5}
-                className="fill-tone-500"
-              />
-            );
-          })}
+      {markers.wingZones
+        .filter((zone) => visible(zone.startM, zone.endM))
+        .map((zone) => {
+          const x0 = clamp(x(zone.startM));
+          const x1 = clamp(x(zone.endM));
+          return (
+            <rect
+              key={`${zone.startM}-${zone.endM}`}
+              x={x0}
+              y={zoneY}
+              width={Math.max(1, x1 - x0)}
+              height={3}
+              rx={1.5}
+              className="fill-tone-500"
+            />
+          );
+        })}
       {ticks.map((tick) => (
         <g key={tick.key}>
           <line
@@ -268,13 +256,8 @@ export function BoardHairlines({
   /** Where the hairlines start: below the corner strip that labels them. */
   top: number;
 }) {
-  const { markers, flags } = extras;
-  if (
-    !markers ||
-    !flags.brakeBoards ||
-    domain[1] - domain[0] > BOARD_HAIRLINE_SPAN_M
-  )
-    return null;
+  const { markers } = extras;
+  if (!markers || domain[1] - domain[0] > BOARD_HAIRLINE_SPAN_M) return null;
   const x = distanceScale(width, domain);
   return markers.brakeBoards
     .filter((board) => board.atM >= domain[0] && board.atM <= domain[1])

@@ -25,25 +25,17 @@ import {
   type PaneId,
   type PaneSpec,
 } from "./panes";
-import {
-  DeployLanes,
-  DeployLegend,
-  deployLanesHeight,
-  DeployPane,
-  deployPaneHeight,
-} from "./DeployLanes";
+import { DeployPane, deployPaneHeight } from "./DeployLanes";
 import { LinePane } from "./LinePane";
 import {
   BoardHairlines,
-  trackStripHeight,
+  TRACK_STRIP_HEIGHT,
   TrackStripPane,
 } from "./TrackStripPane";
 import { GUTTER_LEFT, GUTTER_RIGHT, type TraceExtras } from "./traceLayout";
 import type { SlotLap } from "./types";
 
 const AXIS_HEIGHT = 34;
-/** Space between the Battery trace and the deploy lanes drawn under it. */
-const LANES_IN_PANE_GAP = 8;
 const PANE_GAP = 6;
 const MIN_DRAG_PX = 8;
 /** Grab-area height, centred on the gap below each pane and wider than it. */
@@ -155,8 +147,6 @@ interface PaneProps {
   domain: [number, number];
   highlight?: { from: number; to: number };
   sectorStarts?: [number, number];
-  /** Set on the Battery pane when the deploy lanes are drawn under its trace. */
-  lanes?: Pick<TraceExtras, "flags" | "is2026">;
 }
 
 const TracePane = memo(function TracePane({
@@ -168,7 +158,6 @@ const TracePane = memo(function TracePane({
   domain,
   highlight,
   sectorStarts,
-  lanes,
 }: PaneProps) {
   const spec = PANE_SPECS[id];
   const plotWidth = Math.max(1, width - GUTTER_LEFT - GUTTER_RIGHT);
@@ -176,12 +165,7 @@ const TracePane = memo(function TracePane({
   const [lo, hi] = paneDomain(spec, id, series, range);
   const x = (d: number) =>
     GUTTER_LEFT + ((d - domain[0]) / (domain[1] - domain[0])) * plotWidth;
-  // The trace keeps the pane's top; lanes, when present, take the bottom.
-  const lanesHeight = lanes
-    ? deployLanesHeight(series.laps.length, lanes.flags) + LANES_IN_PANE_GAP
-    : 0;
-  const traceHeight = height - lanesHeight;
-  const y = (v: number) => 4 + (1 - (v - lo) / (hi - lo)) * (traceHeight - 8);
+  const y = (v: number) => 4 + (1 - (v - lo) / (hi - lo)) * (height - 8);
   const bands = bandRects(domain, sectorStarts, x);
 
   const lines =
@@ -327,25 +311,6 @@ const TracePane = memo(function TracePane({
           </tspan>
         )}
       </text>
-      {lanes && (
-        <>
-          <DeployLegend
-            series={series}
-            x={GUTTER_LEFT + 96}
-            y={13}
-            flags={lanes.flags}
-            is2026={lanes.is2026}
-          />
-          <DeployLanes
-            series={series}
-            slots={slots}
-            width={width}
-            top={traceHeight + LANES_IN_PANE_GAP - 4}
-            domain={domain}
-            flags={lanes.flags}
-          />
-        </>
-      )}
       {id === "gap" && sectorStarts && (
         <SectorDeltas
           series={series}
@@ -676,17 +641,13 @@ export function LapTraceCharts({
     }
   };
 
-  const lanesInBattery = extras.flags.deployLanes === "battery";
   const lapCount = series.laps.length;
   const paneHeights = panes.map((pane) =>
     pane === "track"
-      ? trackStripHeight(extras.flags)
+      ? TRACK_STRIP_HEIGHT
       : pane === "deploy"
-        ? deployPaneHeight(lapCount, extras.flags)
-        : paneHeight(heights, pane) +
-          (pane === "ers" && lanesInBattery
-            ? deployLanesHeight(lapCount, extras.flags) + LANES_IN_PANE_GAP
-            : 0),
+        ? deployPaneHeight(lapCount)
+        : paneHeight(heights, pane),
   );
   const paneBottoms = paneHeights.map(
     (_, index) =>
@@ -740,7 +701,6 @@ export function LapTraceCharts({
                   {...frame}
                   series={series}
                   slots={slots}
-                  lanes={pane === "ers" && lanesInBattery ? extras : undefined}
                 />
               );
             })}
@@ -796,7 +756,6 @@ export function LapTraceCharts({
                 // Centre the grab area on the gap below the pane, not its edge.
                 top={paneBottoms[index] + PANE_GAP / 2}
                 width={width}
-                // The stored height is the trace's own; lanes under it add theirs.
                 height={paneHeight(heights, pane)}
                 onResize={(height) => setPaneHeight(pane, height)}
               />

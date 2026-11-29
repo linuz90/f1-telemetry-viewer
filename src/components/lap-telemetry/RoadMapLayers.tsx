@@ -13,7 +13,6 @@ import {
   type TrackMarkers,
 } from "../../analysis/trackMap";
 import { CHART_THEME } from "../../constants/colors";
-import type { LabFlags } from "../../lab/flags";
 import { cn } from "../../utils/cn";
 import { useHoverDistance, type HoverStore } from "./hoverStore";
 import { tipTone } from "./LapTipsList";
@@ -174,7 +173,6 @@ function MapText({
   y,
   sizePx,
   pxPerM,
-  upright,
   className,
   children,
 }: {
@@ -182,8 +180,6 @@ function MapText({
   y: number;
   sizePx: number;
   pxPerM: number;
-  /** Degrees the map is turned by, undone here so labels stay level. */
-  upright: number;
   className?: string;
   children: ReactNode;
 }) {
@@ -192,7 +188,6 @@ function MapText({
     <text
       x={x}
       y={y}
-      transform={upright ? `rotate(${upright} ${x} ${y})` : undefined}
       fontSize={size}
       textAnchor="middle"
       dominantBaseline="central"
@@ -213,7 +208,6 @@ export const Furniture = memo(function Furniture({
   trackLengthM,
   sectorStarts,
   pxPerM,
-  upright,
   corners,
 }: {
   geometry: TrackMapGeometry;
@@ -221,7 +215,6 @@ export const Furniture = memo(function Furniture({
   trackLengthM: number;
   sectorStarts?: [number, number];
   pxPerM: number;
-  upright: number;
   corners: boolean;
 }) {
   const scale = pxPerM || 1;
@@ -300,7 +293,6 @@ export const Furniture = memo(function Furniture({
               y={ly}
               sizePx={10}
               pxPerM={pxPerM}
-              upright={upright}
               className="fill-tone-300 font-semibold"
             >
               S{index + 2}
@@ -326,7 +318,6 @@ export const Furniture = memo(function Furniture({
                 y={ly}
                 sizePx={8.5}
                 pxPerM={pxPerM}
-                upright={upright}
                 className="fill-tone-400 font-mono"
               >
                 {point.kind === "speed-trap"
@@ -355,7 +346,6 @@ export const Furniture = memo(function Furniture({
                 y={ly}
                 sizePx={8.5}
                 pxPerM={pxPerM}
-                upright={upright}
                 className="fill-tone-200 font-mono font-medium"
               >
                 {board.distanceM}
@@ -378,7 +368,6 @@ export const Furniture = memo(function Furniture({
                 y={ly}
                 sizePx={10}
                 pxPerM={pxPerM}
-                upright={upright}
                 className="fill-tone-300 font-mono font-medium tabular-nums"
               >
                 {corner.number}
@@ -623,23 +612,20 @@ export const LapLines = memo(function LapLines({
 });
 
 /**
- * Each lap's car at the cursor. Lap B sits either at the same place on the
- * lap, or where it was at the same moment, which shows the gap as distance
- * on the road.
+ * Lap B's cursor shows where it was at the same moment as A, so the gap
+ * reads as distance on the road.
  */
 export function Cursors({
   store,
   series,
   slots,
   drawn,
-  ghost,
   radius,
 }: {
   store: HoverStore;
   series: LapSeriesSet;
   slots: readonly SlotLap[];
   drawn: readonly Drawn[];
-  ghost: LabFlags["mapGhost"];
   radius: number;
 }) {
   const hover = useHoverDistance(store);
@@ -651,10 +637,7 @@ export function Cursors({
       const slot = slots.find((entry) => entry.key === lap.key);
       // One drawn line means the laps share it (the time layer's centre line).
       const line = drawn[index] ?? drawn[0];
-      const distance =
-        index === 0 || ghost === "distance"
-          ? hover
-          : valueAt(lap.time, grid, elapsed);
+      const distance = index === 0 ? hover : valueAt(lap.time, grid, elapsed);
       return (
         <circle
           key={lap.key}

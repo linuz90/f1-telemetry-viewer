@@ -22,7 +22,6 @@ import { ZipUploadScreen } from "./components/ZipUploadScreen";
 import { GlobalDropZone } from "./components/GlobalDropZone";
 import { LapImportDialog } from "./components/lap-telemetry/LapImportDialog";
 import { PNG_VERSION_TITLE_PREFIX } from "./config/branding";
-import { isLabEnabled } from "./lab/flags";
 import { sessionSaveSlugs } from "./utils/deduplicateSessions";
 import {
   dashboardPath,
@@ -37,9 +36,6 @@ const UiDebugPage = import.meta.env.DEV
       })),
     )
   : null;
-
-// Loaded only where the panel shows, so the default bundle carries no lab UI.
-const LabPanel = isLabEnabled() ? lazy(() => import("./lab/LabPanel")) : null;
 
 function AppRoutes() {
   const { mode, sessions, sessionsLoading, showUploadModal } = useTelemetry();
@@ -124,11 +120,6 @@ function AppRoutes() {
       )}
       <GlobalDropZone />
       <LapImportDialog />
-      {LabPanel && (
-        <Suspense fallback={null}>
-          <LabPanel />
-        </Suspense>
-      )}
     </>
   );
 }

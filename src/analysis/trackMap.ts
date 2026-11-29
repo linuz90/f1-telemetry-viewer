@@ -413,8 +413,6 @@ function onCrossSection(
  */
 export interface LapLine {
   recorded: boolean;
-  /** Set by the lab's demo line: drawn like a recorded one, labelled as made up. */
-  simulated?: boolean;
   /** Map-frame position at each grid point. */
   x: Float32Array;
   y: Float32Array;
@@ -560,39 +558,12 @@ export function buildTrackMarkers(
   };
 }
 
-/** A map-frame point turned by `-rotation` about the origin. */
-export function rotatePoint(
-  x: number,
-  y: number,
-  rotation: number,
-): [x: number, y: number] {
-  const cos = Math.cos(rotation);
-  const sin = Math.sin(rotation);
-  return [x * cos + y * sin, -x * sin + y * cos];
-}
-
-/** The direction of travel from one lap fraction to another, radians in the map frame. */
-export function headingBetween(
-  geometry: TrackMapGeometry,
-  fromFraction: number,
-  toFraction: number,
-): number {
-  const [ax, ay] = pointOnRoad(geometry, fromFraction, 0.5);
-  const [bx, by] = pointOnRoad(geometry, toFraction, 0.5);
-  return Math.atan2(by - ay, bx - ax);
-}
-
-/**
- * The view box that frames a stretch of road, padded by `padM` on every side.
- * With a `rotation`, the box is in the frame turned by `-rotation`
- * (`rotatePoint`), for a view drawn turned so the lap runs left to right.
- */
+/** The view box that frames a stretch of road, padded by `padM` on every side. */
 export function stretchBox(
   geometry: TrackMapGeometry,
   fromFraction: number,
   toFraction: number,
   padM: number,
-  rotation = 0,
 ): MapBox {
   let minX = Infinity;
   let maxX = -Infinity;
@@ -605,8 +576,8 @@ export function stretchBox(
       fromFraction + ((toFraction - fromFraction) * s) / steps,
     );
     for (const [x, y] of [
-      rotatePoint(section.leftX, section.leftY, rotation),
-      rotatePoint(section.rightX, section.rightY, rotation),
+      [section.leftX, section.leftY],
+      [section.rightX, section.rightY],
     ]) {
       minX = Math.min(minX, x);
       maxX = Math.max(maxX, x);

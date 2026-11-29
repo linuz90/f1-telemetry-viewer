@@ -13,16 +13,13 @@ import {
   type LapTip,
 } from "../../analysis/lapTelemetryAnalysis";
 import {
-  headingBetween,
   roadAt,
-  rotatePoint,
   stretchBox,
   type LapLine,
   type MapBox,
   type TrackMapGeometry,
   type TrackMarkers,
 } from "../../analysis/trackMap";
-import type { LabFlags } from "../../lab/flags";
 import { cn } from "../../utils/cn";
 import type { HoverStore } from "./hoverStore";
 import { layerLegend, type MapLayer } from "./mapLayers";
@@ -42,6 +39,9 @@ import type { SlotLap } from "./types";
 
 /** Room around the whole circuit, for labels that sit off the road. */
 const WHOLE_PAD_M = 70;
+/** Track shown on either side of a focused stretch. */
+const FOCUS_MARGIN_M = 25;
+const MAP_LINE_WIDTH_PX = 2.5;
 /** The closest the view zooms: about four car lengths across. */
 const MIN_VIEW_M = 40;
 const WHEEL_ZOOM = 0.85;
@@ -53,14 +53,10 @@ const VIEW_TWEEN_MS = 260;
  * centre instead of on their recorded lines.
  */
 const DRIVEN_LINE_MIN_PX_PER_M = 0.8;
-/** The inset is small and already framed on one corner, so it shows them sooner. */
-const INSET_DRIVEN_LINE_MIN_PX_PER_M = 0.45;
 /** White lines appear once the road is wide enough to hold them. */
 const EDGE_MIN_PX_PER_M = 0.7;
 /** The pointer scrubs the lap when it is within this of the road. */
 const SCRUB_RANGE_PX = 36;
-
-type Variant = "side" | "inset" | "view";
 
 /** Grow a box to an aspect ratio (width / height) around its centre. */
 function fitBox(box: MapBox, aspect: number): MapBox {
@@ -116,7 +112,7 @@ function useCentre(
 
 export interface RoadMapProps {
   geometry: TrackMapGeometry;
-  /** Corners, boards and zones; drawn where `flags.mapFurniture` allows. */
+  /** Corners, boards and zones for the layout. */
   markers?: TrackMarkers;
   series: LapSeriesSet;
   slots: readonly SlotLap[];
@@ -133,9 +129,6 @@ export interface RoadMapProps {
   layer: MapLayer;
   /** The stretch to frame; without one the whole circuit is. */
   focus?: { from: number; to: number } | null;
-  /** "side" beside the tips, "inset" its close-up, "view" the Map view's main surface. */
-  variant: Variant;
-  flags: LabFlags;
   is2026: boolean;
   className?: string;
   /** Width over height, for a map whose height should follow its width. */
@@ -163,13 +156,10 @@ export function RoadMap({
   sectorStarts,
   layer,
   focus,
-  variant,
-  flags,
   is2026,
   className,
   aspect: fixedAspect,
 }: RoadMapProps) {
-  const interactive = variant === "view";
   const [containerRef, size] = useElementSize<HTMLDivElement>();
   const svgRef = useRef<SVGSVGElement>(null);
   const { trackLengthM, grid } = series;
@@ -184,27 +174,6 @@ export function RoadMap({
       h + 2 * WHOLE_PAD_M,
     ];
   }, [geometry]);
-  // The inset can be turned so the lap runs left to right, the way the
-  // traces read; then the driver's left is at the top, as in the Line lane.
-  const rotation = useMemo(
-    () =>
-      variant === "inset" && flags.closeUpRotate && focus
-        ? headingBetween(
-            geometry,
-            focus.from / trackLengthM,
-            focus.to / trackLengthM,
-          )
-        : 0,
-    [
-      variant,
-      flags.closeUpRotate,
-      focus?.from,
-      focus?.to,
-      geometry,
-      trackLengthM,
-    ],
-  );
-  const rotationDeg = (rotation * 180) / Math.PI;
   const target = useMemo<MapBox>(
     () =>
       focus
@@ -212,19 +181,10 @@ export function RoadMap({
             geometry,
             focus.from / trackLengthM,
             focus.to / trackLengthM,
-            flags.closeUpSpan,
-            rotation,
+            FOCUS_MARGIN_M,
           )
         : whole,
-    [
-      focus?.from,
-      focus?.to,
-      geometry,
-      trackLengthM,
-      whole,
-      flags.closeUpSpan,
-      rotation,
-    ],
+    [focus?.from, focus?.to, geometry, trackLengthM, whole],
   );
 
   // The view is the box on screen before it is fitted to the element's shape.
@@ -236,11 +196,6 @@ export function RoadMap({
   useEffect(() => {
     cancelAnimationFrame(animation.current);
     setFollow(false);
-    // A turned view has no path to glide along between two headings.
-    if (variant === "inset") {
-      setView(target);
-      return;
-    }
     // A new stretch to frame glides there, so the eye keeps its bearings.
     const from = viewRef.current;
     const started = performance.now();
@@ -254,7 +209,7 @@ export function RoadMap({
     };
     animation.current = requestAnimationFrame(step);
     return () => cancelAnimationFrame(animation.current);
-  }, [target, variant]);
+  }, [target]);
 
   const aspect =
     size.width > 0 && size.height > 0 ? size.width / size.height : 1;
@@ -287,26 +242,22 @@ export function RoadMap({
   };
   const toMap = (clientX: number, clientY: number): [number, number] => {
     const rect = svgRef.current!.getBoundingClientRect();
-    // Back out of the turned view into the map frame.
-    return rotatePoint(
+    return [
       box[0] + ((clientX - rect.left) / rect.width) * box[2],
       box[1] + ((clientY - rect.top) / rect.height) * box[3],
-      -rotation,
-    );
+    ];
   };
 
-  // Wheel zoom needs a non-passive listener to keep the page from scrolling.
-  // By default only a pinch (ctrl + wheel) zooms, so a wheel still scrolls
-  // past the map.
-  const wheelState = useRef({ zoomAbout, toMap, plain: flags.mapWheelZoom });
-  wheelState.current = { zoomAbout, toMap, plain: flags.mapWheelZoom };
+  // A non-passive listener lets pinch and modifier-wheel zoom cancel page scroll.
+  const wheelState = useRef({ zoomAbout, toMap });
+  wheelState.current = { zoomAbout, toMap };
   const mounted = size.width > 0;
   useEffect(() => {
     const element = svgRef.current;
-    if (!element || !interactive) return;
+    if (!element) return;
     const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return;
       const state = wheelState.current;
-      if (!state.plain && !event.ctrlKey && !event.metaKey) return;
       event.preventDefault();
       state.zoomAbout(
         state.toMap(event.clientX, event.clientY),
@@ -316,7 +267,7 @@ export function RoadMap({
     element.addEventListener("wheel", onWheel, { passive: false });
     return () => element.removeEventListener("wheel", onWheel);
     // The svg mounts once the container has been measured.
-  }, [interactive, mounted]);
+  }, [mounted]);
 
   const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   /** Lap distance of the road nearest a pointer, when it is close enough to mean it. */
@@ -343,7 +294,7 @@ export function RoadMap({
     // A press released outside the map never reported its release here.
     if (drag.current && !(event.buttons & 1)) drag.current = null;
     const start = drag.current;
-    if (start && interactive) {
+    if (start) {
       const dx = event.clientX - start.x;
       const dy = event.clientY - start.y;
       if (!start.moved) {
@@ -371,15 +322,8 @@ export function RoadMap({
   };
 
   // Laps as drawn at this zoom: on their recorded line, or as a lane.
-  const zoomedIn =
-    pxPerM >=
-    (variant === "inset"
-      ? INSET_DRIVEN_LINE_MIN_PX_PER_M
-      : DRIVEN_LINE_MIN_PX_PER_M);
-  const laneOffsetM =
-    series.laps.length > 1
-      ? px(Math.min(flags.mapLineWidth, variant === "view" ? 6 : 2) * 0.75)
-      : 0;
+  const zoomedIn = pxPerM >= DRIVEN_LINE_MIN_PX_PER_M;
+  const laneOffsetM = series.laps.length > 1 ? px(MAP_LINE_WIDTH_PX * 0.75) : 0;
   // Rounded so a pan or a small zoom step does not rebuild every path.
   const laneKey = Math.round(laneOffsetM * 4) / 4;
   const drawn = useMemo<Drawn[]>(
@@ -456,11 +400,9 @@ export function RoadMap({
   }, [series.laps]);
   const legend = layerLegend(layer, is2026, speedRange, usedModes);
   const anyRecorded = lines.some((line) => line.recorded);
-  const anySimulated = lines.some((line) => line.simulated);
   const modeMissing =
     layer === "deploy" && series.laps.some((lap) => !lap.ersRecorded.mode);
   const allDriven = drawn.every((entry) => entry.driven);
-  const showFurniture = flags.mapFurniture && variant !== "side";
   const note =
     layer === "time"
       ? null
@@ -470,12 +412,7 @@ export function RoadMap({
           ? zoomedIn
             ? "The lane is a lap without car position"
             : "Zoom in for the driven lines"
-          : anySimulated
-            ? "Simulated lines, not recorded ones"
-            : null;
-
-  const lineWidth =
-    variant === "view" ? flags.mapLineWidth : Math.min(flags.mapLineWidth, 2);
+          : null;
 
   return (
     <div className={cn("flex flex-col select-none", className)}>
@@ -494,10 +431,7 @@ export function RoadMap({
             aria-label="Track map"
             className={cn(
               // Vertical swipes still scroll the page past the map.
-              "block touch-pan-y",
-              interactive
-                ? "cursor-grab active:cursor-grabbing"
-                : "cursor-crosshair",
+              "block cursor-grab touch-pan-y active:cursor-grabbing",
             )}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
@@ -509,21 +443,19 @@ export function RoadMap({
               if (drag.current && !drag.current.moved) drag.current = null;
               if (!drag.current) hoverStore.set(null);
             }}
-            onDoubleClick={(event) => {
-              if (interactive)
-                zoomAbout(toMap(event.clientX, event.clientY), BUTTON_ZOOM);
-            }}
+            onDoubleClick={(event) =>
+              zoomAbout(toMap(event.clientX, event.clientY), BUTTON_ZOOM)
+            }
           >
-            <g transform={rotation ? `rotate(${-rotationDeg})` : undefined}>
+            <>
               <Road geometry={geometry} edges={pxPerM >= EDGE_MIN_PX_PER_M} />
-              {showFurniture && markers && (
+              {markers && (
                 <Furniture
                   geometry={geometry}
                   markers={markers}
                   trackLengthM={trackLengthM}
                   sectorStarts={sectorStarts}
                   pxPerM={pxPerM}
-                  upright={rotationDeg}
                   // Tip pills already name the corners that matter on the time layer.
                   corners={layer !== "time"}
                 />
@@ -555,7 +487,7 @@ export function RoadMap({
                   drawn={drawn}
                   layer={layer}
                   speedRange={speedRange}
-                  width={lineWidth}
+                  width={MAP_LINE_WIDTH_PX}
                 />
               )}
               <Cursors
@@ -565,92 +497,85 @@ export function RoadMap({
                 drawn={
                   layer === "time" ? [{ ...centre, driven: false }] : drawn
                 }
-                ghost={flags.mapGhost}
-                radius={px(variant === "side" ? 5 : 6)}
+                radius={px(6)}
               />
-            </g>
+            </>
           </svg>
         )}
 
-        {interactive && (
-          <>
-            <div className="absolute top-2 right-2 flex items-center gap-1">
-              <MapButton
-                label="Zoom in"
-                onClick={() => zoomAbout(centreOf(box), BUTTON_ZOOM)}
-              >
-                <Plus className="size-3.5" />
-              </MapButton>
-              <MapButton
-                label="Zoom out"
-                onClick={() => zoomAbout(centreOf(box), 1 / BUTTON_ZOOM)}
-              >
-                <Minus className="size-3.5" />
-              </MapButton>
-              <MapButton
-                label="Fit the whole circuit"
-                onClick={() => {
-                  setFollow(false);
-                  setUserView(whole);
-                }}
-              >
-                <Maximize className="size-3.5" />
-              </MapButton>
-              <MapButton
-                label="Follow lap A's cursor"
-                pressed={follow}
-                onClick={() => {
-                  // Following the whole circuit would do nothing: close in first.
-                  if (!follow && box[2] > 600) {
-                    const c = centreOf(box);
-                    setUserView([c[0] - 150, c[1] - 150, 300, 300]);
-                  }
-                  setFollow(!follow);
-                }}
-              >
-                <Crosshair className="size-3.5" />
-              </MapButton>
-            </div>
-            <span className="pointer-events-none absolute top-2.5 left-3 font-mono text-2xs tabular-nums text-tone-500">
-              {pxPerM > 0 ? `${Math.round(box[2])} m across` : ""}
-            </span>
-          </>
+        <div className="absolute top-2 right-2 flex items-center gap-1">
+          <MapButton
+            label="Zoom in"
+            onClick={() => zoomAbout(centreOf(box), BUTTON_ZOOM)}
+          >
+            <Plus className="size-3.5" />
+          </MapButton>
+          <MapButton
+            label="Zoom out"
+            onClick={() => zoomAbout(centreOf(box), 1 / BUTTON_ZOOM)}
+          >
+            <Minus className="size-3.5" />
+          </MapButton>
+          <MapButton
+            label="Fit the whole circuit"
+            onClick={() => {
+              setFollow(false);
+              setUserView(whole);
+            }}
+          >
+            <Maximize className="size-3.5" />
+          </MapButton>
+          <MapButton
+            label="Follow lap A's cursor"
+            pressed={follow}
+            onClick={() => {
+              // Following the whole circuit would do nothing: close in first.
+              if (!follow && box[2] > 600) {
+                const c = centreOf(box);
+                setUserView([c[0] - 150, c[1] - 150, 300, 300]);
+              }
+              setFollow(!follow);
+            }}
+          >
+            <Crosshair className="size-3.5" />
+          </MapButton>
+        </div>
+        <span className="pointer-events-none absolute top-2.5 left-3 font-mono text-2xs tabular-nums text-tone-500">
+          {pxPerM > 0 ? `${Math.round(box[2])} m across` : ""}
+        </span>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 pt-1 pb-2 text-2xs text-tone-400">
+        {layer === "laps"
+          ? slots.map((slot) => (
+              <span key={slot.key} className="flex items-center gap-1.5">
+                <span
+                  className="h-0.5 w-3.5 rounded-full"
+                  style={{ backgroundColor: slot.color }}
+                />
+                {slot.slot} {slot.label}
+              </span>
+            ))
+          : legend.map((entry) => (
+              <span key={entry.label} className="flex items-center gap-1.5">
+                <span
+                  className="size-2 rounded-sm"
+                  style={{ backgroundColor: entry.color }}
+                />
+                {entry.label}
+              </span>
+            ))}
+        {layer !== "time" && layer !== "laps" && slots.length > 1 && (
+          <span className="text-tone-500">
+            {drawn[0]?.driven ? "" : "Left lane A, right lane B"}
+          </span>
+        )}
+        {note && <span className="text-tone-500">{note}</span>}
+        {modeMissing && (
+          <span className="text-tone-500">
+            A plain line is a lap without deploy mode recorded
+          </span>
         )}
       </div>
-      {variant !== "side" && (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 pt-1 pb-2 text-2xs text-tone-400">
-          {layer === "laps"
-            ? slots.map((slot) => (
-                <span key={slot.key} className="flex items-center gap-1.5">
-                  <span
-                    className="h-0.5 w-3.5 rounded-full"
-                    style={{ backgroundColor: slot.color }}
-                  />
-                  {slot.slot} {slot.label}
-                </span>
-              ))
-            : legend.map((entry) => (
-                <span key={entry.label} className="flex items-center gap-1.5">
-                  <span
-                    className="size-2 rounded-sm"
-                    style={{ backgroundColor: entry.color }}
-                  />
-                  {entry.label}
-                </span>
-              ))}
-          {layer !== "time" && layer !== "laps" && slots.length > 1 && (
-            <span className="text-tone-500">
-              {drawn[0]?.driven ? "" : "Left lane A, right lane B"}
-            </span>
-          )}
-          {note && <span className="text-tone-500">{note}</span>}
-          {modeMissing && (
-            <span className="text-tone-500">
-              A plain line is a lap without deploy mode recorded
-            </span>
-          )}
-        </div>
-      )}
     </div>
   );
 }

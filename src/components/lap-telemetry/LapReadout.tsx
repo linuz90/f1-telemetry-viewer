@@ -132,7 +132,9 @@ export function LapReadout({
           .join(" · ");
 
   return (
-    <div className={cn(wellClass, "px-3 py-2")}>
+    // The cards sit side by side only where the readout is wide enough for
+    // two, not whenever the window is: the Track panel is narrow.
+    <div className={cn(wellClass, "@container px-3 py-2")}>
       <div className="mb-1.5 flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2.5">
           <PlaybackControls playback={playback} />
@@ -148,7 +150,7 @@ export function LapReadout({
           />
         )}
       </div>
-      <div className="grid gap-2 sm:grid-cols-2">
+      <div className="grid gap-2 @2xl:grid-cols-2">
         {slots.map((slot, slotIndex) => {
           const lap = series.laps.find((entry) => entry.key === slot.key);
           const gap = series.gaps.find((entry) => entry.key === slot.key);

@@ -1,4 +1,3 @@
-import type { LabFlags } from "../../lab/flags";
 import type {
   LapLine,
   TrackMapGeometry,
@@ -20,12 +19,8 @@ export function distanceScale(width: number, domain: [number, number]) {
     GUTTER_LEFT + ((d - domain[0]) / (domain[1] - domain[0])) * plotWidth;
 }
 
-/**
- * What the panes beyond the plain traces draw from: the layout's furniture,
- * each lap's place on the road, and the lab flags that shape them.
- */
+/** Inputs for the track, deploy and racing line panes. */
 export interface TraceExtras {
-  flags: LabFlags;
   /** Corners, boards and zones, when the game data covers this layout. */
   markers?: TrackMarkers;
   geometry?: TrackMapGeometry;

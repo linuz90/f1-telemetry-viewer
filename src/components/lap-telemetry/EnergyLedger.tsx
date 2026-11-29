@@ -5,7 +5,6 @@ import type {
   EnergyLedgerRow,
 } from "../../analysis/lapEnergy";
 import { LAP_LEDGER_OPEN_STORAGE_KEY } from "../../constants/storage";
-import type { LabFlags } from "../../lab/flags";
 import { cn } from "../../utils/cn";
 import { pluralize } from "../../utils/format";
 import { readStoredBoolean, writeStoredBoolean } from "../../utils/storage";
@@ -49,8 +48,6 @@ function modeMetres(
 export function EnergyLedger({
   ledger,
   slots,
-  variant,
-  rowsShown,
   is2026,
   selectedUnitIndex,
   onSelectRow,
@@ -58,8 +55,6 @@ export function EnergyLedger({
 }: {
   ledger: Ledger;
   slots: readonly SlotLap[];
-  variant: Exclude<LabFlags["energyLedger"], "off">;
-  rowsShown: LabFlags["ledgerRows"];
   is2026: boolean;
   selectedUnitIndex: number | null;
   onSelectRow: (row: EnergyLedgerRow | null) => void;
@@ -70,8 +65,7 @@ export function EnergyLedger({
     readStoredBoolean(LAP_LEDGER_OPEN_STORAGE_KEY),
   );
   const listId = useId();
-  const rows =
-    rowsShown === "all" ? ledger.rows : ledger.rows.filter((r) => r.differs);
+  const rows = ledger.rows.filter((row) => row.differs);
   const largest = Math.max(
     ...ledger.rows.flatMap((row) => row.laps.map((lap) => lap.deployedMj)),
     0.01,
@@ -96,11 +90,9 @@ export function EnergyLedger({
         >
           {open
             ? "Hide stretches"
-            : rowsShown === "all"
-              ? `Show ${pluralize(rows.length, "stretch", "stretches")}`
-              : rows.length === 0
-                ? "No stretch differs"
-                : `Show ${pluralize(rows.length, "difference")}`}
+            : rows.length === 0
+              ? "No stretch differs"
+              : `Show ${pluralize(rows.length, "difference")}`}
         </DisclosureToggle>
       </div>
 
@@ -180,57 +172,35 @@ export function EnergyLedger({
                     <span className="block truncate text-sm font-medium text-tone-100">
                       {row.title}
                     </span>
-                    {variant === "bars" ? (
-                      <span className="mt-1 block space-y-0.5">
-                        {[a, b].map((slot, index) => {
-                          const lap = row.laps[index];
-                          return (
-                            <span
-                              key={slot.key}
-                              className="flex items-center gap-2"
-                              title={`${slot.label}: ${modeMetres(row, index as 0 | 1, is2026, ledger.modeRecorded[index])}`}
-                            >
-                              <span className="h-1.5 min-w-0 flex-1 rounded-full bg-tone-800/80">
-                                <span
-                                  className="block h-full rounded-full"
-                                  style={{
-                                    width: `${(lap.deployedMj / largest) * 100}%`,
-                                    backgroundColor: slot.color,
-                                  }}
-                                />
-                              </span>
-                              <span className="w-9 shrink-0 text-right font-mono text-2xs tabular-nums text-tone-400">
-                                {mj(lap.deployedMj)}
-                              </span>
+                    <span className="mt-1 block space-y-0.5">
+                      {[a, b].map((slot, index) => {
+                        const lap = row.laps[index];
+                        return (
+                          <span
+                            key={slot.key}
+                            className="flex items-center gap-2"
+                            title={`${slot.label}: ${modeMetres(row, index as 0 | 1, is2026, ledger.modeRecorded[index])}`}
+                          >
+                            <span className="h-1.5 min-w-0 flex-1 rounded-full bg-tone-800/80">
+                              <span
+                                className="block h-full rounded-full"
+                                style={{
+                                  width: `${(lap.deployedMj / largest) * 100}%`,
+                                  backgroundColor: slot.color,
+                                }}
+                              />
                             </span>
-                          );
-                        })}
-                      </span>
-                    ) : (
-                      <span className="mt-0.5 block font-mono text-2xs tabular-nums text-tone-500">
-                        {[a, b].map((slot, index) => (
-                          <span key={slot.key} className="mr-3 inline-block">
-                            <span style={{ color: slot.color }}>
-                              {slot.slot}
-                            </span>{" "}
-                            {mj(row.laps[index].deployedMj)} MJ ·{" "}
-                            {modeMetres(
-                              row,
-                              index as 0 | 1,
-                              is2026,
-                              ledger.modeRecorded[index],
-                            )}
+                            <span className="w-9 shrink-0 text-right font-mono text-2xs tabular-nums text-tone-400">
+                              {mj(lap.deployedMj)}
+                            </span>
                           </span>
-                        ))}
-                      </span>
-                    )}
+                        );
+                      })}
+                    </span>
                   </span>
                   <span className="flex flex-col items-end font-mono tabular-nums">
                     <span
-                      className={cn(
-                        "text-sm font-semibold",
-                        row.differs ? "text-tone-100" : "text-tone-500",
-                      )}
+                      className="text-sm font-semibold text-tone-100"
                       title={`${a.label} deployed ${mj(Math.abs(row.extraMj))} MJ ${row.extraMj > 0 ? "more" : "less"} here`}
                     >
                       {signedMj(row.extraMj)}

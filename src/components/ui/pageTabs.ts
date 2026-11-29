@@ -15,10 +15,11 @@ import { TRACK_KIND_META } from "../sessionTypeMeta";
 /**
  * Session and track pages switch tabs in place, under a tall hero. The tab
  * bar sticks under the top bar (`h-14`), so a long tab can switch without
- * scrolling back up.
+ * scrolling back up. Its background runs out to the window's edges, since a
+ * tab can be wider than the page column (Lap telemetry at full width).
  */
 export const pageTabBarClass =
-  "sticky top-14 z-30 bg-canvas/90 pt-3 backdrop-blur-md";
+  "sticky top-14 z-30 bg-canvas/90 pt-3 shadow-[0_0_0_100vmax_var(--color-canvas)] backdrop-blur-md [clip-path:inset(0_-100vmax)]";
 
 /**
  * The row of tabs scrolls sideways on narrow screens. The tabs' underline
@@ -29,10 +30,13 @@ export const pageTabListClass =
   "flex gap-5 overflow-x-auto overflow-y-hidden text-sm";
 
 /**
- * Sticky elements inside a tab panel (driver panel, lap map) sit below the
- * stuck tab bar.
+ * Sticky elements inside a tab panel (driver panel) sit below the stuck tab
+ * bar.
  */
 export const stickyBelowPageTabsClass = "lg:sticky lg:top-30";
+
+/** The stuck tab bar's bottom edge: `top-14`, its `pt-3` and the 2rem tab row. */
+export const pageTabsBottom = "6.25rem";
 
 /** Scroll targets inside a tab panel stop below the stuck tab bar. */
 export const scrollBelowPageTabsClass = "scroll-mt-30";

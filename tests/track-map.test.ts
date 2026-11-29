@@ -8,9 +8,6 @@ import {
   buildLapLine,
   buildTrackMapGeometry,
   buildTrackMarkers,
-  headingBetween,
-  rotatePoint,
-  stretchBox,
   toMapFrame,
   type TrackMapData,
 } from "../src/analysis/trackMap";
@@ -160,19 +157,6 @@ test("a recorded lap is placed through the layout's turn into the map frame", ()
   const lane = buildLapLine(geometry, grid, CIRCLE_LENGTH, undefined);
   assert.equal(lane.recorded, false);
   assert.ok(Math.abs(Math.hypot(lane.x[20], lane.y[20]) - RADIUS) < 0.1);
-});
-
-test("a stretch can be framed turned to the direction of travel", () => {
-  const geometry = buildTrackMapGeometry(circle());
-  const [from, to] = [0.2, 0.25];
-  const heading = headingBetween(geometry, from, to);
-  const upright = stretchBox(geometry, from, to, 0);
-  const turned = stretchBox(geometry, from, to, 0, heading);
-  // Turned, the stretch lies along x: wider and flatter than any other way up.
-  assert.ok(turned[2] > upright[2]);
-  assert.ok(turned[3] < upright[3]);
-  const [x, y] = rotatePoint(...rotatePoint(12, -7, heading), -heading);
-  assert.ok(Math.abs(x - 12) < 1e-9 && Math.abs(y + 7) < 1e-9);
 });
 
 test("markers follow the car: active aero and overtake in 2026, DRS before", () => {

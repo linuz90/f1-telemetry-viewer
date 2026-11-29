@@ -13,6 +13,8 @@ export interface SegmentedOption<T extends string = string> {
   mobileLabel?: string;
   /** Secondary text, such as a count, rendered quieter than the main label. */
   meta?: ReactNode;
+  /** Replaces the meta's quiet colour when it carries meaning, e.g. a gap. */
+  metaClassName?: string;
   /** Leading icon — dimmed when inactive, matches label tone when active. */
   icon?: LucideIcon;
   /** Leading colour dot, e.g. a tyre compound's colour. */
@@ -126,6 +128,7 @@ export function SegmentedControl<T extends string>({
                   className={cn(
                     `text-2xs font-medium leading-none tabular-nums`,
                     active ? "text-tone-400/75" : "text-tone-600",
+                    opt.metaClassName,
                   )}
                 >
                   {opt.meta}
