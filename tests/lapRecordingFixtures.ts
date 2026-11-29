@@ -50,7 +50,10 @@ export interface FixtureDriver {
   laps: FixtureLap[];
 }
 
-/** A `.pngt` laid out like Pits n' Giggles 5.0.0-beta.1 writes it. */
+/**
+ * A `.pngt` laid out like Pits n' Giggles 5.0.0-beta.1 writes it, or with
+ * `sessionData` like a 5.0.0-beta.4 all-in-one save, embedding its session.
+ */
 export async function buildPngt(options: {
   sessionType?: string;
   track?: string;
@@ -58,13 +61,34 @@ export async function buildPngt(options: {
   sessionUid?: string;
   /** Session start as exported, local time with its offset. */
   timestamp?: string;
+  /** The session JSON text and where the archive keeps it, deflated unless `stored`. */
+  sessionData?: { path: string; text: string; stored?: boolean };
   drivers: FixtureDriver[];
 }): Promise<Uint8Array> {
   const zip = new JSZip();
   zip.file(
     "header.json",
-    JSON.stringify({ format: "pngt", version: options.version ?? 1 }),
+    JSON.stringify({
+      format: "pngt",
+      version: options.version ?? 1,
+      ...(options.sessionData && {
+        contents: {
+          lap_telemetry: {
+            session: "session.json",
+            sensor_manifest: "manifest.json",
+            drivers: "drivers.json",
+            drivers_dir: "drivers",
+          },
+          session_data: { path: options.sessionData.path },
+        },
+      }),
+    }),
   );
+  if (options.sessionData) {
+    zip.file(options.sessionData.path, options.sessionData.text, {
+      compression: options.sessionData.stored ? "STORE" : "DEFLATE",
+    });
+  }
   // Written by hand so the 64-bit UID stays an unquoted integer, as exported.
   zip.file(
     "session.json",

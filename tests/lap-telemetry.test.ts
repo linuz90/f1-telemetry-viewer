@@ -85,6 +85,109 @@ function lap(
   );
 }
 
+test("a channel only counts as recorded when the lap's own samples carry it", () => {
+  const withChannels = (tweak: (channels: SyntheticChannels) => void) =>
+    lap("a", {}, {}, tweak);
+  const n = (channels: SyntheticChannels) => channels.lap_distance.length;
+
+  const recorded = withChannels((channels) => {
+    channels["motion.position.x"] = channels.lap_distance.map((d) => d);
+    channels["motion.position.z"] = channels.lap_distance.map(() => 5);
+  });
+  assert.ok(recorded.position);
+  assert.deepEqual(recorded.ersRecorded, { store: true, mode: true });
+
+  // One value before the timing line, where samples are dropped, then
+  // nothing: no position, never a line through the world's origin.
+  const stray = withChannels((channels) => {
+    const blank = Array.from({ length: n(channels) }, () => Number.NaN);
+    channels["motion.position.x"] = [12, ...blank.slice(1)];
+    channels["motion.position.z"] = [34, ...blank.slice(1)];
+    channels["ers.deploy_mode"] = blank;
+  });
+  assert.equal(stray.position, undefined);
+  assert.equal(stray.ersRecorded.mode, false);
+
+  // Each axis on nine samples in ten, but a different tenth missing from
+  // each: only eight in ten are positions.
+  const unpaired = withChannels((channels) => {
+    channels["motion.position.x"] = channels.lap_distance.map((d, i) =>
+      i % 10 === 3 ? Number.NaN : d,
+    );
+    channels["motion.position.z"] = channels.lap_distance.map((_, i) =>
+      i % 10 === 7 ? Number.NaN : 5,
+    );
+  });
+  assert.equal(unpaired.position, undefined);
+
+  // A joule channel that is there but empty must not hide the percentage.
+  const percentOnly = withChannels((channels) => {
+    channels["ers.store_energy_j"] = channels.lap_distance.map(
+      () => Number.NaN,
+    );
+  });
+  assert.equal(percentOnly.ersRecorded.store, true);
+  assert.ok(percentOnly.ersJ[10] > 1_000_000);
+
+  // Unknown ground between tarmac and grass stays unknown: no kerb is
+  // invented half way between the two codes.
+  const patchy = withChannels((channels) => {
+    const type = channels.lap_distance.map((d) =>
+      d < 1000 ? 0 : d < 1100 ? Number.NaN : 7,
+    );
+    for (const wheel of ["fl", "fr", "rl", "rr"]) {
+      channels[`surface_type.${wheel}`] = type;
+    }
+  });
+  assert.ok(patchy.surface);
+  const classes = new Set(patchy.surface);
+  assert.deepEqual([...classes].sort(), [0, 2]);
+});
+
+test("a recorded yaw runs on across ±π, through gaps and onto the grid", () => {
+  // A heading that turns steadily through a lap and a half, recorded the way
+  // the game reports it: wrapped into ±π, with a gap across one wrap.
+  const turned = lap("a", {}, {}, (channels) => {
+    channels["motion.yaw"] = channels.lap_distance.map((d) => {
+      if (d > 1500 && d < 1560) return Number.NaN;
+      const angle = (d / TRACK_LENGTH) * 3 * Math.PI;
+      return Math.atan2(Math.sin(angle), Math.cos(angle));
+    });
+  });
+  assert.ok(turned.yaw);
+  for (let i = 1; i < turned.yaw.length; i += 1) {
+    const step = turned.yaw[i] - turned.yaw[i - 1];
+    assert.ok(Math.abs(step) < 0.2, `jumped ${step} at ${turned.d[i]}`);
+  }
+  const series = buildLapSeries([turned]);
+  const end = series.laps[0].yaw!;
+  assert.ok(Math.abs(end[end.length - 1] - end[0] - 3 * Math.PI) < 0.05);
+
+  // A sensor left off records nothing, and no heading is invented.
+  const off = lap("b");
+  assert.equal(off.yaw, undefined);
+});
+
+test("no battery tip is written about a store that was not recorded", () => {
+  // Lap A ran out of battery on the back straight and lost speed there.
+  const drained = (d: number) =>
+    d < 2800 ? 750_000 : Math.max(0, 750_000 - ((d - 2800) / 300) * 750_000);
+  const loss = (d: number) => (d > 3100 && d < 3900 ? 9 : 0);
+  const a = lap("a", { battery: drained, speedLoss: loss });
+  const b = lap("b", { battery: () => 2_000_000 });
+  assert.ok(
+    compareLaps(a, b).tips.some((tip) => tip.category === "Battery"),
+    "the fixture should produce a battery tip while both stores are known",
+  );
+  // The same laps with A's battery sensor off: the store reads zero, which
+  // must not become "ran dry".
+  a.ersRecorded = { ...a.ersRecorded, store: false };
+  a.ersJ.fill(0);
+  const comparison = compareLaps(a, b);
+  assert.ok(comparison.tips.every((tip) => tip.category !== "Battery"));
+  assert.ok(comparison.comparability.every((item) => item.id !== "battery"));
+});
+
 function sumOfParts(comparison: ReturnType<typeof compareLaps>): number {
   return (
     comparison.tips.reduce((sum, tip) => sum + tip.timeS, 0) +
@@ -823,7 +926,9 @@ const ownSuzuka = (
   trackLengthM: 5_807,
   playerIndex: 3,
   completeLapCount: 1,
-  drivers: [{ index: 3, name: "RUSSELL", best: { lapNumber: 4, lapTime: lapTimeMs } }],
+  drivers: [
+    { index: 3, name: "RUSSELL", best: { lapNumber: 4, lapTime: lapTimeMs } },
+  ],
 });
 
 test("a friend's imported laps carry their name and never count as yours", () => {

@@ -177,15 +177,22 @@ export function TelemetryProvider({ children }: { children: ReactNode }) {
         const recordings: LoadedRecordingFile[] = files
           .filter((f) => f.name.endsWith(".pngt"))
           .map((f) => ({ fileName: f.name, data: f }));
-        // Reached with nothing loaded (`useLoadFiles` imports lone recordings
-        // otherwise): there is no session for its player, length and sectors.
-        if (zips.length === 0 && jsons.length === 0) {
+        // Loose files, all-in-one saves included, before the zips add theirs.
+        const loose = await loadJsonFiles(jsons, recordings);
+        // Reached with nothing loaded, or over the demo (`useLoadFiles`
+        // imports lone recordings otherwise): a lap-only recording has no
+        // session for its player, length and sectors, unlike an all-in-one save.
+        if (
+          zips.length === 0 &&
+          jsons.length === 0 &&
+          loose.sessions.length === 0
+        ) {
           throw new Error(
             "Add the session .json with the .pngt lap recording, or drop a .zip of the whole day folder.",
           );
         }
 
-        // Load zip(s) first, then JSON files on top
+        // Load zip(s) first, then loose files on top
         const allSessions: LoadedSessionSummary[] = [];
         const allData = new Map<string, TelemetrySession>();
         const pairings = new Map<string, RecordingPairing>();
@@ -202,15 +209,12 @@ export function TelemetryProvider({ children }: { children: ReactNode }) {
           recordings.push(...result.recordingFiles);
         }
 
-        if (jsons.length > 0) {
-          const result = await loadJsonFiles(jsons);
-          allSessions.push(...result.sessions);
-          for (const [slug, data] of result.sessionData) {
-            allData.set(slug, data);
-          }
-          for (const [key, pairing] of result.pairings) {
-            pairings.set(key, pairing);
-          }
+        allSessions.push(...loose.sessions);
+        for (const [slug, data] of loose.sessionData) {
+          allData.set(slug, data);
+        }
+        for (const [key, pairing] of loose.pairings) {
+          pairings.set(key, pairing);
         }
         const openedRecordings = await openLoadedRecordings(
           recordings,

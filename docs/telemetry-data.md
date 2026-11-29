@@ -6,6 +6,7 @@ How to read Pits n' Giggles (PnG) session JSON: identity, units, and the exporte
 
 - Filenames follow `[SessionType]_[Track]_YYYY_MM_DD_HH_mm_ss.json`, sometimes with `_Manual_` before the date. Filename parsing (`src/utils/parseFilename.ts`) gives stable dates and slugs; `session-info` wins for display metadata.
 - A slug is the lowercased basename with `_` turned into `-`: `Race_Baku_Manual_2026_02_21_16_39_26.json` is `race-baku-manual-2026-02-21-16-39-26`. The formula scope in a URL is not part of the file lookup.
+- Since 5.0.0-beta.4 Pits n' Giggles can save each session as one all-in-one `.pngt` with no `.json`: the session JSON sits inside, at the path header.json names in `contents.session_data.path` (`session_data/<same name>.json`). Such a file is a session under its own name, `.pngt` dropped from the slug; a valid `.json` of the same name beside it wins. Older `.pngt` files hold laps only. Both layouts share one folder.
 - `summaryKind()` / `sessionKind()` decide what a session is: race, long run (an offline race with no final classification status), qualifying, or time trial. Use them rather than matching `session-type` strings. F2 sprints are `session-type` "Race" and the feature race is "Race 2".
 
 ## Formula scope

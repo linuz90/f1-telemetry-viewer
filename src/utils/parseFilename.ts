@@ -4,10 +4,13 @@
  * No `path` module dependency — works in all environments.
  */
 
-/** Get the basename of a file path without extension */
+/**
+ * Get the basename of a file path without extension. A session is a `.json`,
+ * or an all-in-one `.pngt` embedding one, so both name the same slug.
+ */
 function basename(filepath: string): string {
   const name = filepath.split("/").pop() ?? filepath;
-  return name.endsWith(".json") ? name.slice(0, -5) : name;
+  return name.replace(/\.(json|pngt)$/, "");
 }
 
 /** Convert a telemetry filename to a URL-safe slug */

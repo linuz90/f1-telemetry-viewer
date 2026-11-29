@@ -1,5 +1,6 @@
-import { CircleHelp } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { CircleHelp, X } from "lucide-react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { buildEnergyLedger } from "../../analysis/lapEnergy";
 import {
   buildLapSeries,
   compareLaps,
@@ -7,40 +8,61 @@ import {
   type LapTip,
   type PreparedLap,
 } from "../../analysis/lapTelemetryAnalysis";
-import { LAP_TIPS_OPEN_STORAGE_KEY } from "../../constants/storage";
-import { useTrackDisclosure } from "../../hooks/useTrackDisclosure";
+import { buildLapLine, buildTrackMarkers } from "../../analysis/trackMap";
+import { LAP_POSITION_HINT_STORAGE_KEY } from "../../constants/storage";
+import { useTrackMap } from "../../hooks/useTrackMap";
 import { cn } from "../../utils/cn";
+import { readStoredBoolean, writeStoredBoolean } from "../../utils/storage";
 import { getTrackCorners } from "../../utils/tracks";
-import { stickyBelowPageTabsClass } from "../ui/pageTabs";
 import { SegmentedControl } from "../ui/SegmentedControl";
+import { Skeleton } from "../ui/Skeleton";
+import { wellClass } from "../ui/surfaces";
+import { EnergyLedger } from "./EnergyLedger";
+import { isF126 } from "./ers";
 import { createHoverStore } from "./hoverStore";
+import { LapPanels } from "./LapPanels";
 import { LapReadout } from "./LapReadout";
-import { LapTipsList } from "./LapTipsList";
+import { LapGapHeadline, LapTipsList, signed, timeClass } from "./LapTipsList";
 import { LapTraceCharts } from "./LapTraceCharts";
 import { LapTrackMap } from "./LapTrackMap";
+import { useMapLayer } from "./lapView";
+import { MAP_LAYERS, type MapLayer } from "./mapLayers";
 import { DEFAULT_PANE_VISIBILITY, PANE_IDS, usePaneVisibility } from "./panes";
+import { RoadMap } from "./RoadMap";
 import { TracePaneMenu } from "./TracePaneMenu";
+import type { TraceExtras } from "./traceLayout";
 import type { SlotLap } from "./types";
 import { useLapPlayback } from "./useLapPlayback";
+
+/**
+ * A corner close-up runs from this far before the slowest point, where the
+ * braking is, to this far past it at most. A unit's own stretch starts at the
+ * first lift, which on a fast approach is several hundred metres earlier.
+ */
+const CLOSE_UP_BEFORE_APEX_M = 160;
+const CLOSE_UP_AFTER_APEX_M = 200;
 
 type ZoomPreset = "all" | "s1" | "s2" | "s3";
 
 /**
- * Tips, track map, readout and traces for prepared laps (A first). Owns only
- * view state; mount it with a `key` per selection so zoom and the picked tip
- * reset when the laps change.
+ * Tips, traces, track map and readout for prepared laps (A first), arranged by
+ * `LapPanels`. Owns only view state; mount it with a `key` per selection so
+ * zoom and the picked tip reset when the laps change.
  */
 export function LapComparisonView({
   slots,
   laps,
   sectorStarts,
   track,
+  chips,
 }: {
   slots: readonly SlotLap[];
   laps: readonly PreparedLap[];
   sectorStarts?: [number, number];
   /** Exporter track name, for the outline map. */
   track?: string;
+  /** The section's lap chips, set here beside the gap at the line; absent with one lap. */
+  chips?: ReactNode;
 }) {
   const [hoverStore] = useState(createHoverStore);
   const [paneVisibility, setPaneVisibility] = usePaneVisibility();
@@ -48,18 +70,24 @@ export function LapComparisonView({
   const [selectedTipId, setSelectedTipId] = useState<string | null>(null);
   // Hovering a row lights up its stretch on the map, and the other way round.
   const [hoveredTipId, setHoveredTipId] = useState<string | null>(null);
-  // The list is long, so it starts collapsed; opening it sticks per circuit.
-  const [tipsOpen, setTipsOpen] = useTrackDisclosure(
-    LAP_TIPS_OPEN_STORAGE_KEY,
-    track,
-  );
+  const [hoveredStretch, setHoveredStretch] = useState<{
+    from: number;
+    to: number;
+  } | null>(null);
+  // A battery ledger row picked where no tip exists to carry the selection.
+  const [selectedStretch, setSelectedStretch] = useState<{
+    unitIndex: number;
+  } | null>(null);
 
   useEffect(() => {
     if (!zoom) return;
-    // Skips Esc already claimed by an open menu or dialog.
+    // Skips Esc already claimed by an open menu or dialog, and claims it so
+    // full screen stays on (`LapTelemetryFrame`).
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
       setSelectedTipId(null);
+      setSelectedStretch(null);
       setZoom(null);
     };
     window.addEventListener("keydown", onKeyDown);
@@ -82,12 +110,82 @@ export function LapComparisonView({
 
   // Cars without ERS record a flat or missing battery trace.
   const hasBattery = useMemo(
-    () => series.laps.some((lap) => lap.channels.ersMj.some((v) => v > 0)),
+    () =>
+      series.laps.some(
+        (lap) => lap.ersRecorded.store && lap.channels.ersMj.some((v) => v > 0),
+      ),
     [series],
   );
-  const availablePanes = PANE_IDS.filter((id) =>
-    id === "gap" ? series.gaps.length > 0 : id === "ers" ? hasBattery : true,
+  const hasDeploy = useMemo(
+    () =>
+      series.laps.some(
+        (lap) =>
+          lap.ersRecorded.mode && lap.channels.ersMode.some((v) => v >= 1),
+      ),
+    [series],
   );
+
+  const [mapLayer, setMapLayer] = useMapLayer();
+  // The road and its furniture; absent while loading and for layouts the
+  // game data does not cover, where every map falls back to the old outline.
+  const trackMap = useTrackMap(track);
+  const is2026 = isF126(slots[0].candidate.recording);
+  const markers = useMemo(
+    () =>
+      trackMap
+        ? buildTrackMarkers(trackMap.data, is2026, series.trackLengthM)
+        : undefined,
+    [trackMap, is2026, series.trackLengthM],
+  );
+  const lines = useMemo(
+    () =>
+      trackMap
+        ? series.laps.map((lap) =>
+            buildLapLine(
+              trackMap,
+              series.grid,
+              series.trackLengthM,
+              lap.position,
+              lap.yaw,
+            ),
+          )
+        : undefined,
+    [trackMap, series],
+  );
+  const hasLine = !!lines?.some((line) => line.recorded);
+  const extras = useMemo(
+    (): TraceExtras => ({
+      markers,
+      geometry: trackMap ?? undefined,
+      lines,
+      is2026,
+    }),
+    [markers, trackMap, lines, is2026],
+  );
+  const ledger = useMemo(
+    () => (comparison ? buildEnergyLedger(series, comparison.units) : null),
+    [comparison, series],
+  );
+  const [positionHintDismissed, setPositionHintDismissed] = useState(() =>
+    readStoredBoolean(LAP_POSITION_HINT_STORAGE_KEY),
+  );
+
+  const availablePanes = PANE_IDS.filter((id) => {
+    switch (id) {
+      case "gap":
+        return series.gaps.length > 0;
+      case "ers":
+        return hasBattery;
+      case "track":
+        return !!markers;
+      case "deploy":
+        return hasDeploy;
+      case "line":
+        return hasLine;
+      default:
+        return true;
+    }
+  });
 
   const trackLengthM = series.trackLengthM;
   // Stable props keep memoized trace panes from redrawing on tip hover.
@@ -108,15 +206,17 @@ export function LapComparisonView({
     : DEFAULT_PANE_VISIBILITY;
   const panes = availablePanes.filter((id) => visibility[id]);
   const selectedTip = comparison?.tips.find((tip) => tip.id === selectedTipId);
+  const hoveredTip = comparison?.tips.find((tip) => tip.id === hoveredTipId);
   const highlight = useMemo(
     () =>
       selectedTip ? { from: selectedTip.from, to: selectedTip.to } : undefined,
     [selectedTip],
   );
-  // Without a hover the readouts rest on the tip in focus, else the one
-  // worth most, so the cards open on a moment that matters, not on dashes.
-  // Zoomed to a sector, only tips in view count, and the resting point
-  // stays inside it.
+  // Without a hover the cursor rests on the tip in focus, else the one worth
+  // most, so the readouts and the cars on the map open on a moment that
+  // matters, not on dashes. It rests at the corner's slowest point, inside
+  // what the map frames, or halfway down a straight. Zoomed to a sector,
+  // only tips in view count, and the resting point stays inside it.
   const [viewFrom, viewTo] = zoom ?? [0, trackLengthM];
   const restTip =
     selectedTip ??
@@ -130,19 +230,21 @@ export function LapComparisonView({
           : best,
       undefined,
     );
-  const rest = useMemo(
-    () =>
-      restTip
-        ? {
-            distance: Math.min(
-              viewTo,
-              Math.max(viewFrom, (restTip.from + restTip.to) / 2),
-            ),
-            label: restTip.title,
-          }
-        : undefined,
-    [restTip, viewFrom, viewTo],
+  const restUnit = comparison?.units.find(
+    (unit) => unit.index === restTip?.unitIndex,
   );
+  const restDistance = !restTip
+    ? null
+    : Math.min(
+        viewTo,
+        Math.max(
+          viewFrom,
+          restUnit?.kind === "corner"
+            ? restUnit.apexD
+            : (restTip.from + restTip.to) / 2,
+        ),
+      );
+  useEffect(() => hoverStore.setRest(restDistance), [hoverStore, restDistance]);
   const comparisonSlot = slots[1];
   const comparisonName = !comparisonSlot
     ? ""
@@ -160,7 +262,13 @@ export function LapComparisonView({
   );
 
   const selectTip = (tip: LapTip | null) => {
+    setSelectedStretch(null);
     setSelectedTipId(tip?.id ?? null);
+    // The tip takes the cursor: a parked head lets go, and so does a hover
+    // until the pointer moves again, such as the click on a map pill that
+    // the map then glides away from.
+    hoverStore.set(null);
+    if (!hoverStore.isPlaying()) hoverStore.seek(null);
     if (!tip) {
       setZoom(null);
       return;
@@ -177,6 +285,7 @@ export function LapComparisonView({
 
   const setZoomPreset = (preset: ZoomPreset) => {
     setSelectedTipId(null);
+    setSelectedStretch(null);
     if (preset === "all" || !sectorStarts) {
       setZoom(null);
       return;
@@ -188,6 +297,86 @@ export function LapComparisonView({
     };
     setZoom(bounds[preset]);
   };
+  // What the map frames. A picked tip shows its corner, from the first lift
+  // to where both laps are flat again, not the straight its stretch runs on
+  // down; a zoom dragged on the traces shows that stretch.
+  const cornerOf = (tip: LapTip | undefined) => {
+    const unit = comparison?.units.find((u) => u.index === tip?.unitIndex);
+    if (!unit) return null;
+    return unit.kind === "corner"
+      ? {
+          from: Math.max(unit.from, unit.apexD - CLOSE_UP_BEFORE_APEX_M),
+          to: Math.min(
+            unit.to,
+            Math.max(unit.flatD, unit.apexD + 40),
+            unit.apexD + CLOSE_UP_AFTER_APEX_M,
+          ),
+        }
+      : { from: unit.from, to: unit.to };
+  };
+  const selectedCorner = cornerOf(selectedTip);
+  const zoomFocus = useMemo(
+    () => (zoom ? { from: zoom[0], to: zoom[1] } : null),
+    [zoom],
+  );
+  // The map compares a focus by its two distances, so a new object each
+  // render does not send it gliding.
+  const focus = selectedCorner ?? zoomFocus;
+  // The time layer is A against B; alone, a lap whose saved layer is Time
+  // shows its line instead, and the picker says so.
+  const shownLayer: MapLayer =
+    !comparison && mapLayer === "time" ? "laps" : mapLayer;
+  // The circuit's own shape, within what the Track panel holds well.
+  const mapAspect = trackMap
+    ? Math.min(1.6, Math.max(1.1, trackMap.bounds[2] / trackMap.bounds[3]))
+    : 1.5;
+
+  const tips = comparison && comparisonSlot && (
+    <>
+      <LapTipsList
+        comparison={comparison}
+        selectedTipId={selectedTipId}
+        hoveredTipId={hoveredTipId}
+        onSelectTip={selectTip}
+        onHoverTip={(tip) => setHoveredTipId(tip?.id ?? null)}
+      />
+      {ledger && (
+        <EnergyLedger
+          ledger={ledger}
+          slots={slots}
+          is2026={is2026}
+          selectedUnitIndex={
+            selectedTip?.unitIndex ?? selectedStretch?.unitIndex ?? null
+          }
+          onHoverRow={(row) => {
+            setHoveredTipId(
+              comparison.tips.find((tip) => tip.unitIndex === row?.unitIndex)
+                ?.id ?? null,
+            );
+            setHoveredStretch(row && { from: row.from, to: row.to });
+          }}
+          onSelectRow={(row) => {
+            const tip =
+              row && comparison.tips.find((t) => t.unitIndex === row.unitIndex);
+            if (!row || tip) {
+              setSelectedStretch(null);
+              selectTip(tip ?? null);
+              return;
+            }
+            // A stretch under the tip floor has no tip to select; zoom to it.
+            setSelectedTipId(null);
+            setSelectedStretch({ unitIndex: row.unitIndex });
+            const pad = Math.max(60, (row.to - row.from) * 0.12);
+            setZoom([
+              Math.max(0, row.from - pad),
+              Math.min(trackLengthM, row.to + pad),
+            ]);
+          }}
+        />
+      )}
+    </>
+  );
+
   const zoomPreset: ZoomPreset | undefined = !zoom
     ? "all"
     : sectorStarts && zoom[0] === 0 && zoom[1] === sectorStarts[0]
@@ -202,104 +391,195 @@ export function LapComparisonView({
           ? "s3"
           : undefined;
 
-  return (
+  // Each sector's gap rides on its zoom preset, so the gaps and the way into
+  // each sector are one control.
+  const tools = (
     <>
-      {comparison && comparisonSlot && (
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_17rem]">
-          <LapTipsList
-            comparison={comparison}
-            comparisonName={comparisonName}
-            sectorDeltasS={sectorDeltasS}
-            selectedTipId={selectedTipId}
-            hoveredTipId={hoveredTipId}
-            expanded={tipsOpen}
-            onExpandedChange={setTipsOpen}
-            onSelectTip={selectTip}
-            onHoverTip={(tip) => setHoveredTipId(tip?.id ?? null)}
-          />
-          {track && (
-            <div
-              className={cn(
-                "mx-auto w-full max-w-68 lg:max-w-none lg:self-start",
-                stickyBelowPageTabsClass,
-              )}
-            >
-              <LapTrackMap
-                track={track}
-                tips={comparison.tips}
-                trackLengthM={trackLengthM}
-                speedGrid={series.grid}
-                speed={series.laps[0].channels.speed}
-                hoverStore={hoverStore}
-                cursorColor={slots[0].color}
-                activeTipId={hoveredTipId ?? selectedTipId}
-                onSelectTip={(tip) =>
-                  selectTip(tip?.id === selectedTipId ? null : tip)
-                }
-                onHoverTip={(tip) => setHoveredTipId(tip?.id ?? null)}
-              />
-            </div>
-          )}
-        </div>
-      )}
-
-      <div className="space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <div className="flex flex-wrap items-center gap-3">
-            {sectorStarts && (
-              <SegmentedControl<ZoomPreset>
-                ariaLabel="Zoom"
-                size="sm"
-                value={zoomPreset ?? ("" as ZoomPreset)}
-                onChange={setZoomPreset}
-                options={[
-                  { value: "all", label: "Full lap" },
-                  { value: "s1", label: "S1" },
-                  { value: "s2", label: "S2" },
-                  { value: "s3", label: "S3" },
-                ]}
-              />
-            )}
-            <TracePaneMenu
-              available={availablePanes}
-              visibility={visibility}
-              onChange={setPaneVisibility}
-            />
-          </div>
-          <span
-            className="text-tone-600 transition-colors hover:text-tone-400"
-            title="Drag across the traces to zoom; double-click or Esc to reset"
-          >
-            <CircleHelp
-              className="size-4"
-              aria-label="Drag across the traces to zoom; double-click or Esc to reset"
-            />
-          </span>
-        </div>
-        <LapReadout
-          series={series}
-          slots={slots}
-          hoverStore={hoverStore}
-          playback={playback}
-          sectorStarts={sectorStarts}
-          track={track}
-          showBattery={hasBattery}
-          rest={rest}
+      {sectorStarts && (
+        <SegmentedControl<ZoomPreset>
+          ariaLabel="Zoom"
+          size="sm"
+          value={zoomPreset ?? ("" as ZoomPreset)}
+          onChange={setZoomPreset}
+          options={[
+            { value: "all", label: "Full lap" },
+            ...(["s1", "s2", "s3"] as const).map((value, index) => {
+              const delta = sectorDeltasS?.[index];
+              return {
+                value,
+                label: `S${index + 1}`,
+                meta: delta === undefined ? undefined : signed(delta),
+                metaClassName:
+                  delta === undefined ? undefined : timeClass(delta),
+              };
+            }),
+          ]}
         />
-        <LapTraceCharts
+      )}
+      <TracePaneMenu
+        available={availablePanes}
+        visibility={visibility}
+        onChange={setPaneVisibility}
+      />
+      <span
+        className="text-tone-600 transition-colors hover:text-tone-400"
+        title="Drag across the traces to zoom; double-click or Esc to reset"
+      >
+        <CircleHelp
+          className="size-4"
+          aria-label="Drag across the traces to zoom; double-click or Esc to reset"
+        />
+      </span>
+    </>
+  );
+
+  const positionHint = trackMap && !hasLine && !positionHintDismissed && (
+    <p className="flex items-start justify-between gap-3 rounded-lg bg-tone-800/40 px-3 py-2 text-xs text-tone-400">
+      <span>
+        To compare racing lines, record the car's position: turn on{" "}
+        <span className="text-tone-200">Position X</span>,{" "}
+        <span className="text-tone-200">Position Z</span> and{" "}
+        <span className="text-tone-200">Yaw</span> in the Lap analyzer's sensors
+        in Pits n' Giggles. Yaw turns each car on the map to show its slip
+        through corners.
+      </span>
+      <button
+        type="button"
+        aria-label="Dismiss"
+        onClick={() => {
+          setPositionHintDismissed(true);
+          writeStoredBoolean(LAP_POSITION_HINT_STORAGE_KEY, true);
+        }}
+        className="-m-1 shrink-0 rounded-md p-1 text-tone-500 transition-colors hover:bg-tone-800 hover:text-tone-200"
+      >
+        <X className="size-3.5" />
+      </button>
+    </p>
+  );
+
+  const traces = (
+    <>
+      <LapTraceCharts
+        series={series}
+        slots={slots}
+        panes={panes}
+        domain={domain}
+        onDomainChange={(next) => {
+          setSelectedTipId(null);
+          setSelectedStretch(null);
+          setZoom(next);
+        }}
+        highlight={highlight}
+        sectorStarts={sectorStarts}
+        hoverStore={hoverStore}
+        extras={extras}
+      />
+      {positionHint}
+    </>
+  );
+
+  // The game's road, to scale; while it loads, its place is held. Layouts the
+  // game data does not cover get the old outline instead.
+  const map =
+    track && trackMap === undefined ? (
+      <Skeleton className="rounded-xl" style={{ aspectRatio: mapAspect }} />
+    ) : trackMap && lines ? (
+      <div className={cn(wellClass, "overflow-hidden")}>
+        <div className="px-3 pt-2.5">
+          <SegmentedControl<MapLayer>
+            ariaLabel="Colour the map by"
+            size="sm"
+            value={shownLayer}
+            onChange={setMapLayer}
+            // The time layer is A against B, so one lap has nothing to show.
+            options={MAP_LAYERS.filter(
+              (entry) => comparison || entry.value !== "time",
+            )}
+          />
+        </div>
+        <RoadMap
+          geometry={trackMap}
+          markers={markers}
           series={series}
           slots={slots}
-          panes={panes}
-          domain={domain}
-          onDomainChange={(next) => {
-            setSelectedTipId(null);
-            setZoom(next);
-          }}
-          highlight={highlight}
-          sectorStarts={sectorStarts}
+          lines={lines}
+          tips={comparison?.tips ?? []}
+          // A hovered ledger row lights its own stretch, since many rows have
+          // no tip; a hovered tip lights the tip's.
+          highlight={
+            hoveredStretch ??
+            (hoveredTip ? { from: hoveredTip.from, to: hoveredTip.to } : null)
+          }
+          activeTipId={hoveredTipId ?? selectedTipId}
+          onSelectTip={(tip) =>
+            selectTip(tip?.id === selectedTipId ? null : tip)
+          }
+          onHoverTip={(tip) => setHoveredTipId(tip?.id ?? null)}
           hoverStore={hoverStore}
+          sectorStarts={sectorStarts}
+          layer={shownLayer}
+          focus={focus}
+          is2026={is2026}
+          className="w-full"
+          aspect={mapAspect}
         />
       </div>
-    </>
+    ) : (
+      track &&
+      comparison && (
+        <div className="mx-auto w-full max-w-96">
+          <LapTrackMap
+            track={track}
+            tips={comparison.tips}
+            trackLengthM={trackLengthM}
+            speedGrid={series.grid}
+            speed={series.laps[0].channels.speed}
+            hoverStore={hoverStore}
+            cursorColor={slots[0].color}
+            activeTipId={hoveredTipId ?? selectedTipId}
+            onSelectTip={(tip) =>
+              selectTip(tip?.id === selectedTipId ? null : tip)
+            }
+            onHoverTip={(tip) => setHoveredTipId(tip?.id ?? null)}
+          />
+        </div>
+      )
+    );
+
+  return (
+    <LapPanels
+      summary={
+        (chips || (comparison && comparisonSlot)) && (
+          <>
+            {chips && <div className="min-w-0 max-w-full">{chips}</div>}
+            {comparison && comparisonSlot && (
+              <LapGapHeadline
+                comparison={comparison}
+                comparisonName={comparisonName}
+              />
+            )}
+          </>
+        )
+      }
+      tips={tips || null}
+      tipCount={comparison?.tips.length ?? 0}
+      tools={tools}
+      traces={traces}
+      track={
+        <>
+          {map}
+          <LapReadout
+            series={series}
+            slots={slots}
+            hoverStore={hoverStore}
+            playback={playback}
+            sectorStarts={sectorStarts}
+            track={track}
+            showBattery={hasBattery}
+            restLabel={restTip?.title}
+          />
+        </>
+      }
+    />
   );
 }

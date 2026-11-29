@@ -8,14 +8,7 @@ import {
   Spline,
   type LucideIcon,
 } from "lucide-react";
-import {
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  type CSSProperties,
-  type RefObject,
-} from "react";
+import { useEffect, useRef } from "react";
 import {
   TIP_FLOOR_S,
   type LapComparison,
@@ -23,10 +16,7 @@ import {
   type TipCategory,
 } from "../../analysis/lapTelemetryAnalysis";
 import { cn } from "../../utils/cn";
-import { pluralize } from "../../utils/format";
-import { DisclosureToggle } from "../ui/DisclosureToggle";
 import { Eyebrow } from "../ui/Eyebrow";
-import { ScrollArea } from "../ui/ScrollArea";
 
 /**
  * Glyph before each tip's title, so the categories scan as shapes down the
@@ -41,11 +31,11 @@ const CATEGORY_ICONS: Record<TipCategory, LucideIcon> = {
   Straight: MoveRight,
 };
 
-function signed(value: number, unit = ""): string {
+export function signed(value: number, unit = ""): string {
   return `${value > 0 ? "+" : value < 0 ? "−" : "±"}${Math.abs(value).toFixed(3)}${unit}`;
 }
 
-function timeClass(value: number): string {
+export function timeClass(value: number): string {
   return value > 0 ? "text-behind" : value < 0 ? "text-ahead" : "text-tone-400";
 }
 
@@ -69,81 +59,21 @@ function groupBySector(tips: readonly LapTip[]) {
 }
 
 /**
- * Fades whichever edge of the tips list has more rows beyond it, so a capped
- * list reads as scrollable without a visible frame.
+ * The gap at the line, and what differs between the two laps' cars or
+ * conditions. Only the mismatches compete for attention; what matches stays
+ * in the tooltip unless nothing differs.
  */
-function useEdgeFade(ref: RefObject<HTMLDivElement | null>) {
-  const [edges, setEdges] = useState({ top: false, bottom: false });
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    // Same object when nothing changed, so scrolling does not re-render.
-    const update = () => {
-      const top = el.scrollTop > 1;
-      const bottom = el.scrollTop + el.clientHeight < el.scrollHeight - 1;
-      setEdges((current) =>
-        current.top === top && current.bottom === bottom
-          ? current
-          : { top, bottom },
-      );
-    };
-    update();
-    el.addEventListener("scroll", update, { passive: true });
-    const observer = new ResizeObserver(update);
-    observer.observe(el);
-    for (const child of el.children) observer.observe(child);
-    return () => {
-      el.removeEventListener("scroll", update);
-      observer.disconnect();
-    };
-  }, [ref]);
-  if (!edges.top && !edges.bottom) return undefined;
-  const mask = `linear-gradient(to bottom, ${edges.top ? "transparent, black 1.5rem" : "black"}, ${edges.bottom ? "black calc(100% - 2.5rem), transparent" : "black"})`;
-  return { maskImage: mask, WebkitMaskImage: mask } satisfies CSSProperties;
-}
-
-export function LapTipsList({
+export function LapGapHeadline({
   comparison,
   comparisonName,
-  sectorDeltasS,
-  selectedTipId,
-  hoveredTipId,
-  expanded,
-  onExpandedChange,
-  onSelectTip,
-  onHoverTip,
 }: {
   comparison: LapComparison;
   /** "Leclerc", "you" or "your other lap" */
   comparisonName: string;
-  /** Lap A minus lap B per sector, summing to the gap at the line. */
-  sectorDeltasS?: readonly [number, number, number];
-  selectedTipId: string | null;
-  /** Set from the track map, so hovering a stretch lights up its row. */
-  hoveredTipId: string | null;
-  /** Collapsed keeps the headline, sector gaps and a tip picked on the map. */
-  expanded: boolean;
-  onExpandedChange: (expanded: boolean) => void;
-  onSelectTip: (tip: LapTip | null) => void;
-  onHoverTip: (tip: LapTip | null) => void;
 }) {
-  const { tips, comparability, remainderS, remainderCount, totalS } =
-    comparison;
-  // Lap order hides which item matters most; a bar scaled to the largest
-  // time keeps that readable at a glance.
-  const largest = Math.max(...tips.map((tip) => Math.abs(tip.timeS)), 0);
+  const { comparability, totalS } = comparison;
   const differs = comparability.filter((item) => item.tone === "differs");
   const same = comparability.filter((item) => item.tone === "same");
-  const listId = useId();
-  const selectedIndex = tips.findIndex((tip) => tip.id === selectedTipId);
-  const rowProps = {
-    largest,
-    selectedTipId,
-    hoveredTipId,
-    onSelectTip,
-    onHoverTip,
-  };
-
   return (
     <div className="min-w-0">
       <p className="flex flex-wrap items-baseline gap-x-2.5">
@@ -161,8 +91,6 @@ export function LapTipsList({
         </span>
       </p>
       {comparability.length > 0 && (
-        // Only the mismatches compete for attention; what matches stays in
-        // the tooltip unless nothing differs.
         <p
           className="mt-1 flex items-start gap-1.5 text-xs text-tone-500"
           title={
@@ -181,52 +109,51 @@ export function LapTipsList({
             .join(" · ")}
         </p>
       )}
+    </div>
+  );
+}
 
-      {tips.length === 0 ? (
-        <p className="mt-4 text-sm text-tone-400">
-          No stretch differs by {"≥"}
-          {TIP_FLOOR_S} s, the smallest gap the recording measures reliably.
-        </p>
-      ) : (
-        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-          <DisclosureToggle
-            open={expanded}
-            onOpenChange={onExpandedChange}
-            controls={listId}
-            className="bg-tone-800/60 px-2.5 py-1 text-xs font-medium text-tone-300 hover:bg-tone-800 hover:text-tone-100"
-          >
-            {expanded ? "Hide tips" : `Show ${pluralize(tips.length, "tip")}`}
-          </DisclosureToggle>
-          {!expanded && sectorDeltasS && (
-            <span className="flex flex-wrap gap-x-3 font-mono text-xs tabular-nums">
-              {sectorDeltasS.map((delta, index) => (
-                <span key={index}>
-                  <span className="text-tone-600">S{index + 1}</span>{" "}
-                  <span className={timeClass(delta)}>{signed(delta)}</span>
-                </span>
-              ))}
-            </span>
-          )}
-        </div>
-      )}
-
-      {tips.length > 0 && expanded && (
-        <TipGroups
-          id={listId}
-          tips={tips}
-          sectorDeltasS={sectorDeltasS}
-          {...rowProps}
-        />
-      )}
-      {/* A stretch picked on the map still shows its advice while the list
-          is collapsed. */}
-      {!expanded && selectedIndex >= 0 && (
-        <ol id={listId} className="mt-2">
-          <TipRow tip={tips[selectedIndex]} {...rowProps} />
-        </ol>
-      )}
-
-      {tips.length > 0 && expanded && remainderCount > 0 && (
+/**
+ * The tips in lap order, grouped by sector, then what the smaller stretches
+ * add up to. The gap at the line is `LapGapHeadline`, and each sector's gap
+ * sits on the zoom control.
+ */
+export function LapTipsList({
+  comparison,
+  selectedTipId,
+  hoveredTipId,
+  onSelectTip,
+  onHoverTip,
+}: {
+  comparison: LapComparison;
+  selectedTipId: string | null;
+  /** Set from the track map, so hovering a stretch lights up its row. */
+  hoveredTipId: string | null;
+  onSelectTip: (tip: LapTip | null) => void;
+  onHoverTip: (tip: LapTip | null) => void;
+}) {
+  const { tips, remainderS, remainderCount } = comparison;
+  if (tips.length === 0) {
+    return (
+      <p className="text-sm text-tone-400">
+        No stretch differs by {"≥"}
+        {TIP_FLOOR_S} s, the smallest gap the recording measures reliably.
+      </p>
+    );
+  }
+  return (
+    <div className="min-w-0">
+      <TipGroups
+        tips={tips}
+        // Lap order hides which item matters most; a bar scaled to the
+        // largest time keeps that readable at a glance.
+        largest={Math.max(...tips.map((tip) => Math.abs(tip.timeS)), 0)}
+        selectedTipId={selectedTipId}
+        hoveredTipId={hoveredTipId}
+        onSelectTip={onSelectTip}
+        onHoverTip={onHoverTip}
+      />
+      {remainderCount > 0 && (
         <p className="mt-2 flex justify-between border-t border-tone-800/80 px-2.5 pt-2 font-mono text-xs tabular-nums text-tone-600">
           <span>
             {remainderCount} smaller stretch{remainderCount === 1 ? "" : "es"}
@@ -238,85 +165,69 @@ export function LapTipsList({
   );
 }
 
-/** The full list, grouped by sector, scrolling once it outgrows its cap. */
+/** The list grouped by sector. */
 function TipGroups({
-  id,
   tips,
-  sectorDeltasS,
   selectedTipId,
   ...rowProps
 }: {
-  id: string;
   tips: readonly LapTip[];
-  sectorDeltasS?: readonly [number, number, number];
 } & Omit<TipRowProps, "ref" | "tip">) {
   const groups = groupBySector(tips);
-  const scrollRef = useRef<HTMLDivElement>(null);
   const rowRefs = useRef(new Map<string, HTMLLIElement>());
-  const fade = useEdgeFade(scrollRef);
-  // A tip picked on the map can sit below the fold of the capped list.
+  // A tip picked on the map can sit out of sight in the panel that scrolls
+  // the list. Only that panel scrolls, never the page, so the map stays put.
   useEffect(() => {
-    const container = scrollRef.current;
     const row = selectedTipId ? rowRefs.current.get(selectedTipId) : undefined;
-    if (!container || !row) return;
-    const top = row.offsetTop;
-    const bottom = top + row.offsetHeight;
-    if (top < container.scrollTop) {
-      container.scrollTo({ top: top - 32, behavior: "smooth" });
-    } else if (bottom > container.scrollTop + container.clientHeight) {
-      container.scrollTo({
-        top: bottom - container.clientHeight + 32,
-        behavior: "smooth",
-      });
-    }
+    const scroller = row && scrollParent(row);
+    if (!row || !scroller) return;
+    const view = scroller.getBoundingClientRect();
+    const { top, bottom } = row.getBoundingClientRect();
+    const delta =
+      top < view.top
+        ? top - view.top - 32
+        : bottom > view.bottom
+          ? bottom - view.bottom + 32
+          : 0;
+    if (delta) scroller.scrollBy({ top: delta, behavior: "smooth" });
   }, [selectedTipId]);
 
-  return (
-    <ScrollArea
-      ref={scrollRef}
-      id={id}
-      tone="subtle"
-      className="relative mt-3 max-h-100"
-      style={fade}
-    >
-      {groups.map((group, groupIndex) => (
-        <section key={`${group.sector ?? "lap"}-${groupIndex}`}>
-          {group.sector && sectorDeltasS && (
-            <div
-              className={cn(
-                "flex items-baseline justify-between px-2.5 pb-1",
-                groupIndex > 0 && "pt-3",
-              )}
-            >
-              <Eyebrow className="text-tone-600">Sector {group.sector}</Eyebrow>
-              <span
-                className={cn(
-                  "font-mono text-2xs tabular-nums",
-                  timeClass(sectorDeltasS[group.sector - 1]),
-                )}
-              >
-                {signed(sectorDeltasS[group.sector - 1])}
-              </span>
-            </div>
-          )}
-          <ol>
-            {group.tips.map((tip) => (
-              <TipRow
-                key={tip.id}
-                ref={(el) => {
-                  if (el) rowRefs.current.set(tip.id, el);
-                  else rowRefs.current.delete(tip.id);
-                }}
-                tip={tip}
-                selectedTipId={selectedTipId}
-                {...rowProps}
-              />
-            ))}
-          </ol>
-        </section>
-      ))}
-    </ScrollArea>
-  );
+  return groups.map((group, groupIndex) => (
+    <section key={`${group.sector ?? "lap"}-${groupIndex}`}>
+      {group.sector && (
+        <div className={cn("px-2.5 pb-1", groupIndex > 0 && "pt-3")}>
+          <Eyebrow className="text-tone-600">Sector {group.sector}</Eyebrow>
+        </div>
+      )}
+      <ol>
+        {group.tips.map((tip) => (
+          <TipRow
+            key={tip.id}
+            ref={(el) => {
+              if (el) rowRefs.current.set(tip.id, el);
+              else rowRefs.current.delete(tip.id);
+            }}
+            tip={tip}
+            selectedTipId={selectedTipId}
+            {...rowProps}
+          />
+        ))}
+      </ol>
+    </section>
+  ));
+}
+
+/** The nearest ancestor that scrolls vertically and has more to show. */
+function scrollParent(element: HTMLElement): HTMLElement | null {
+  for (let node = element.parentElement; node; node = node.parentElement) {
+    const { overflowY } = getComputedStyle(node);
+    if (
+      (overflowY === "auto" || overflowY === "scroll") &&
+      node.scrollHeight > node.clientHeight
+    )
+      return node;
+  }
+  return null;
 }
 
 interface TipRowProps {

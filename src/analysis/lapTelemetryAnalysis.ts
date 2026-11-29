@@ -2,6 +2,7 @@ import type { LapTrace } from "../utils/lapRecording/types";
 import { titleCaseName } from "../utils/format";
 import { isRaceSessionType } from "../utils/sessionTypes";
 import type { TrackCorner } from "../utils/tracks";
+import { unwrapAngles } from "./trackMap";
 
 /**
  * Lap-against-lap analysis for Pits n' Giggles lap recordings.
@@ -308,10 +309,32 @@ export interface PreparedLap {
   rpm: Float64Array;
   /** Stored battery energy, joules. */
   ersJ: Float64Array;
-  /** Game ERS deploy mode (UDP enum, 0-3); see `ersModeLabel` in LapReadout. */
+  /** Game ERS deploy mode (UDP enum, 0-3); see `ersModeLabel` in lap-telemetry/ers.ts. */
   ersMode: Float64Array;
+  /**
+   * Which ERS sensors the recording had on. A missing one still fills its
+   * array with zeros, which must not be read as an empty store or as None.
+   */
+  ersRecorded: { store: boolean; mode: boolean };
   /** Worst-wheel tyre wear at the line, percent. */
   wearStartPct?: number;
+  /**
+   * The car's position in the game's world frame, metres, when the recording
+   * has it (`motion.position.x/z`, off by default in Pits n' Giggles). The
+   * road in `trackMap.ts` is in the same frame.
+   */
+  position?: { x: Float64Array; z: Float64Array };
+  /**
+   * Where the car pointed, radians in the same world frame, when recorded
+   * (`motion.yaw`, part of the same Position preset). Unwrapped, so it runs
+   * on past ±π instead of jumping and can be interpolated.
+   */
+  yaw?: Float64Array;
+  /**
+   * What the wheels were on, when recorded (`surface_type.*`): 0 all four on
+   * the road, 1 at least one on a kerb, 2 at least one off it.
+   */
+  surface?: Float64Array;
 }
 
 /** First index whose value is at or above `target` in a sorted array. */
@@ -487,6 +510,29 @@ function lapClock(
   return { t, clockDriftS };
 }
 
+/** Share of a lap's samples a channel needs a value on to count as recorded. Judgement. */
+const RECORDED_MIN_SHARE = 0.9;
+
+const SURFACE_CHANNELS = [
+  "surface_type.fl",
+  "surface_type.fr",
+  "surface_type.rl",
+  "surface_type.rr",
+];
+
+/**
+ * The game's surface enum (UDP `surfaceType`) as road, kerb or off: 0 is
+ * tarmac, 1 a rumble strip and 11 a ridged kerb; the rest (concrete, rock,
+ * gravel, mud, sand, grass, water, cobblestone, metal) are off the road.
+ * Asphalt run-off also reports tarmac, so being past the white line is read
+ * from the car's position, not from here.
+ */
+function surfaceClass(type: number): 0 | 1 | 2 {
+  if (!Number.isFinite(type)) return 0;
+  const value = Math.round(type);
+  return value === 0 ? 0 : value === 1 || value === 11 ? 1 : 2;
+}
+
 /**
  * Clean one recorded lap: drop samples before the line, fill NaNs, rebuild
  * the clock (`lapClock`) and pin it to 0 at the line and the official lap
@@ -522,12 +568,16 @@ export function prepareLap(
     d[i + 1] = rawDistance[sourceIndex];
   });
 
-  const channel = (name: string): Float64Array => {
+  const channel = (
+    name: string,
+    /** Samples to treat as missing whatever the channel holds there. */
+    usable?: (sourceIndex: number) => boolean,
+  ): Float64Array => {
     const source = trace[name];
     const out = new Float64Array(n).fill(Number.NaN);
     if (source) {
       keep.forEach((sourceIndex, i) => {
-        out[i + 1] = source[sourceIndex];
+        if (!usable || usable(sourceIndex)) out[i + 1] = source[sourceIndex];
       });
     }
     fillGaps(out);
@@ -550,9 +600,56 @@ export function prepareLap(
     .map((name) => channel(name)[0])
     .filter(Number.isFinite);
 
+  // A channel counts as recorded when nearly every sample the lap keeps has a
+  // value. A sensor left on but never fed records only NaN, and filling the
+  // gaps of a mostly empty channel would draw data that was never measured.
+  const recorded = (name: string) => {
+    const source = trace[name];
+    if (!source) return false;
+    let finite = 0;
+    for (const sourceIndex of keep) {
+      if (Number.isFinite(source[sourceIndex])) finite += 1;
+    }
+    return finite >= keep.length * RECORDED_MIN_SHARE;
+  };
+  // A position is both axes at once: a sample missing one has neither, so a
+  // gap is filled on x and z together and never mixes a real x with a guess.
+  const positionX = trace["motion.position.x"];
+  const positionZ = trace["motion.position.z"];
+  const hasPosition = (sourceIndex: number) =>
+    Number.isFinite(positionX?.[sourceIndex]) &&
+    Number.isFinite(positionZ?.[sourceIndex]);
+  const position =
+    keep.filter(hasPosition).length >= keep.length * RECORDED_MIN_SHARE
+      ? {
+          x: channel("motion.position.x", hasPosition),
+          z: channel("motion.position.z", hasPosition),
+        }
+      : undefined;
+  // Unwrapped after the gaps are held, so a gap that spans the wrap at ±π
+  // is never blended through the opposite heading.
+  const yaw = recorded("motion.yaw")
+    ? unwrapAngles(channel("motion.yaw"))
+    : undefined;
+  // Surface types are categories: a missing sample is unknown, drawn as
+  // road, never a value interpolated between two kinds of ground.
+  const wheels = SURFACE_CHANNELS.filter(recorded).map((name) => trace[name]!);
+  let surface: Float64Array | undefined;
+  if (wheels.length > 0) {
+    surface = new Float64Array(n);
+    keep.forEach((sourceIndex, i) => {
+      surface![i + 1] = Math.max(
+        ...wheels.map((wheel) => surfaceClass(wheel[sourceIndex])),
+      );
+    });
+    surface[0] = surface[1];
+    surface[n - 1] = surface[n - 2];
+  }
+
   // 5.0.0-beta.2 records the store only as a percentage of its capacity.
   const capacityJ = context.ersMaxCapacityJ ?? DEFAULT_ERS_CAPACITY_J;
-  const ersJ = trace["ers.store_energy_j"]
+  const storeInJoules = recorded("ers.store_energy_j");
+  const ersJ = storeInJoules
     ? channel("ers.store_energy_j")
     : channel("ers.store_energy").map((percent) => (percent / 100) * capacityJ);
 
@@ -570,7 +667,14 @@ export function prepareLap(
     rpm: channel("engine_rpm"),
     ersJ,
     ersMode: channel("ers.deploy_mode"),
+    ersRecorded: {
+      store: storeInJoules || recorded("ers.store_energy"),
+      mode: recorded("ers.deploy_mode"),
+    },
     wearStartPct: wear.length > 0 ? Math.max(...wear) : undefined,
+    position,
+    yaw,
+    surface,
   };
 }
 
@@ -593,6 +697,14 @@ export interface LapSeries {
   channels: Record<LapSeriesChannel, Float32Array>;
   /** Elapsed seconds at each grid point. */
   time: Float32Array;
+  /** See `PreparedLap.ersRecorded`. */
+  ersRecorded: { store: boolean; mode: boolean };
+  /** World position at each grid point; see `PreparedLap.position`. */
+  position?: { x: Float32Array; z: Float32Array };
+  /** Where the car pointed at each grid point; see `PreparedLap.yaw`. */
+  yaw?: Float32Array;
+  /** Road, kerb or off at each grid point; see `PreparedLap.surface`. */
+  surface?: Float32Array;
 }
 
 export interface LapSeriesSet {
@@ -684,6 +796,13 @@ export function buildLapSeries(laps: readonly PreparedLap[]): LapSeriesSet {
         ersMj,
         ersMode: resample(lap, lap.ersMode, grid, "step"),
       },
+      ersRecorded: lap.ersRecorded,
+      position: lap.position && {
+        x: resample(lap, lap.position.x, grid),
+        z: resample(lap, lap.position.z, grid),
+      },
+      yaw: lap.yaw && resample(lap, lap.yaw, grid),
+      surface: lap.surface && resample(lap, lap.surface, grid, "step"),
     };
   });
   const [reference, ...comparisons] = series;
@@ -1513,6 +1632,8 @@ function tipTitle(unit: CornerUnit, category: TipCategory): string {
  */
 function explainBattery(facts: UnitFacts, voice: Voice): Explanation | null {
   const { unit, a, b } = facts;
+  // A store that was not recorded reads as empty, which is not "ran dry".
+  if (!a.ersRecorded.store || !b.ersRecorded.store) return null;
   const from = unit.flatD;
   const to = unit.to;
   if (to - from < BATTERY_STRETCH_MIN_M) return null;
@@ -2096,24 +2217,27 @@ function compareContext(
       tone: sameTyres ? "same" : "differs",
     });
   }
-  const startA = a.ersJ[0];
-  const startB = b.ersJ[0];
-  const endA = a.ersJ[a.ersJ.length - 1];
-  const endB = b.ersJ[b.ersJ.length - 1];
-  const startDiff = startA - startB;
-  const usedDiff = startA - endA - (startB - endB);
-  const sameBattery =
-    Math.abs(startDiff) <= BATTERY_SAME_J &&
-    Math.abs(usedDiff) <= BATTERY_SAME_J;
-  items.push({
-    id: "battery",
-    label: sameBattery
-      ? `Same battery (${fmtMj(startA)} → ${fmtMj(endA)})`
-      : Math.abs(usedDiff) > BATTERY_SAME_J
-        ? `${voice.subject} used ${fmtMj(usedDiff)} ${usedDiff > 0 ? "more" : "less"} battery`
-        : `${voice.subject} started with ${fmtMj(startDiff)} ${startDiff > 0 ? "more" : "less"} battery`,
-    tone: sameBattery ? "same" : "differs",
-  });
+  // A store that was not recorded reads as zero, which is not "the same".
+  if (a.ersRecorded.store && b.ersRecorded.store) {
+    const startA = a.ersJ[0];
+    const startB = b.ersJ[0];
+    const endA = a.ersJ[a.ersJ.length - 1];
+    const endB = b.ersJ[b.ersJ.length - 1];
+    const startDiff = startA - startB;
+    const usedDiff = startA - endA - (startB - endB);
+    const sameBattery =
+      Math.abs(startDiff) <= BATTERY_SAME_J &&
+      Math.abs(usedDiff) <= BATTERY_SAME_J;
+    items.push({
+      id: "battery",
+      label: sameBattery
+        ? `Same battery (${fmtMj(startA)} → ${fmtMj(endA)})`
+        : Math.abs(usedDiff) > BATTERY_SAME_J
+          ? `${voice.subject} used ${fmtMj(usedDiff)} ${usedDiff > 0 ? "more" : "less"} battery`
+          : `${voice.subject} started with ${fmtMj(startDiff)} ${startDiff > 0 ? "more" : "less"} battery`,
+      tone: sameBattery ? "same" : "differs",
+    });
+  }
   if (ca.weather && cb.weather) {
     items.push(
       ca.weather === cb.weather
@@ -2233,11 +2357,14 @@ export function compareLaps(
     marker: markers[i],
   }));
 
-  const extraSpend = units.map(
-    (unit) =>
-      storeAt(a, unit.from) -
-      storeAt(a, unit.to) -
-      (storeAt(b, unit.from) - storeAt(b, unit.to)),
+  // No spend is attributed when either lap's store was not recorded.
+  const bothStores = a.ersRecorded.store && b.ersRecorded.store;
+  const extraSpend = units.map((unit) =>
+    bothStores
+      ? storeAt(a, unit.from) -
+        storeAt(a, unit.to) -
+        (storeAt(b, unit.from) - storeAt(b, unit.to))
+      : 0,
   );
 
   const tips: LapTip[] = [];

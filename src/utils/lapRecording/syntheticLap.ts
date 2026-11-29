@@ -26,6 +26,8 @@ export interface SyntheticLapOptions {
   speedLoss?: (distance: number) => number;
   /** Stored battery energy in joules along the lap. */
   battery?: (distance: number) => number;
+  /** ERS deploy mode along the lap (0 None to 3 Boost); None everywhere when omitted. */
+  deployMode?: (distance: number) => number;
   /** Repeat the previous clock value on every other sample, as the beta does. */
   staleClock?: boolean;
   stepM?: number;
@@ -116,7 +118,9 @@ export function syntheticLap(options: SyntheticLapOptions): {
       steering: inputs.map((input) => input.steering),
       gear: speed.map((v) => Math.max(1, Math.min(8, Math.ceil(v / 40)))),
       engine_rpm: speed.map((v) => 8000 + (v % 40) * 100),
-      "ers.deploy_mode": distance.map(() => 0),
+      "ers.deploy_mode": distance.map(
+        (d) => options.deployMode?.(Math.max(d, 0)) ?? 0,
+      ),
       "ers.store_energy_j": battery,
       // Percent of the 4 MJ store, the only battery channel in 5.0.0-beta.2.
       "ers.store_energy": battery.map((joules) => joules / 40_000),

@@ -39,6 +39,19 @@ export function normalizeSessionRelativePath(relativePath: string): string {
   return relativePath.replace(/\\/g, "/");
 }
 
+/** A session is a `.json`, or an all-in-one `.pngt` that embeds one. */
+export const SESSION_SOURCE_EXTENSIONS = [".json", ".pngt"] as const;
+
+export function sessionSourceExtension(
+  relativePath: string,
+): ".json" | ".pngt" {
+  return relativePath.endsWith(".pngt") ? ".pngt" : ".json";
+}
+
+export function isSafeSessionSourcePath(relativePath: string): boolean {
+  return isSafeRelativePath(relativePath, sessionSourceExtension(relativePath));
+}
+
 /** `extension` defaults to session JSON; lap recordings pass `.pngt`. */
 export function isSafeRelativePath(
   relativePath: string,
@@ -201,11 +214,12 @@ export async function discoverTelemetryFiles(
   return files;
 }
 
+/** `extension` defaults to each path's session source extension. */
 export async function collectCandidateStats(
   telemetryRoot: string,
   relativePaths: readonly string[],
   onInspectError: (relativePath: string) => void,
-  extension = ".json",
+  extension?: string,
 ): Promise<CandidateStat[]> {
   return mapWithConcurrency(
     relativePaths,
@@ -214,7 +228,7 @@ export async function collectCandidateStats(
       const absolutePath = absolutePathFor(
         telemetryRoot,
         relativePath,
-        extension,
+        extension ?? sessionSourceExtension(relativePath),
       );
       if (!absolutePath) return { relativePath, state: "not-regular" };
       try {

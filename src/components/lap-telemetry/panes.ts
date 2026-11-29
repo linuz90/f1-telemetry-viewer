@@ -7,14 +7,23 @@ import {
 import { readStoredString, writeStoredString } from "../../utils/storage";
 
 export type PaneId =
+  | "track"
   | "gap"
   | "speed"
   | "throttle"
   | "brake"
   | "gear"
   | "steering"
+  | "line"
   | "ers"
+  | "deploy"
   | "rpm";
+
+/**
+ * Panes drawn by their own renderer in `LapTraceCharts` rather than as one
+ * line per lap: the corner strip, the racing line and the deploy lanes.
+ */
+export type CustomPaneId = "track" | "line" | "deploy";
 
 export interface PaneSpec {
   label: string;
@@ -29,10 +38,23 @@ export interface PaneSpec {
   /** Readout value, when it needs more precision than the axis labels. */
   readout?: (value: number) => string;
   defaultVisible: boolean;
+  /**
+   * Set for a pane whose height follows its content (the corner strip, the
+   * deploy lanes): it gets no resize handle.
+   */
+  fixedHeight?: boolean;
 }
 
 /** Every trace pane, in display order. */
 export const PANE_SPECS: Record<PaneId, PaneSpec> = {
+  track: {
+    label: "Corners",
+    short: "Track",
+    unit: "",
+    format: () => "",
+    defaultVisible: true,
+    fixedHeight: true,
+  },
   gap: {
     label: "Gap",
     short: "Gap",
@@ -84,6 +106,13 @@ export const PANE_SPECS: Record<PaneId, PaneSpec> = {
     format: (v) => `${Math.round(v)}`,
     defaultVisible: true,
   },
+  line: {
+    label: "Line",
+    short: "Line",
+    unit: "",
+    format: () => "",
+    defaultVisible: true,
+  },
   ers: {
     label: "Battery",
     short: "Batt",
@@ -93,6 +122,14 @@ export const PANE_SPECS: Record<PaneId, PaneSpec> = {
     format: (v) => v.toFixed(1),
     readout: (v) => v.toFixed(2),
     defaultVisible: true,
+  },
+  deploy: {
+    label: "Deploy",
+    short: "Deploy",
+    unit: "",
+    format: () => "",
+    defaultVisible: true,
+    fixedHeight: true,
   },
   rpm: {
     label: "RPM",

@@ -34,6 +34,16 @@ export function useLapPlayback({
   const [speed, setSpeed] = useState<PlaybackSpeed>(1);
   const [from, to] = range;
 
+  // A new zoom that leaves the head outside takes it along: playing, the lap
+  // carries on from the zoom's start; paused, the head lets go and the cursor
+  // rests on the tip in view again. Declared before the frame loop, so the
+  // loop restarts from the moved head.
+  useEffect(() => {
+    const head = store.getPlayhead();
+    if (head === null || (head >= from && head <= to)) return;
+    store.seek(store.isPlaying() ? from : null);
+  }, [store, from, to]);
+
   useEffect(() => {
     if (!playing) return;
     let frame = 0;

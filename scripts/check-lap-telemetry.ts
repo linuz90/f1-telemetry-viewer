@@ -18,7 +18,6 @@
  *    change shows up here as tips moving between rows.
  */
 import fs from "node:fs";
-import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import {
   buildLapSeries,
@@ -30,10 +29,7 @@ import {
   type PreparedLap,
 } from "../src/analysis/lapTelemetryAnalysis.ts";
 import { createLapRecordingIndex } from "../src/plugin/lap-recording-index.ts";
-import {
-  parseLapTrace,
-  recordingPairKey,
-} from "../src/utils/lapRecording/reader.ts";
+import { parseLapTrace } from "../src/utils/lapRecording/reader.ts";
 import type { LapRecordingManifest } from "../src/utils/lapRecording/types.ts";
 import { getTrackCorners } from "../src/utils/tracks.ts";
 
@@ -70,42 +66,6 @@ function readTelemetryDir(): string {
   );
 }
 
-interface SessionLapHistory {
-  "lap-time-in-ms"?: number;
-  "sector-1-time-in-ms"?: number;
-  "sector-1-time-minutes"?: number;
-  "sector-2-time-in-ms"?: number;
-  "sector-2-time-minutes"?: number;
-}
-
-interface SessionJson {
-  "classification-data"?: {
-    index: number;
-    "session-history"?: { "lap-history-data"?: SessionLapHistory[] };
-  }[];
-}
-
-/** Official sector-end times for one lap, matched by lap time like the viewer does. */
-function officialSectorEnds(
-  session: SessionJson | undefined,
-  driverIndex: number,
-  lapTimeMs: number,
-): [number, number] | undefined {
-  const driver = session?.["classification-data"]?.find(
-    (entry) => entry.index === driverIndex,
-  );
-  const lap = driver?.["session-history"]?.["lap-history-data"]?.find(
-    (entry) => entry["lap-time-in-ms"] === lapTimeMs,
-  );
-  const s1 =
-    (lap?.["sector-1-time-in-ms"] ?? 0) +
-    (lap?.["sector-1-time-minutes"] ?? 0) * 60_000;
-  const s2 =
-    (lap?.["sector-2-time-in-ms"] ?? 0) +
-    (lap?.["sector-2-time-minutes"] ?? 0) * 60_000;
-  return s1 > 0 && s2 > 0 ? [s1, s1 + s2] : undefined;
-}
-
 const rms = (values: number[]) =>
   Math.sqrt(values.reduce((sum, v) => sum + v * v, 0) / values.length);
 const mean = (values: number[]) =>
@@ -131,16 +91,6 @@ async function main(): Promise<void> {
     logger: { info: () => undefined, warn: () => undefined },
   });
 
-  const sessionPaths = new Map<string, string>();
-  for (const entry of await readdir(telemetryDir, { recursive: true })) {
-    if (entry.toLowerCase().endsWith(".json")) {
-      sessionPaths.set(
-        recordingPairKey(path.basename(entry)),
-        path.join(telemetryDir, entry),
-      );
-    }
-  }
-
   const summaries = (await index.list()).filter(
     (summary) => summary.completeLapCount > 0,
   );
@@ -149,21 +99,17 @@ async function main(): Promise<void> {
   for (const summary of summaries) {
     const manifest = await index.manifest(summary.id);
     if (!manifest) continue;
-    const sessionPath = sessionPaths.get(recordingPairKey(manifest.fileName ?? ""));
-    const session = sessionPath
-      ? (JSON.parse(await readFile(sessionPath, "utf-8")) as SessionJson)
-      : undefined;
     const laps: CheckedLap[] = [];
     for (const driver of manifest.drivers) {
       for (const recorded of driver.laps) {
         if (!recorded.complete || !recorded.lapTime) continue;
-        const bytes = await index.lapBytes(
-          manifest.id,
-          driver.index,
-          recorded.lapNumber,
-        );
-        if (!bytes) continue;
         try {
+          const bytes = await index.lapBytes(
+            manifest.id,
+            driver.index,
+            recorded.lapNumber,
+          );
+          if (!bytes) continue;
           laps.push({
             manifest,
             lap: prepareLap(
@@ -183,14 +129,11 @@ async function main(): Promise<void> {
               manifest.trackLengthM,
               manifest.sectorStartsM,
             ),
-            officialMs: officialSectorEnds(
-              session,
-              driver.index,
-              recorded.lapTime,
-            ),
+            // From the paired session: a sidecar or the save's own.
+            officialMs: recorded.sectorEndsMs,
           });
         } catch {
-          // A lap the analysis cannot prepare is not evidence either way.
+          // A lap that cannot be read or prepared is not evidence either way.
         }
       }
     }

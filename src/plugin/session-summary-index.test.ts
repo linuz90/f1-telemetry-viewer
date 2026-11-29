@@ -6,12 +6,14 @@ import {
   copyFile,
   mkdir,
   mkdtemp,
+  open,
   readFile,
   readdir,
   rename,
   rm,
   stat,
   symlink,
+  truncate,
   unlink,
   utimes,
   writeFile,
@@ -41,6 +43,8 @@ import {
 } from "./session-summary-index.ts";
 import { normalizeSessionRelativePath } from "./session-summary-index-files.ts";
 import { telemetryServer } from "./telemetry-server.ts";
+import { findEmbeddedSession } from "./embedded-session.ts";
+import { buildPngt } from "../../tests/lapRecordingFixtures.ts";
 
 const RACE_DEMO = fileURLToPath(
   new URL(
@@ -608,6 +612,156 @@ test("hidden PnG caches and hidden directories never become candidates", async (
   assert.equal(snapshot.stats.parsed, 1);
   assert.equal(snapshot.sessions.length, 1);
   assert.equal(snapshot.sessions[0]?.relativePath, visibleRelativePath);
+});
+
+test("an all-in-one .pngt is a session that streams its embedded JSON, listed once beside a valid sidecar", async (t) => {
+  const harness = await createHarness(t);
+  const qualifyingText = await readFile(QUALIFYING_DEMO, "utf8");
+  const raceText = await readFile(RACE_DEMO, "utf8");
+  const allInOne = (stem: string, text: string) =>
+    buildPngt({
+      sessionData: { path: `session_data/${stem}.json`, text },
+      drivers: [{ index: 0, name: "OCON", laps: [] }],
+    });
+
+  // Today's layout: one file per session, no .json.
+  const qualifyingStem = QUALIFYING_FILE.replace(/\.json$/, "");
+  const qualifyingPath = `2026_02_07/${qualifyingStem}.pngt`;
+  await mkdir(path.join(harness.telemetryDir, "2026_02_07"));
+  await writeFile(
+    path.join(harness.telemetryDir, qualifyingPath),
+    await allInOne(qualifyingStem, qualifyingText),
+  );
+  // Written both ways, with the sidecar still empty mid-write.
+  const raceStem = RACE_FILE.replace(/\.json$/, "");
+  const racePath = `race/${raceStem}.pngt`;
+  await mkdir(path.join(harness.telemetryDir, "race"));
+  await writeFile(path.join(harness.telemetryDir, "race", RACE_FILE), "");
+  await writeFile(
+    path.join(harness.telemetryDir, "race", `${raceStem}.pngt`),
+    await allInOne(raceStem, raceText),
+  );
+  // Lap-only, as every save before 5.0.0-beta.4: never a session.
+  await writeFile(
+    path.join(
+      harness.telemetryDir,
+      "race",
+      "Short_Qualifying_Melbourne_2026_10_05_20_49_14.pngt",
+    ),
+    await buildPngt({ drivers: [{ index: 0, name: "OCON", laps: [] }] }),
+  );
+
+  const create = () =>
+    createSessionSummaryIndex({
+      telemetryDir: harness.telemetryDir,
+      indexFile: harness.indexFile,
+      logger: harness.logger,
+    });
+  const index = create();
+  const early = await index.refresh();
+  assert.deepEqual(
+    early.sessions.map((session) => session.relativePath).sort(),
+    [qualifyingPath, racePath],
+  );
+  assert.equal(early.stats.discovered, 4);
+
+  // Once the sidecar is a valid session, it is the one listed.
+  await copyFixture(harness.telemetryDir, `race/${RACE_FILE}`);
+  const cold = await index.refresh();
+  const expectedQualifying = buildSessionSummary(
+    qualifyingPath,
+    JSON.parse(qualifyingText) as TelemetrySession,
+    Buffer.byteLength(qualifyingText),
+  );
+  assert.equal(expectedQualifying.valid, true);
+  assert.deepEqual(
+    cold.sessions.map((session) => session.relativePath).sort(),
+    [qualifyingPath, `race/${RACE_FILE}`],
+  );
+  const qualifying = cold.sessions.find(
+    (session) => session.relativePath === qualifyingPath,
+  );
+  assert.deepEqual(qualifying, expectedQualifying.summary);
+  assert.equal(qualifying?.slug, toSlug(QUALIFYING_FILE));
+
+  const sessionIndex = create();
+  const distDir = path.join(harness.rootDir, "dist");
+  await mkdir(distDir, { recursive: true });
+  await writeFile(path.join(distDir, "index.html"), "<!doctype html>");
+  const origin = await listenOnEphemeralPort(
+    t,
+    createProductionServer({
+      telemetryDir: harness.telemetryDir,
+      distDir,
+      sessionIndex,
+    }),
+  );
+  for (const encoding of ["identity", "gzip"]) {
+    const detail = await fetch(
+      `${origin}/api/sessions/${toSlug(QUALIFYING_FILE)}`,
+      { headers: { "accept-encoding": encoding } },
+    );
+    assert.equal(detail.status, 200, encoding);
+    assert.equal(await detail.text(), qualifyingText, encoding);
+  }
+
+  // The restart reuses every row, the lap-only recording's included.
+  const warm = await sessionIndex.refresh();
+  assert.equal(warm.stats.cacheState, "memory");
+  const restarted = await create().refresh();
+  assert.equal(restarted.stats.cacheState, "loaded");
+  assert.equal(restarted.stats.reused, 4);
+  assert.equal(restarted.stats.filesRead, 0);
+  assert.equal(restarted.serializedSessions, cold.serializedSessions);
+});
+
+test("an all-in-one entry that changes after lookup errors its stream instead of ending it", async (t) => {
+  const harness = await createHarness(t);
+  const text = await readFile(QUALIFYING_DEMO, "utf8");
+  const stem = QUALIFYING_FILE.replace(/\.json$/, "");
+  const filePath = path.join(harness.telemetryDir, `${stem}.pngt`);
+  const index = createSessionSummaryIndex({
+    telemetryDir: harness.telemetryDir,
+    indexFile: harness.indexFile,
+    logger: harness.logger,
+  });
+  const flipByte = async (offset: number) => {
+    const handle = await open(filePath, "r+");
+    const byte = Buffer.alloc(1);
+    await handle.read(byte, 0, 1, offset);
+    byte[0] ^= 0xff;
+    await handle.write(byte, 0, 1, offset);
+    await handle.close();
+  };
+
+  // Pits n' Giggles deflates the entry; stored is the case zlib cannot check.
+  for (const stored of [false, true]) {
+    const bytes = await buildPngt({
+      sessionData: { path: `session_data/${stem}.json`, text, stored },
+      drivers: [{ index: 0, name: "OCON", laps: [] }],
+    });
+    const consume = async (damage: (dataStart: number) => Promise<void>) => {
+      await writeFile(filePath, bytes);
+      await index.refresh();
+      const sessionFile = await index.openSession(toSlug(QUALIFYING_FILE));
+      assert.ok(sessionFile);
+      const lookup = await findEmbeddedSession(sessionFile.handle);
+      assert.equal(lookup.kind, "session");
+      if (lookup.kind === "session") await damage(lookup.entry.dataStart);
+      const chunks: Buffer[] = [];
+      for await (const chunk of sessionFile.createReadStream()) {
+        chunks.push(chunk as Buffer);
+      }
+      return Buffer.concat(chunks).toString("utf8");
+    };
+
+    assert.equal(await consume(async () => undefined), text);
+    // Same length, one byte flipped: only the CRC can tell.
+    await assert.rejects(consume((dataStart) => flipByte(dataStart + 40)));
+    await assert.rejects(
+      consume((dataStart) => truncate(filePath, dataStart + 40)),
+    );
+  }
 });
 
 test("classified races remain valid without timed lap history", async (t) => {

@@ -8,14 +8,13 @@ import {
 } from "../../analysis/lapTelemetryAnalysis";
 import { CHART_THEME, ERS_MODE_COLORS } from "../../constants/colors";
 import { LAP_INPUT_GHOST_STORAGE_KEY } from "../../constants/storage";
-import { F1_26_COMPARISON_KEY } from "../../constants/formulas";
 import { cn } from "../../utils/cn";
 import { msToLapTime } from "../../utils/format";
-import { getFormulaComparisonKey } from "../../utils/sessionTypes";
 import { getTrackCorners } from "../../utils/tracks";
 import { readStoredBoolean, writeStoredBoolean } from "../../utils/storage";
 import { FocusToggle } from "../ui/FocusToggle";
-import { useHoverDistance, type HoverStore } from "./hoverStore";
+import { ersModeLabel, isF126 } from "./ers";
+import { useHoverDistance, useIsResting, type HoverStore } from "./hoverStore";
 import { PlaybackControls } from "./PlaybackControls";
 import type { LapPlayback } from "./useLapPlayback";
 import type { SlotLap } from "./types";
@@ -41,27 +40,6 @@ const TURN_LABEL_RANGE_M = 120;
 function formatElapsed(seconds: number): string {
   const minutes = Math.floor(seconds / 60);
   return `${minutes}:${(seconds - minutes * 60).toFixed(3).padStart(6, "0")}`;
-}
-
-/**
- * `ers.deploy_mode` is the game's UDP enum: 0 None, 1 Medium, 2 Hotlap,
- * 3 the manual burst. 2025 cars call that Overtake; the 2026 Season Pack
- * renamed it Boost, and its new Overtake Mode (unlocked within 1 s of the car
- * ahead) has no value of its own in current exports.
- */
-function ersModeLabel(mode: number, is2026: boolean): string | null {
-  switch (Math.round(mode)) {
-    case 0:
-      return "None";
-    case 1:
-      return "Medium";
-    case 2:
-      return "Hotlap";
-    case 3:
-      return is2026 ? "Boost" : "Overtake";
-    default:
-      return null;
-  }
 }
 
 function turnLabel(
@@ -106,7 +84,7 @@ export function LapReadout({
   sectorStarts,
   track,
   showBattery,
-  rest,
+  restLabel,
 }: {
   series: LapSeriesSet;
   slots: readonly SlotLap[];
@@ -117,11 +95,12 @@ export function LapReadout({
   sectorStarts?: [number, number];
   /** False for cars that record no battery trace. */
   showBattery: boolean;
-  /** Where the cards rest without a hover or playback: a tip's stretch. */
-  rest?: { distance: number; label: string };
+  /** The tip the cursor rests on without a hover or playback. */
+  restLabel?: string;
 }) {
-  const hover = useHoverDistance(hoverStore);
-  const shown = hover ?? rest?.distance ?? null;
+  const shown = useHoverDistance(hoverStore);
+  const resting = useIsResting(hoverStore);
+  const hover = resting ? null : shown;
   const corners = useMemo(
     () => (track ? getTrackCorners(track, series.trackLengthM) : []),
     [track, series.trackLengthM],
@@ -141,8 +120,8 @@ export function LapReadout({
     hover === null || !lapA ? null : valueAt(series.grid, lapA.time, hover);
   const head =
     hover === null
-      ? rest
-        ? `${rest.label} · hover the traces or play the lap`
+      ? resting && restLabel
+        ? `${restLabel} · hover the traces or play the lap`
         : "Play the lap or hover the traces"
       : [
           elapsed === null ? null : formatElapsed(elapsed),
@@ -154,7 +133,9 @@ export function LapReadout({
           .join(" · ");
 
   return (
-    <div className={cn(wellClass, "px-3 py-2")}>
+    // The cards sit side by side only where the readout is wide enough for
+    // two, not whenever the window is: the Track panel is narrow.
+    <div className={cn(wellClass, "@container px-3 py-2")}>
       <div className="mb-1.5 flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2.5">
           <PlaybackControls playback={playback} />
@@ -170,7 +151,7 @@ export function LapReadout({
           />
         )}
       </div>
-      <div className="grid gap-2 sm:grid-cols-2">
+      <div className="grid gap-2 @2xl:grid-cols-2">
         {slots.map((slot, slotIndex) => {
           const lap = series.laps.find((entry) => entry.key === slot.key);
           const gap = series.gaps.find((entry) => entry.key === slot.key);
@@ -238,17 +219,17 @@ function InputCard({
   const steering = read(channels?.steering);
   const gear = readStep(channels?.gear);
   const speed = read(channels?.speed);
-  const battery = read(channels?.ersMj);
-  const ersModeValue = readStep(channels?.ersMode);
+  // A sensor that was off fills with zeros; show a dash, not an empty store
+  // or mode None.
+  const battery = lap?.ersRecorded.store ? read(channels?.ersMj) : null;
+  const ersModeValue = lap?.ersRecorded.mode
+    ? readStep(channels?.ersMode)
+    : null;
   const recording = slot.candidate.recording;
   const ersMode =
     ersModeValue === null
       ? null
-      : ersModeLabel(
-          ersModeValue,
-          getFormulaComparisonKey(recording.formula, recording.gameYear) ===
-            F1_26_COMPARISON_KEY,
-        );
+      : ersModeLabel(ersModeValue, isF126(recording));
   // The gauge takes the deploy mode's colour; recordings without the mode
   // channel keep the battery's.
   const ersColor =
@@ -375,7 +356,9 @@ function InputCard({
               }
               wide
               value={battery}
-              ghostValue={read(ghostChannels?.ersMj)}
+              ghostValue={
+                ghost?.ersRecorded.store ? read(ghostChannels?.ersMj) : null
+              }
               max={BATTERY_MAX_MJ}
               color={ersColor}
               title={battery === null ? undefined : `${battery.toFixed(2)} MJ`}
@@ -398,22 +381,26 @@ function InputCard({
           />
         </div>
         <div className="flex w-14 shrink-0 flex-col items-end justify-center font-mono tabular-nums leading-none">
-          {/* Captioned so the big number never reads as a turn number. */}
+          {/* Captioned so the big number never reads as a turn number. Each
+              size keeps the column's tight leading, so the three lines fit
+              the row and sit centred in it. */}
           <span className="flex items-baseline gap-1">
             <span className="text-[9px] uppercase text-tone-600">Gear</span>
-            <span className="text-2xl font-semibold text-tone-100">
+            <span className="text-2xl/none font-semibold text-tone-100">
               {gear === null ? "–" : gear <= 0 ? "N" : Math.round(gear)}
             </span>
           </span>
-          <span className="mt-1 text-sm text-tone-300">
-            {speed === null ? "–" : Math.round(speed)}
+          <span className="mt-1.5 flex items-baseline gap-1">
+            <span className="text-sm/none text-tone-300">
+              {speed === null ? "–" : Math.round(speed)}
+            </span>
+            <span className="text-[9px] text-tone-600">km/h</span>
           </span>
-          <span className="mt-0.5 text-[9px] text-tone-600">km/h</span>
           {showBattery && (
             // Never empty, so the centred column cannot jump.
             <span
               className={cn(
-                "mt-1 flex items-center gap-1 text-[9px] font-semibold uppercase tracking-wide",
+                "mt-1.5 flex items-center gap-1 text-[9px] font-semibold uppercase tracking-wide",
                 // The dot carries the mode's colour; the word stays ink.
                 derating ? "text-tone-600" : "text-tone-500",
               )}

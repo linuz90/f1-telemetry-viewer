@@ -266,7 +266,7 @@ function streamOpenedSession(
   }
 
   try {
-    const stream = sessionFile.handle.createReadStream({ autoClose: true });
+    const stream = sessionFile.createReadStream();
     const encoding = selectContentEncoding(req.headers["accept-encoding"]);
     const encoder = encoding ? createEncodingStream(encoding) : undefined;
     stream.on("error", (error) => {

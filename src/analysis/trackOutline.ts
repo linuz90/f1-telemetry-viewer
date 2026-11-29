@@ -1,7 +1,8 @@
 /**
- * Place lap distance on a track map. Recordings carry no car position, so a
- * map needs an outline in lap order: evenly spaced points that start on the
- * timing line and run the way the lap is driven.
+ * Place lap distance on a track map where the game's own road
+ * (`trackMap.ts`) is not available. Such a map needs an outline in lap order:
+ * evenly spaced points that start on the timing line and run the way the lap
+ * is driven.
  *
  * Layouts with a real reference lap (`getTrackPath()`) are in lap order
  * already. The rest fall back to the viewer's outline drawings, which carry

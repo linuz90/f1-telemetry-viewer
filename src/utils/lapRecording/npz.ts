@@ -18,12 +18,15 @@ const NPY_READERS: Record<string, { size: number; read: NpyReader }> = {
 };
 
 /**
- * Decode one 1-D `.npy` array into Float32Array. Only the little-endian and
- * byte-sized dtypes numpy writes on PC/Mac are supported; anything else
- * (big-endian, fortran order, other shapes or header versions) is rejected
- * so a format change fails loudly instead of producing garbage traces.
+ * Decode one `.npy` array into a flat Float32Array with its shape. Only the
+ * little-endian and byte-sized dtypes numpy writes on PC/Mac are supported;
+ * anything else (big-endian, fortran order, other header versions) is
+ * rejected so a format change fails loudly instead of producing garbage.
  */
-export function decodeNpy(bytes: Uint8Array): Float32Array {
+export function readNpy(bytes: Uint8Array): {
+  data: Float32Array;
+  shape: number[];
+} {
   if (bytes.length < 10 || NPY_MAGIC.some((b, i) => bytes[i] !== b)) {
     throw new Error("Not a .npy array");
   }
@@ -39,16 +42,25 @@ export function decodeNpy(bytes: Uint8Array): Float32Array {
   );
   const descr = header.match(/'descr':\s*'([^']+)'/)?.[1];
   const fortran = /'fortran_order':\s*True/.test(header);
-  const shape = header.match(/'shape':\s*\(([^)]*)\)/)?.[1];
-  const dims = (shape ?? "")
+  const shapeText = header.match(/'shape':\s*\(([^)]*)\)/)?.[1];
+  const shape = (shapeText ?? "")
     .split(",")
     .map((part) => part.trim())
     .filter(Boolean)
     .map(Number);
   const reader = descr ? NPY_READERS[descr] : undefined;
-  const length = dims.length === 1 ? dims[0] : NaN;
-  if (!reader || fortran || !Number.isSafeInteger(length) || length < 0) {
-    throw new Error(`Unsupported .npy array (${descr ?? "unknown"} ${shape})`);
+  // A scalar has an empty shape and one value.
+  const length = shape.reduce((product, dim) => product * dim, 1);
+  if (
+    !reader ||
+    fortran ||
+    shapeText === undefined ||
+    !Number.isSafeInteger(length) ||
+    length < 0
+  ) {
+    throw new Error(
+      `Unsupported .npy array (${descr ?? "unknown"} ${shapeText})`,
+    );
   }
 
   const dataStart = headerStart + headerLength;
@@ -57,15 +69,27 @@ export function decodeNpy(bytes: Uint8Array): Float32Array {
   }
   if (descr === "<f4") {
     // Copy so the result owns an aligned buffer regardless of the zip offset.
-    return new Float32Array(
-      bytes.slice(dataStart, dataStart + length * 4).buffer,
-    );
+    return {
+      data: new Float32Array(
+        bytes.slice(dataStart, dataStart + length * 4).buffer,
+      ),
+      shape,
+    };
   }
-  const out = new Float32Array(length);
+  const data = new Float32Array(length);
   for (let i = 0; i < length; i += 1) {
-    out[i] = reader.read(view, dataStart + i * reader.size);
+    data[i] = reader.read(view, dataStart + i * reader.size);
   }
-  return out;
+  return { data, shape };
+}
+
+/** Decode one 1-D `.npy` array, the only shape a lap's channels come in. */
+export function decodeNpy(bytes: Uint8Array): Float32Array {
+  const { data, shape } = readNpy(bytes);
+  if (shape.length !== 1) {
+    throw new Error(`Unsupported .npy array (shape ${shape.join("x")})`);
+  }
+  return data;
 }
 
 /** Decode every array in one lap's `.npz`, or only the requested channels. */

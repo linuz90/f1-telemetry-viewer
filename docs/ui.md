@@ -13,13 +13,15 @@ Page, chart and styling rules for the viewer. Keep this file current when a rule
 - The session log (`buildSessionLog()`, `SessionLog`) groups each day by circuit: a one-circuit day names it in the day header, a day across several gives each circuit a flag-and-name heading over its online event and practice group, so every card sits under its track.
 - `/ui-debug` is a dev-only page of UI fixtures (`src/pages/UiDebugPage.tsx`).
 - `src/components/ui/pageTabs.ts` owns the sticky tab bar shared by session and track pages and its tab-switch scroll. A sticky element or scroll target inside a tab panel takes its offset from there so it clears the stuck bar.
+- Lap telemetry is the one card wider than the page column, with its own full screen ([lap-telemetry.md](lap-telemetry.md#picking-and-showing-laps)).
 
 ## Charts
 
 - Anything per lap is drawn by `LapChart`: a line on a normal time axis (quicker laps lower, pit and SC laps in an "off scale" gutter above), the compound strip beneath, SC/VSC as grey washes, pit hairlines, and the driver's own events lane. A faded dot is a lap Race Pace leaves out (`buildDriverLapSeries()`), a flat line a stint average. Stacked panels (position over lap time) are labelled and spaced apart.
 - Dates are progress lines (`TrendChart`), drivers are sorted bars, places on track use the circuit map; no donuts.
 - A single driver's line is neutral ink. With a comparison driver or stint on the chart, you are `--color-chart-you` (cyan) and they are `--color-chart-compare` (orange), drawn lighter and thinner as a reference beside your line; Lap telemetry's A and B use the same pair. Purple is the fastest.
-- Circuit maps are `TrackOutline`, drawn from `trackGeometry.ts` in the brand red. `detail` adds the chequered timing line, sector splits (lap fractions from `session-info` `sector-2/3-lap-distance-start`, which older exports leave at 0) and turn numbers, each label on the side of the track with the most room.
+- Lap telemetry draws the circuit as `RoadMap`, the game's road to scale ([lap-telemetry.md](lap-telemetry.md#the-road)); its furniture (corners, boards, zones) stays neutral grey, since green, red, cyan and orange already mean time and laps there.
+- Elsewhere circuit maps are `TrackOutline`, drawn from `trackGeometry.ts` in the brand red. `detail` adds the chequered timing line, sector splits (lap fractions from `session-info` `sector-2/3-lap-distance-start`, which older exports leave at 0) and turn numbers, each label on the side of the track with the most room.
 - Chart tooltips and ticks come from `charts/chartStyles.ts`.
 
 ## Colour

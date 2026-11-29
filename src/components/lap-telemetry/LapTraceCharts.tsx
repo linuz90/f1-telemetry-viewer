@@ -25,10 +25,16 @@ import {
   type PaneId,
   type PaneSpec,
 } from "./panes";
+import { DeployPane, deployPaneHeight } from "./DeployLanes";
+import { LinePane } from "./LinePane";
+import {
+  BoardHairlines,
+  TRACK_STRIP_HEIGHT,
+  TrackStripPane,
+} from "./TrackStripPane";
+import { GUTTER_LEFT, GUTTER_RIGHT, type TraceExtras } from "./traceLayout";
 import type { SlotLap } from "./types";
 
-const GUTTER_LEFT = 52;
-const GUTTER_RIGHT = 8;
 const AXIS_HEIGHT = 34;
 const PANE_GAP = 6;
 const MIN_DRAG_PX = 8;
@@ -172,6 +178,8 @@ const TracePane = memo(function TracePane({
           path: linePath(series.grid, gap.gapS, range, x, y, plotWidth),
         }))
       : series.laps
+          // A lap without the battery sensor has no store to draw, not a flat zero.
+          .filter((lap) => id !== "ers" || lap.ersRecorded.store)
           .map((lap) => ({
             key: lap.key,
             color:
@@ -578,6 +586,7 @@ export interface LapTraceChartsProps {
   highlight?: { from: number; to: number };
   sectorStarts?: [number, number];
   hoverStore: HoverStore;
+  extras: TraceExtras;
 }
 
 /**
@@ -595,6 +604,7 @@ export function LapTraceCharts({
   highlight,
   sectorStarts,
   hoverStore,
+  extras,
 }: LapTraceChartsProps) {
   const [containerRef, width] = useElementWidth<HTMLDivElement>();
   const [heights, setPaneHeight] = usePaneHeights();
@@ -631,7 +641,14 @@ export function LapTraceCharts({
     }
   };
 
-  const paneHeights = panes.map((pane) => paneHeight(heights, pane));
+  const lapCount = series.laps.length;
+  const paneHeights = panes.map((pane) =>
+    pane === "track"
+      ? TRACK_STRIP_HEIGHT
+      : pane === "deploy"
+        ? deployPaneHeight(lapCount)
+        : paneHeight(heights, pane),
+  );
   const paneBottoms = paneHeights.map(
     (_, index) =>
       paneHeights.slice(0, index + 1).reduce((sum, h) => sum + h, 0) +
@@ -646,19 +663,47 @@ export function LapTraceCharts({
       {width > 0 && (
         <>
           <div className="flex flex-col" style={{ gap: PANE_GAP }}>
-            {panes.map((pane, index) => (
-              <TracePane
-                key={pane}
-                id={pane}
-                series={series}
-                slots={slots}
-                width={width}
-                height={paneHeights[index]}
-                domain={domain}
-                highlight={highlight}
-                sectorStarts={sectorStarts}
-              />
-            ))}
+            {panes.map((pane, index) => {
+              const frame = {
+                width,
+                height: paneHeights[index],
+                domain,
+                highlight,
+                sectorStarts,
+              };
+              if (pane === "track")
+                return <TrackStripPane key={pane} {...frame} extras={extras} />;
+              if (pane === "deploy")
+                return (
+                  <DeployPane
+                    key={pane}
+                    {...frame}
+                    series={series}
+                    slots={slots}
+                    extras={extras}
+                  />
+                );
+              if (pane === "line")
+                return (
+                  <LinePane
+                    key={pane}
+                    {...frame}
+                    series={series}
+                    slots={slots}
+                    extras={extras}
+                    hoverStore={hoverStore}
+                  />
+                );
+              return (
+                <TracePane
+                  key={pane}
+                  id={pane}
+                  {...frame}
+                  series={series}
+                  slots={slots}
+                />
+              );
+            })}
           </div>
           <DistanceAxis
             width={width}
@@ -685,6 +730,12 @@ export function LapTraceCharts({
             onPointerCancel={() => setDrag(null)}
             onDoubleClick={() => onDomainChange(null)}
           >
+            <BoardHairlines
+              extras={extras}
+              width={width}
+              domain={domain}
+              top={panes[0] === "track" ? paneHeights[0] + PANE_GAP / 2 : 0}
+            />
             <Crosshair store={hoverStore} width={width} domain={domain} />
             {drag && (
               <div
@@ -697,17 +748,19 @@ export function LapTraceCharts({
             )}
           </div>
           {/* After the zoom overlay so the edges win the pointer over it. */}
-          {panes.map((pane, index) => (
-            <PaneResizeHandle
-              key={pane}
-              label={PANE_SPECS[pane].label}
-              // Centre the grab area on the gap below the pane, not its edge.
-              top={paneBottoms[index] + PANE_GAP / 2}
-              width={width}
-              height={paneHeights[index]}
-              onResize={(height) => setPaneHeight(pane, height)}
-            />
-          ))}
+          {panes.map((pane, index) =>
+            PANE_SPECS[pane].fixedHeight ? null : (
+              <PaneResizeHandle
+                key={pane}
+                label={PANE_SPECS[pane].label}
+                // Centre the grab area on the gap below the pane, not its edge.
+                top={paneBottoms[index] + PANE_GAP / 2}
+                width={width}
+                height={paneHeight(heights, pane)}
+                onResize={(height) => setPaneHeight(pane, height)}
+              />
+            ),
+          )}
         </>
       )}
     </div>

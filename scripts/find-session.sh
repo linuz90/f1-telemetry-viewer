@@ -7,7 +7,8 @@
 #   ./scripts/find-session.sh http://localhost:5173/f1-25/sessions/race-baku-manual-2026-02-21-16-39-26
 #
 # Reads TELEMETRY_DIR from .env in the project root.
-# Prints the absolute path to the matching JSON file (if found).
+# Prints the absolute path to the matching JSON file, or the all-in-one .pngt
+# that embeds it (if found).
 
 set -euo pipefail
 
@@ -56,8 +57,18 @@ SLUG="${SLUG##*/}"
 # So we reverse: replace - with _ to get a case-insensitive filename pattern
 PATTERN="$(echo "$SLUG" | tr '-' '_')"
 
-# Find matching file (case-insensitive since slug is lowercased)
+# Find matching file (case-insensitive since slug is lowercased). An
+# all-in-one .pngt save embeds its session JSON when no .json sits beside it.
 MATCH="$(find "$TELEMETRY_DIR" -iname "${PATTERN}.json" -type f 2>/dev/null | head -1)"
+if [[ -z "$MATCH" ]]; then
+  while IFS= read -r CANDIDATE; do
+    # Lap-only recordings share the name pattern but hold no session.
+    if unzip -Z1 "$CANDIDATE" 2>/dev/null | grep -q '^session_data/'; then
+      MATCH="$CANDIDATE"
+      break
+    fi
+  done < <(find "$TELEMETRY_DIR" -iname "${PATTERN}.pngt" -type f 2>/dev/null)
+fi
 
 if [[ -z "$MATCH" ]]; then
   echo "Error: No file matching slug '$SLUG' found under $TELEMETRY_DIR" >&2

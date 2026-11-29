@@ -39,7 +39,7 @@ function streamSession(
   }
 
   try {
-    const stream = sessionFile.handle.createReadStream({ autoClose: true });
+    const stream = sessionFile.createReadStream();
     stream.on("error", (error) => {
       if (res.destroyed || res.writableEnded) return;
       res.destroy(error);

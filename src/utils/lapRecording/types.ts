@@ -25,7 +25,16 @@ export type LapChannel =
   | "tyre_wear.fl"
   | "tyre_wear.fr"
   | "tyre_wear.rl"
-  | "tyre_wear.rr";
+  | "tyre_wear.rr"
+  // Off by default in Pits n' Giggles' Lap analyzer settings; a recording
+  // has them only when the driver turned them on.
+  | "motion.position.x"
+  | "motion.position.z"
+  | "motion.yaw"
+  | "surface_type.fl"
+  | "surface_type.fr"
+  | "surface_type.rl"
+  | "surface_type.rr";
 
 /** Raw per-sample arrays of one lap, keyed by channel (`LapChannel`s only). */
 export type LapTrace = Readonly<Record<string, Float32Array | undefined>>;
