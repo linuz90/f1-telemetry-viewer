@@ -1356,7 +1356,8 @@ function RacePlanSummary({
             {wetFuel && (
               <div className="text-xs text-tone-500">
                 Wet {formatLapDelta(wetFuel.recommendedDeltaLaps)} laps (
-                {wetFuel.recommendedFuelKg.toFixed(1)} kg)
+                {wetFuel.recommendedFuelKg.toFixed(1)} kg
+                {wetFuel.atGameMinimum ? ", game minimum" : ""})
               </div>
             )}
           </div>
