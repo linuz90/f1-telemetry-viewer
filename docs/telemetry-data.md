@@ -44,7 +44,7 @@ How to read Pits n' Giggles (PnG) session JSON: identity, units, and the exporte
 
 ## Fuel
 
-- `fuel-remaining-laps` is the game's indicator, and on lap 0 the load the player set. It counts laps at the game's own burn estimate, 3-11% above the player's real burn in F1 26, so it climbs through a dry race: never read it as physical range.
+- `fuel-remaining-laps` is the game's indicator, and on lap 0 the load the player set. It counts laps at the game's own kg per lap for the circuit, the same figure on every lap: 3-12% above the player's real burn at most F1 26 circuits and 47% at Imola, which kept F1 25's figure. So it climbs through a dry race, a third of a lap every lap at Imola: never read it as physical range.
 - In online races the last lap's `per-lap-info` snapshot is taken after the flag, 0.3-0.7 kg of cool-down burn late, and `fuel-in-tank` stops at 0.10 kg. Fuel at the flag is the previous lap's reading minus one lap of burn.
 
 ## Speed

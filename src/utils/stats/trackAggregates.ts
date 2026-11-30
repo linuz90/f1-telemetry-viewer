@@ -239,10 +239,23 @@ export interface TrackFuelStats {
   startLapBurnKg: number;
   /** Average game fuel-slider target implied by the track recommendation. */
   avgRecommendedFuelLaps: number;
-  /** Total fuel load (kg) the recommendation stands for: lap 1, every later
-   *  lap at the median burn, the thin-sample allowance and the unburnable
-   *  reserve. */
+  /** Kg per lap the game's slider and fuel-remaining-laps count with, averaged
+   *  over the attempts. It is the game's figure for the circuit, not a
+   *  measurement: see FUEL_GAME_LAPS_OFF in trackRaceRecommendation.ts. */
+  gameKgPerLap: number;
+  /** Total fuel load (kg) the recommendation stands for: neededFuelKg, or
+   *  the game's minimum where the menu stops above it. */
   avgRecommendedFuelKg: number;
+  /** Fuel the car needs: lap 1, every later lap at the median burn, the
+   *  thin-sample allowance and the unburnable reserve. */
+  neededFuelKg: number;
+  /** Lowest load the game's fuel menu allows (gameMinFuelKg). */
+  gameMinFuelKg: number;
+  /** The menu stops above neededFuelKg, so the plan is its minimum. */
+  atGameMinimum: boolean;
+  /** The recommended load in laps at the measured burn, over or under the
+   *  race distance: what it really covers. */
+  recommendedRealLaps: number;
   /** Average laps (on the game's slider) each race started above the
    *  recommendation. Positive = over-fuelled for a clean race. */
   avgExcessAtFinishLaps: number;
@@ -267,6 +280,17 @@ const FUEL_RECENT_WINDOW_MS = 30 * 24 * 3600_000;
 const FUEL_RUN_SPREAD = 0.015;
 /** Runs from which the plan carries no thin-sample allowance. */
 const FUEL_FULL_SAMPLE_RUNS = 6;
+
+/** Lowest load the game's fuel menu allows, kg. The menu steps 0.1 kg within
+ *  10 kg of its default, and the default is the race plus two laps at the
+ *  game's kg per lap, plus 1 kg: Imola's 32 laps at 1.613 open on 55.8 kg
+ *  (45.8-65.8 in F1 26), and 5-lap races open within 0.05 kg of the rule at
+ *  eight circuits. The floor only binds where the game's rate runs far above
+ *  the burn (FUEL_GAME_LAPS_OFF): elsewhere it sits 4-7 of the game's laps
+ *  under the race. */
+export function gameMinFuelKg(totalLaps: number, gameKgPerLap: number): number {
+  return Math.round(((totalLaps + 2) * gameKgPerLap + 1 - 10) * 10) / 10;
+}
 
 /** Extra share of the race's fuel a thin sample carries: one standard
  *  deviation of the error it has beyond a full sample's. 1.4% with one run
@@ -327,9 +351,11 @@ function isMoreCompleteFuelAttempt(
  *     so it adds its own median.
  *
  *  2. **The game's own slider units.** The slider counts laps at the game's
- *     burn estimate, 3-11% above the real one in F1 26, so kg turn into slider
- *     laps at `startFuelKg / (laps left + startFuelRemaining)`, not at the
- *     measured burn.
+ *     burn figure for the circuit, 3-12% above the real one at most F1 26
+ *     circuits and 47% at Imola (which kept F1 25's figure), so kg turn into
+ *     slider laps at `startFuelKg / (laps left + startFuelRemaining)`, not at
+ *     the measured burn. The kg are the measurement; the laps only say where
+ *     the slider lands.
  *
  *  3. **This month's runs.** Only attempts within 30 days of the newest
  *     count once they pass the evidence gate (FUEL_RECENT_WINDOW_MS).
@@ -454,10 +480,13 @@ export function aggregateFuelData(
 
   // Every race in the bucket has the same distance, so one load fits them all.
   const totalLaps = perRace[0]!.totalLaps;
-  const recommendedKg =
+  const neededKg =
     (startLapBurnKg + (totalLaps - 1) * burnRateKg) *
       (1 + thinSampleAllowance(perRace.length)) +
     FUEL_RESERVE_KG;
+  const gameKgPerLap = avg(perRace.map((r) => r.gameKgPerLap));
+  const minKg = gameMinFuelKg(totalLaps, gameKgPerLap);
+  const recommendedKg = Math.max(neededKg, minKg);
   const recommendedPerRace = perRace.map(
     (r) => recommendedKg / r.gameKgPerLap - r.totalLaps,
   );
@@ -473,7 +502,13 @@ export function aggregateFuelData(
     burnRateKgPerLap: burnRateKg,
     startLapBurnKg,
     avgRecommendedFuelLaps: avg(recommendedPerRace),
+    gameKgPerLap,
     avgRecommendedFuelKg: recommendedKg,
+    neededFuelKg: neededKg,
+    gameMinFuelKg: minKg,
+    atGameMinimum: neededKg < minKg,
+    recommendedRealLaps:
+      (recommendedKg - startLapBurnKg) / burnRateKg - (totalLaps - 1),
     avgExcessAtFinishLaps: avg(
       perRace.map((r, i) => r.startFuelRemaining - recommendedPerRace[i]!),
     ),

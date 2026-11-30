@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CloudRain,
+  Info,
   Route,
   SlidersHorizontal,
   Sun,
@@ -23,6 +24,7 @@ import { pageClass } from "../components/ui/page";
 import { Breadcrumb, PageHeader } from "../components/ui/PageHeader";
 import { CompoundStatCard } from "../components/CompoundStatCard";
 import { EmptyState } from "../components/EmptyState";
+import { Tooltip } from "../components/Tooltip";
 import { SessionKindIcon } from "../components/SessionKindIcon";
 import { PaceEvolutionChart } from "../components/track/PaceEvolutionChart";
 import { TyreLifeEvidenceBar } from "../components/track/TyreLifeEvidenceBar";
@@ -89,6 +91,7 @@ import { buildSessionLog, sessionBestLapMs } from "../analysis/sessionLog";
 import { sessionKindLabel, summaryKind } from "../analysis/sessionKind";
 import type { TrackIndexEntry } from "../analysis/trackIndex";
 import type {
+  TrackFuelTarget,
   TrackRaceRecommendation,
   TrackStrategySuggestion,
 } from "../analysis/trackStrategyTypes";
@@ -1239,6 +1242,30 @@ function StintBar({
   );
 }
 
+/** Why the game's fuel laps read short where they are off
+ *  (FUEL_GAME_LAPS_OFF), and what the menu's floor leaves spare where the
+ *  plan sits on it. Null where neither applies. */
+function startFuelNote(fuel: TrackFuelTarget): string | null {
+  if (!fuel.gameLapsOff && !fuel.atGameMinimum) return null;
+  const delta = formatLapDelta(fuel.recommendedDeltaLaps);
+  const kg = fuel.recommendedFuelKg.toFixed(1);
+  const real = formatLapDelta(fuel.realDeltaLaps);
+  const lapsOff = fuel.gameLapsOff
+    ? `Game fuel laps are off here. The game counts ${fuel.gameKgPerLap.toFixed(2)} kg a lap, the car burns ${fuel.burnRateKgPerLap.toFixed(2)}, so its fuel laps read short. `
+    : "";
+  const load = fuel.atGameMinimum
+    ? `The race needs ${fuel.neededFuelKg.toFixed(1)} kg, but the game's menu stops at ${kg} kg (${delta} laps): ` +
+      `${(fuel.realDeltaLaps * fuel.burnRateKgPerLap).toFixed(0)} kg, ${real} real laps, to spare.`
+    : `${delta} on the game is ${kg} kg, ${real} real laps.`;
+  const flagDelta = formatLapDelta(
+    (fuel.realDeltaLaps * fuel.burnRateKgPerLap) / fuel.gameKgPerLap,
+  );
+  const climb = fuel.gameLapsOff
+    ? ` In the race its fuel delta climbs about ${fuel.gameDeltaClimbPerLap.toFixed(1)} a lap, to about ${flagDelta} at the flag.`
+    : "";
+  return lapsOff + load + climb;
+}
+
 function RacePlanSummary({
   plan,
   alternative,
@@ -1261,6 +1288,7 @@ function RacePlanSummary({
   onOpenSetups: () => void;
 }) {
   const predicted = plan.timeEstimate?.predictedTotalRaceMs;
+  const fuelNote = fuel ? startFuelNote(fuel) : null;
   return (
     <div>
       <div className="text-xs text-tone-500">
@@ -1296,15 +1324,32 @@ function RacePlanSummary({
       <div className="mt-4 grid grid-cols-2 gap-4 border-t border-tone-800 pt-3 text-sm">
         {(fuel || wetFuel) && (
           <div>
-            <div className="text-xs text-tone-500">Start fuel</div>
+            <div className="flex items-center gap-1 text-xs text-tone-500">
+              Start fuel
+              {fuelNote && (
+                <Tooltip text={fuelNote}>
+                  <button
+                    type="button"
+                    aria-label="About this fuel load"
+                    className="cursor-help text-amber-400 hover:text-amber-300"
+                  >
+                    <Info className="size-3.5" />
+                  </button>
+                </Tooltip>
+              )}
+            </div>
             {fuel && (
               <>
                 <div className="font-semibold text-tone-50">
                   {formatLapDelta(fuel.recommendedDeltaLaps)} laps
                 </div>
                 <div className="text-xs text-tone-500">
-                  {fuel.recommendedFuelKg.toFixed(1)} kg · {fuel.confidence}{" "}
-                  confidence
+                  {fuel.recommendedFuelKg.toFixed(1)} kg ·{" "}
+                  {fuel.atGameMinimum
+                    ? "game minimum · "
+                    : fuel.gameLapsOff &&
+                      `${formatLapDelta(fuel.realDeltaLaps)} real laps · `}
+                  {fuel.confidence} confidence
                 </div>
               </>
             )}

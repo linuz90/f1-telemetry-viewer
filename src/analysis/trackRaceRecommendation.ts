@@ -262,11 +262,26 @@ export function buildTrackRaceRecommendation(
   };
 }
 
+/** Share above the measured burn from which the game's kg per lap is read as
+ *  wrong for the circuit rather than cautious. Across 14 F1 26 circuits it
+ *  sits 3-12% above (1-19% run by run), except Imola at 47%: the game kept
+ *  F1 25's 1.61 kg/lap there while the 2026 car burns 1.10, so a full race
+ *  of fuel shows as ten laps short on the slider. */
+export const FUEL_GAME_LAPS_OFF = 0.25;
+
 function toFuelTarget(stats: TrackFuelStats | null): TrackFuelTarget | null {
   return stats
     ? {
         recommendedDeltaLaps: stats.avgRecommendedFuelLaps,
         recommendedFuelKg: stats.avgRecommendedFuelKg,
+        neededFuelKg: stats.neededFuelKg,
+        gameMinFuelKg: stats.gameMinFuelKg,
+        atGameMinimum: stats.atGameMinimum,
+        realDeltaLaps: stats.recommendedRealLaps,
+        gameKgPerLap: stats.gameKgPerLap,
+        gameLapsOff:
+          stats.gameKgPerLap / stats.burnRateKgPerLap - 1 > FUEL_GAME_LAPS_OFF,
+        gameDeltaClimbPerLap: 1 - stats.burnRateKgPerLap / stats.gameKgPerLap,
         burnRateKgPerLap: stats.burnRateKgPerLap,
         startLapBurnKg: stats.startLapBurnKg,
         excessAtFinishLaps: stats.avgExcessAtFinishLaps,

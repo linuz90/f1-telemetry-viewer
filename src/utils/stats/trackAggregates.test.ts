@@ -9,13 +9,14 @@ import {
   buildRaceAnalysisBuckets,
   type TrackSessionData,
 } from "../../analysis/trackAnalysis";
+import { buildTrackRaceRecommendation } from "../../analysis/trackRaceRecommendation";
 import { quantile } from "./core";
 import {
   FUEL_RESERVE_KG,
   collectGreenFlagBurnDeltas,
   collectRaceFuelBurn,
 } from "./energy";
-import { aggregateFuelData } from "./trackAggregates";
+import { aggregateFuelData, gameMinFuelKg } from "./trackAggregates";
 
 interface AttemptOptions {
   /** Green laps after lap 1; buildAttempt() puts the start lap in front. */
@@ -262,6 +263,60 @@ test("fuel target covers lap 1 and the median green burn down to the reserve", (
   assert.ok(Math.abs(result.avgExcessAtFinishLaps - (10 - kg / 1.2)) < 1e-9);
 });
 
+test("the fuel target flags a circuit whose game fuel rate is far above the burn", () => {
+  // Burn is 1 kg a lap; the game's rate is the start load over the 10 laps.
+  const targetAt = (startFuelKg: number) => {
+    const sessions = [0, 1].map(() => {
+      const session = buildAttempt({
+        deltas: sixStablePairs,
+        totalLaps: 10,
+        startFuelKg,
+        startFuelRemaining: 0,
+      });
+      session["session-info"]["track-id"] = "Imola";
+      return session;
+    });
+    return buildTrackRaceRecommendation(
+      sessions,
+      [],
+      aggregateFuelData(sessions),
+    )?.fuelTarget;
+  };
+
+  const usual = targetAt(11.2);
+  const stale = targetAt(15);
+  assert.ok(usual && stale);
+  assert.equal(usual.gameLapsOff, false);
+  assert.equal(stale.gameLapsOff, true);
+  assert.ok(Math.abs(stale.gameKgPerLap - 1.5) < 1e-9);
+  // Each green lap burns 1 kg of the 1.5 the game counts.
+  assert.ok(Math.abs(stale.gameDeltaClimbPerLap - 1 / 3) < 1e-9);
+  // The load itself stands on the burn, not on the game's rate.
+  assert.equal(stale.recommendedFuelKg, usual.recommendedFuelKg);
+  // So do its real laps: a few tenths over the distance (the thin-sample
+  // allowance and the reserve), while the game's laps read three short.
+  assert.equal(stale.realDeltaLaps, usual.realDeltaLaps);
+  assert.ok(stale.realDeltaLaps > 0 && stale.realDeltaLaps < 0.5);
+  assert.ok(stale.recommendedDeltaLaps < -3);
+  assert.equal(stale.atGameMinimum, false);
+
+  // At 2.2 kg a lap the menu stops at (10 + 2) x 2.2 + 1 - 10 = 17.4 kg,
+  // above the ~10 kg the race needs: the plan is the minimum.
+  const floored = targetAt(22);
+  assert.ok(floored);
+  assert.equal(floored.atGameMinimum, true);
+  assert.equal(floored.gameMinFuelKg, 17.4);
+  assert.equal(floored.recommendedFuelKg, 17.4);
+  assert.equal(floored.neededFuelKg, usual.recommendedFuelKg);
+  assert.ok(Math.abs(floored.recommendedDeltaLaps - (17.4 / 2.2 - 10)) < 1e-9);
+  assert.ok(floored.realDeltaLaps > 7);
+});
+
+test("the game's fuel menu floor matches Imola's F1 26 menu", () => {
+  // 32 laps at 1.613 kg a lap: the menu opens on 55.8 kg, range 45.8-65.8.
+  assert.equal(gameMinFuelKg(32, 1.613), 45.8);
+});
+
 test("dry and wet laps make separate fuel plans", () => {
   const dry = { deltas: sixStablePairs, startLapKg: 1 };
   const wet = {
@@ -316,13 +371,24 @@ test("the fuel plan reads this month's runs once two of them qualify", () => {
 test("a thin sample carries a little more fuel, six runs none", () => {
   // One run of twelve green laps: a plan, with the largest allowance.
   const single = aggregateFuelData([
-    buildAttempt({ deltas: Array<number>(12).fill(1), totalLaps: 14 }),
+    buildAttempt({
+      deltas: Array<number>(12).fill(1),
+      totalLaps: 14,
+      startFuelKg: 15,
+      startFuelRemaining: 0,
+    }),
   ])!;
   assert.ok(
     Math.abs(single.avgRecommendedFuelKg - (14 * (1 + thin(1)) + 0.2)) < 1e-9,
   );
 
-  const run = { deltas: sixStablePairs, totalLaps: 10 };
+  // A game rate near the burn, so the menu's floor stays out of the plan.
+  const run = {
+    deltas: sixStablePairs,
+    totalLaps: 10,
+    startFuelKg: 11,
+    startFuelRemaining: 0,
+  };
   const planFrom = (runs: number) =>
     aggregateFuelData(Array.from({ length: runs }, () => buildAttempt(run)))!
       .avgRecommendedFuelKg;
