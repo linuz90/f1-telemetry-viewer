@@ -795,6 +795,26 @@ test("classified races remain valid without timed lap history", async (t) => {
   assert.ok(snapshot.sessions[0]?.playerRaceResult);
 });
 
+test("a save with no player car is a spectator summary naming whose laps it shows", async () => {
+  const session = JSON.parse(
+    await readFile(QUALIFYING_DEMO, "utf8"),
+  ) as TelemetrySession;
+  for (const driver of session["classification-data"] ?? []) {
+    driver["is-player"] = false;
+  }
+  const { summary } = buildSessionSummary(QUALIFYING_FILE, session);
+  assert.equal(summary.isSpectator, true);
+  assert.ok(summary.spectatedDriver);
+  const focus = session["classification-data"]?.find(
+    (driver) => driver["driver-name"] === summary.spectatedDriver,
+  );
+  assert.equal(
+    summary.bestLapTimeMs,
+    focus?.["final-classification"]?.["best-lap-time-ms"],
+  );
+  assert.equal(summary.qualifyingPosition, undefined);
+});
+
 test("F1 26 sentinel AI slots do not inflate online driver or human rival counts", async () => {
   const session = JSON.parse(
     await readFile(RACE_DEMO, "utf8"),

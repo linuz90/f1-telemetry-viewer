@@ -20,7 +20,11 @@ export interface SessionSummary {
   bestLapTimeMs?: number;
   aiDifficulty?: number;
   isOnline?: boolean;
+  /** No driver is the player: the save is someone else's laps (spectating,
+   *  or a rival's lap imported as a save). Kept out of every personal stat. */
   isSpectator?: boolean;
+  /** Whose laps a spectator summary's lap count and best lap are. */
+  spectatedDriver?: string;
   classifiedDriverCount?: number;
   onlineDriverCount?: number;
   activeHumanDriverCount?: number;

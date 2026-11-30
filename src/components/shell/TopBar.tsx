@@ -12,6 +12,7 @@ import {
 } from "../../hooks/useSessionFilters";
 import {
   buildSessionLog,
+  sessionBestLapMs,
   type SessionLogGroup,
 } from "../../analysis/sessionLog";
 import { recentTracks } from "../../analysis/trackIndex";
@@ -91,6 +92,25 @@ function GroupHeading({
 
 /** Second line of a Recent row: the event's results, or what was practised. */
 function GroupDetail({ group }: { group: SessionLogGroup }) {
+  if (group.spectator) {
+    // Named only beside a lap time, as in the session log.
+    const drivers = [
+      ...new Set(
+        group.sessions
+          .filter((s) => sessionBestLapMs(s) != null)
+          .map((s) => s.spectatedDriver)
+          .filter(Boolean),
+      ),
+    ];
+    return (
+      <>
+        Spectator
+        {drivers.length > 0
+          ? ` · ${drivers.join(", ")}`
+          : group.sessions.some((s) => s.isOnline) && " · Online"}
+      </>
+    );
+  }
   if (group.online) {
     return (
       <>
@@ -257,7 +277,13 @@ function SessionsMenu() {
                   <GroupDetail group={group} />
                 </span>
                 {Number.isFinite(best) && (
-                  <span className="col-start-3 row-start-2 text-right font-mono text-xs text-tone-400 tabular-nums">
+                  <span
+                    className={cn(
+                      "col-start-3 row-start-2 text-right font-mono text-xs tabular-nums",
+                      // Someone else's lap sits a step back from yours.
+                      group.spectator ? "text-tone-500" : "text-tone-400",
+                    )}
+                  >
                     {msToLapTime(best)}
                   </span>
                 )}
