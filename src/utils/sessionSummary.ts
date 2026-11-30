@@ -62,7 +62,9 @@ export interface BuiltSessionSummary {
 // were this work in progress.)
 // 13: summaries carry `firstLapMs`, so dedupe keeps separate runs listed.
 // 14: an all-in-one `.pngt` is a session source; its slug drops `.pngt`.
-export const SESSION_SUMMARY_CACHE_VERSION = 14;
+// 15: spectator summaries name the driver their laps belong to
+// (`spectatedDriver`).
+export const SESSION_SUMMARY_CACHE_VERSION = 15;
 
 function getDrivers(session: TelemetrySession | undefined): DriverData[] {
   return session?.["classification-data"] ?? [];
@@ -719,6 +721,9 @@ export function buildSessionSummary(
       aiDifficulty,
       isOnline,
       isSpectator,
+      spectatedDriver: isSpectator
+        ? focusDriver?.["driver-name"] || undefined
+        : undefined,
       classifiedDriverCount,
       onlineDriverCount,
       activeHumanDriverCount,

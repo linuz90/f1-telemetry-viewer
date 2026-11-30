@@ -91,6 +91,12 @@ function GroupHeading({
 
 /** Second line of a Recent row: the event's results, or what was practised. */
 function GroupDetail({ group }: { group: SessionLogGroup }) {
+  if (group.spectator) {
+    const drivers = [
+      ...new Set(group.sessions.map((s) => s.spectatedDriver).filter(Boolean)),
+    ];
+    return <>Spectator{drivers.length > 0 && ` · ${drivers.join(", ")}`}</>;
+  }
   if (group.online) {
     return (
       <>
@@ -257,7 +263,13 @@ function SessionsMenu() {
                   <GroupDetail group={group} />
                 </span>
                 {Number.isFinite(best) && (
-                  <span className="col-start-3 row-start-2 text-right font-mono text-xs text-tone-400 tabular-nums">
+                  <span
+                    className={cn(
+                      "col-start-3 row-start-2 text-right font-mono text-xs tabular-nums",
+                      // Someone else's lap sits a step back from yours.
+                      group.spectator ? "text-tone-500" : "text-tone-400",
+                    )}
+                  >
                     {msToLapTime(best)}
                   </span>
                 )}

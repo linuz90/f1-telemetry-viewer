@@ -54,3 +54,43 @@ test("a day across several circuits lists each circuit's sessions under it, newe
     ],
   );
 });
+
+test("a save with no player car sits in its own block and never counts as the driver's run", () => {
+  const quali = (
+    slug: string,
+    date: string,
+    bestLapTimeMs: number,
+    extra: Partial<SessionSummary> = {},
+  ): SessionSummary => ({
+    ...save(slug, "Imola", date),
+    sessionType: "Short Qualifying",
+    bestLapTimeMs,
+    ...extra,
+  });
+  const [day] = buildSessionLog([
+    quali("my-run", "2026-11-28T19:30:00", 74_263),
+    quali("rival-lap", "2026-11-28T12:00:00", 74_091, {
+      isSpectator: true,
+      spectatedDriver: "Rival",
+    }),
+    quali("spectated-online", "2026-11-28T21:00:00", 73_900, {
+      isSpectator: true,
+      isOnline: true,
+    }),
+  ]);
+  const [practice, spectator] = day.groups;
+  assert.equal(day.groups.length, 2);
+  assert.deepEqual(
+    practice.sessions.map((s) => s.slug),
+    ["my-run"],
+  );
+  assert.equal(practice.counts.qualifying, 1);
+  assert.equal(practice.bestMs.qualifying, 74_263);
+  // Online or not, spectated saves share one block after the driver's own.
+  assert.equal(spectator.spectator, true);
+  assert.equal(spectator.online, false);
+  assert.deepEqual(
+    spectator.sessions.map((s) => s.slug),
+    ["spectated-online", "rival-lap"],
+  );
+});

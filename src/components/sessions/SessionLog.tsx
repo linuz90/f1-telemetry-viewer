@@ -1,7 +1,7 @@
 import { cardSurface } from "../ui/surfaces";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, Eye } from "lucide-react";
 import type {
   SessionLogDay,
   SessionLogGroup,
@@ -65,7 +65,8 @@ function SessionLogRow({
   session: SessionSummary;
   isPb: boolean;
 }) {
-  const result = sessionResult(session);
+  const spectator = session.isSpectator === true;
+  const result = spectator ? null : sessionResult(session);
   const best = sessionBestLapMs(session);
   const compounds = sessionCompounds(session);
   const laps = sessionLapCount(session);
@@ -90,6 +91,13 @@ function SessionLogRow({
       <span className="col-start-2 row-start-2 md:col-start-auto md:row-start-auto">
         {result ? (
           <SessionResult result={result} />
+        ) : spectator ? (
+          // Whose laps the row's numbers are, since they are not yours.
+          session.spectatedDriver && (
+            <span className="block truncate text-tone-400">
+              {session.spectatedDriver}
+            </span>
+          )
         ) : isPb ? (
           <span className="rounded px-1 text-[11px] text-best ring-1 ring-best/40">
             PB
@@ -99,7 +107,7 @@ function SessionLogRow({
       <span
         className={cn(
           "text-right font-mono text-sm tabular-nums md:text-left",
-          isPb ? "text-best" : "text-tone-200",
+          isPb ? "text-best" : spectator ? "text-tone-400" : "text-tone-200",
         )}
       >
         {best ? msToLapTime(best) : ""}
@@ -138,6 +146,26 @@ function OnlineGroup({
           session={session}
           isPb={isPb(session)}
         />
+      ))}
+    </div>
+  );
+}
+
+/** Saves with no player car: someone else's laps, kept apart from yours and
+ *  never marked as a PB. */
+function SpectatorGroup({ group }: { group: SessionLogGroup }) {
+  return (
+    <div className={cn(cardSurface, "overflow-hidden rounded-xl")}>
+      <div className="flex items-center gap-1.5 px-4 pt-2.5 pb-1 text-xs font-medium text-tone-500">
+        <Eye aria-hidden className="size-3.5" />
+        <span>
+          Spectator
+          {group.sessions.some((s) => s.isOnline) && " · Online"} · not your
+          laps
+        </span>
+      </div>
+      {group.sessions.map((session) => (
+        <SessionLogRow key={session.slug} session={session} isPb={false} />
       ))}
     </div>
   );
@@ -246,7 +274,9 @@ function TrackGroups({
   return (
     <div className="space-y-2">
       {track.groups.map((group) =>
-        group.online ? (
+        group.spectator ? (
+          <SpectatorGroup key={group.key} group={group} />
+        ) : group.online ? (
           <OnlineGroup key={group.key} group={group} isPb={isPb} />
         ) : (
           <OfflineGroup
@@ -263,7 +293,8 @@ function TrackGroups({
 
 /**
  * The session log: days newest first, split by circuit, each circuit's online
- * event as one block and its offline runs folded into a practice group.
+ * event as one block, its offline runs folded into a practice group, and saves
+ * with no player car in a spectator block.
  * Renders a couple of weeks at a time and keeps growing as you scroll.
  * `expandOffline` opens the practice groups, for a log already filtered to one
  * kind of session.

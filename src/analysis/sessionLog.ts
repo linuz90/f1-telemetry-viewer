@@ -6,7 +6,9 @@ import { summaryKind, type SessionKind } from "./sessionKind";
  * The session log groups saves the way a driver remembers them: by day, then
  * circuit, the online event (quali → race) as one block, everything offline
  * (practice quali runs, long runs, time trials) folded into one group with a
- * summary line. Pure model; `SessionLog` renders it.
+ * summary line, and saves with no player car (`isSpectator`) in a block of
+ * their own, so someone else's laps never read as the driver's runs. Pure
+ * model; `SessionLog` renders it.
  */
 
 export interface SessionLogDay {
@@ -21,7 +23,7 @@ export interface SessionLogDay {
 export interface SessionLogTrack {
   trackId: string;
   track: string;
-  /** The online event first, then the offline group. */
+  /** The online event first, then the offline group, then spectator saves. */
   groups: SessionLogGroup[];
 }
 
@@ -32,6 +34,8 @@ export interface SessionLogGroup {
   track: string;
   /** Online event block or the offline practice group. */
   online: boolean;
+  /** Saves with no player car, online or offline; `online` is false. */
+  spectator: boolean;
   /** Newest first. */
   sessions: SessionSummary[];
   /** Largest classified field in the group (online events only). */
@@ -80,8 +84,11 @@ export function buildSessionLog(sessions: SessionSummary[]): SessionLogDay[] {
   for (const session of sorted) {
     const dayKey = sessionDayKey(session);
     const trackId = getTrackId(session.track);
-    const online = session.isOnline === true;
-    const groupKey = `${dayKey}::${trackId}::${online ? "online" : "offline"}`;
+    const spectator = session.isSpectator === true;
+    const online = !spectator && session.isOnline === true;
+    const groupKey = `${dayKey}::${trackId}::${
+      spectator ? "spectator" : online ? "online" : "offline"
+    }`;
     let groups = days.get(dayKey);
     if (!groups) {
       groups = new Map();
@@ -95,6 +102,7 @@ export function buildSessionLog(sessions: SessionSummary[]): SessionLogDay[] {
         trackId,
         track: session.track,
         online,
+        spectator,
         sessions: [],
         counts: emptyCounts(),
         bestMs: {},
@@ -123,7 +131,9 @@ export function buildSessionLog(sessions: SessionSummary[]): SessionLogDay[] {
       b.sessions[0].date.localeCompare(a.sessions[0].date),
     );
     for (const group of list) {
-      if (!group.online) group.offlineLabel = offlineLabel(group.sessions);
+      if (!group.online && !group.spectator) {
+        group.offlineLabel = offlineLabel(group.sessions);
+      }
       let track = tracks.get(group.trackId);
       if (!track) {
         track = { trackId: group.trackId, track: group.track, groups: [] };
@@ -131,9 +141,11 @@ export function buildSessionLog(sessions: SessionSummary[]): SessionLogDay[] {
       }
       track.groups.push(group);
     }
-    // The online event leads its circuit.
+    // The online event leads its circuit; spectator saves close it.
+    const rank = (group: SessionLogGroup) =>
+      group.online ? 0 : group.spectator ? 2 : 1;
     for (const track of tracks.values()) {
-      track.groups.sort((a, b) => Number(b.online) - Number(a.online));
+      track.groups.sort((a, b) => rank(a) - rank(b));
     }
     const trackList = [...tracks.values()];
     return {
