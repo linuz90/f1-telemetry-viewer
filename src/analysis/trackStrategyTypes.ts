@@ -80,6 +80,26 @@ export interface TrackFuelTarget {
   recommendedDeltaLaps: number;
   /** Recommended total fuel load (kg) the delta translates to */
   recommendedFuelKg: number;
+  /** Fuel the car needs for the race (kg); the recommendation is this or the
+   *  game's minimum, whichever is higher. */
+  neededFuelKg: number;
+  /** Lowest load the game's fuel menu allows (kg), estimated (gameMinFuelKg). */
+  gameMinFuelKg: number;
+  /** The menu stops above neededFuelKg, so the recommendation is its minimum. */
+  atGameMinimum: boolean;
+  /** That load in laps at the measured burn, over or under the race
+   *  distance: what it really covers. Shown where gameLapsOff. */
+  realDeltaLaps: number;
+  /** Kg per lap the game's slider and lap counter stand on at this circuit */
+  gameKgPerLap: number;
+  /** The game counts far more fuel per lap than the car burns here
+   *  (FUEL_GAME_LAPS_OFF), so its laps run well short of real range: show
+   *  the kg and the real laps beside them and say why, and the menu's
+   *  minimum usually sits above the need (atGameMinimum). */
+  gameLapsOff: boolean;
+  /** Laps the game's fuel delta gains on each green lap at this burn. A race
+   *  on plan starts at the recommended delta and reaches the flag near zero. */
+  gameDeltaClimbPerLap: number;
   /** Median green-lap burn after lap 1, kg/lap */
   burnRateKgPerLap: number;
   /** Lap-1 burn from the grid, kg */
