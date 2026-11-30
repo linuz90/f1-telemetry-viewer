@@ -12,6 +12,7 @@ import {
 } from "../../hooks/useSessionFilters";
 import {
   buildSessionLog,
+  sessionBestLapMs,
   type SessionLogGroup,
 } from "../../analysis/sessionLog";
 import { recentTracks } from "../../analysis/trackIndex";
@@ -92,10 +93,23 @@ function GroupHeading({
 /** Second line of a Recent row: the event's results, or what was practised. */
 function GroupDetail({ group }: { group: SessionLogGroup }) {
   if (group.spectator) {
+    // Named only beside a lap time, as in the session log.
     const drivers = [
-      ...new Set(group.sessions.map((s) => s.spectatedDriver).filter(Boolean)),
+      ...new Set(
+        group.sessions
+          .filter((s) => sessionBestLapMs(s) != null)
+          .map((s) => s.spectatedDriver)
+          .filter(Boolean),
+      ),
     ];
-    return <>Spectator{drivers.length > 0 && ` · ${drivers.join(", ")}`}</>;
+    return (
+      <>
+        Spectator
+        {drivers.length > 0
+          ? ` · ${drivers.join(", ")}`
+          : group.sessions.some((s) => s.isOnline) && " · Online"}
+      </>
+    );
   }
   if (group.online) {
     return (

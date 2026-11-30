@@ -38,7 +38,7 @@ export interface SessionLogGroup {
   spectator: boolean;
   /** Newest first. */
   sessions: SessionSummary[];
-  /** Largest classified field in the group (online events only). */
+  /** Largest classified field in the group (online sessions only). */
   driverCount?: number;
   /** "AI 110", "Time trial", or "Offline" for mixed difficulties. */
   offlineLabel?: string;
@@ -116,7 +116,7 @@ export function buildSessionLog(sessions: SessionSummary[]): SessionLogDay[] {
     if (best && (group.bestMs[kind] == null || best < group.bestMs[kind]!)) {
       group.bestMs[kind] = best;
     }
-    if (online) {
+    if (session.isOnline === true) {
       group.driverCount = Math.max(
         group.driverCount ?? 0,
         session.classifiedDriverCount ?? 0,

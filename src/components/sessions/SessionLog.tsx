@@ -92,7 +92,8 @@ function SessionLogRow({
         {result ? (
           <SessionResult result={result} />
         ) : spectator ? (
-          // Whose laps the row's numbers are, since they are not yours.
+          // Whose time the best lap is, since it is not yours.
+          best &&
           session.spectatedDriver && (
             <span className="block truncate text-tone-400">
               {session.spectatedDriver}
@@ -152,16 +153,18 @@ function OnlineGroup({
 }
 
 /** Saves with no player car: someone else's laps, kept apart from yours and
- *  never marked as a PB. */
+ *  never marked as a PB. Its header mirrors the online card's, quieter, so a
+ *  log of mostly spectated sessions stays calm. */
 function SpectatorGroup({ group }: { group: SessionLogGroup }) {
+  const online = group.sessions.some((s) => s.isOnline);
   return (
     <div className={cn(cardSurface, "overflow-hidden rounded-xl")}>
       <div className="flex items-center gap-1.5 px-4 pt-2.5 pb-1 text-xs font-medium text-tone-500">
         <Eye aria-hidden className="size-3.5" />
         <span>
           Spectator
-          {group.sessions.some((s) => s.isOnline) && " · Online"} · not your
-          laps
+          {online && " · Online"}
+          {online && group.driverCount ? ` · ${group.driverCount} drivers` : ""}
         </span>
       </div>
       {group.sessions.map((session) => (
