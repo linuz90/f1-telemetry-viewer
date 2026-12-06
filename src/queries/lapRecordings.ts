@@ -166,11 +166,14 @@ export function lapTraceQueryOptions(
   return queryOptions({
     queryKey: lapRecordingKeys.lap(mode, slug, driverIndex, lapNumber),
     queryFn: async (): Promise<LapTrace> => {
-      let bytes: Uint8Array | undefined;
       const held = store.get(slug);
       if (held) {
-        bytes = await held.readLapBytes(driverIndex, lapNumber);
-      } else if (mode === "api") {
+        const trace = await held.readLap(driverIndex, lapNumber);
+        if (!trace) throw new Error("Lap trace not found");
+        return trace;
+      }
+      let bytes: Uint8Array | undefined;
+      if (mode === "api") {
         const res = await fetch(
           `${API_BASE}/telemetry/${encodeURIComponent(slug)}/${driverIndex}/${lapNumber}`,
         );

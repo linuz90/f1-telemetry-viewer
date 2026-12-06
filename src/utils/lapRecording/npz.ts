@@ -113,3 +113,33 @@ export async function decodeLapNpz(
   );
   return trace;
 }
+
+/** Encode a 1-D little-endian float32 `.npy` the way numpy writes it. */
+export function encodeNpy(values: ArrayLike<number>): Uint8Array {
+  let header = `{'descr': '<f4', 'fortran_order': False, 'shape': (${values.length},), }`;
+  // numpy pads the header so the data starts on a 64-byte boundary.
+  const unpadded = 10 + header.length + 1;
+  header =
+    header.padEnd(header.length + ((64 - (unpadded % 64)) % 64), " ") + "\n";
+  const bytes = new Uint8Array(10 + header.length + values.length * 4);
+  bytes.set([0x93, 0x4e, 0x55, 0x4d, 0x50, 0x59, 1, 0], 0);
+  new DataView(bytes.buffer).setUint16(8, header.length, true);
+  bytes.set(new TextEncoder().encode(header), 10);
+  const view = new DataView(bytes.buffer, 10 + header.length);
+  for (let i = 0; i < values.length; i += 1)
+    view.setFloat32(i * 4, values[i], true);
+  return bytes;
+}
+
+/** Encode a lap's arrays as an `.npz` of float32 arrays, what `decodeLapNpz()` reads. */
+export function encodeLapNpz(
+  channels: Readonly<Record<string, ArrayLike<number> | undefined>>,
+): Promise<Uint8Array> {
+  const zip = new JSZip();
+  for (const [name, values] of Object.entries(channels)) {
+    if (values) {
+      zip.file(`${name}.npy`, encodeNpy(values), { compression: "DEFLATE" });
+    }
+  }
+  return zip.generateAsync({ type: "uint8array" });
+}

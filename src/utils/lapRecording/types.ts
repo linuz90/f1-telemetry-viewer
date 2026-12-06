@@ -1,15 +1,15 @@
 /**
- * Shapes for Pits n' Giggles lap recordings (`.pngt`, format version 1).
+ * Shapes for Pits n' Giggles lap recordings (`.pngt`, format versions 1 and 2,
+ * read through @pits_n_giggles/pngt in `reader.ts`).
  *
  * A recording is a zip beside the session JSON with distance-based traces for
  * every car's laps. Field names are the lap-analyzer API's (`/lap-analyzer/api/v1`),
  * so API responses, the Node index and browser uploads all share one vocabulary.
  */
 
-export const LAP_RECORDING_FORMAT_VERSION = 1;
 export const LAP_RECORDING_EXTENSION = ".pngt";
 
-/** Channel names as stored in each lap's `.npz` (file name minus `.npy`). */
+/** Channel names, the recording's sensor keys. */
 export type LapChannel =
   | "lap_distance"
   | "lap_time_ms"

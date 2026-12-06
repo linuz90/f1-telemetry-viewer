@@ -1,33 +1,7 @@
 import JSZip from "jszip";
-
-/** Build a 1-D little-endian float32 `.npy` the way numpy writes it. */
-export function encodeNpy(values: ArrayLike<number>): Uint8Array {
-  let header = `{'descr': '<f4', 'fortran_order': False, 'shape': (${values.length},), }`;
-  // numpy pads the header so the data starts on a 64-byte boundary.
-  const unpadded = 10 + header.length + 1;
-  header =
-    header.padEnd(header.length + ((64 - (unpadded % 64)) % 64), " ") + "\n";
-  const bytes = new Uint8Array(10 + header.length + values.length * 4);
-  bytes.set([0x93, 0x4e, 0x55, 0x4d, 0x50, 0x59, 1, 0], 0);
-  new DataView(bytes.buffer).setUint16(8, header.length, true);
-  bytes.set(new TextEncoder().encode(header), 10);
-  const view = new DataView(bytes.buffer, 10 + header.length);
-  for (let i = 0; i < values.length; i += 1)
-    view.setFloat32(i * 4, values[i], true);
-  return bytes;
-}
+import { encodeLapNpz } from "../src/utils/lapRecording/npz";
 
 export type FixtureChannels = Record<string, ArrayLike<number>>;
-
-export async function encodeLapNpz(
-  channels: FixtureChannels,
-): Promise<Uint8Array> {
-  const zip = new JSZip();
-  for (const [name, values] of Object.entries(channels)) {
-    zip.file(`${name}.npy`, encodeNpy(values), { compression: "DEFLATE" });
-  }
-  return zip.generateAsync({ type: "uint8array" });
-}
 
 export interface FixtureLap {
   lapNumber: number;
@@ -92,9 +66,27 @@ export async function buildPngt(options: {
   // Written by hand so the 64-bit UID stays an unquoted integer, as exported.
   zip.file(
     "session.json",
-    `{"session_uid": ${options.sessionUid ?? "6148745969696205249"}, "session_type": ${JSON.stringify(options.sessionType ?? "Short Qualifying")}, "app_version": "5.0.0-beta.1", "game_year": 25, "formula": "F1 26",${options.timestamp ? ` "timestamp": ${JSON.stringify(options.timestamp)},` : ""} "track": {"id": 0, "name": ${JSON.stringify(options.track ?? "Melbourne")}}}`,
+    `{"session_uid": ${options.sessionUid ?? "6148745969696205249"}, "session_name": "Fixture", "session_type": ${JSON.stringify(options.sessionType ?? "Short Qualifying")}, "app_version": "5.0.0-beta.1", "game_year": 25, "formula": "F1 26", "game_version": "1.0", "timestamp": ${JSON.stringify(options.timestamp ?? "2026-10-05T20:49:14.000000+00:00")}, "track": {"id": 0, "name": ${JSON.stringify(options.track ?? "Melbourne")}}, "laps": {"count": 0, "session_best": null}}`,
   );
-  zip.file("manifest.json", JSON.stringify({ sensors: {} }));
+  // Every array a lap holds needs a manifest entry, apart from the two every lap has.
+  const sensorKeys = new Set(
+    options.drivers.flatMap((driver) =>
+      driver.laps.flatMap((lap) => Object.keys(lap.channels)),
+    ),
+  );
+  sensorKeys.delete("lap_distance");
+  sensorKeys.delete("lap_time_ms");
+  zip.file(
+    "manifest.json",
+    JSON.stringify({
+      sensors: Object.fromEntries(
+        [...sensorKeys].map((key) => [
+          key,
+          { label: key, unit: "", type: "continuous" },
+        ]),
+      ),
+    }),
+  );
   zip.file(
     "drivers.json",
     JSON.stringify({

@@ -1,3 +1,4 @@
+import { open as openPngt } from "@pits_n_giggles/pngt";
 import assert from "node:assert/strict";
 import {
   chmod,
@@ -17,6 +18,7 @@ import {
 import {
   buildRecordingPairing,
   judgeLapCoverage,
+  openLapArchive,
   openLapRecording,
   parseLapTrace,
   recordingPairKey,
@@ -102,6 +104,9 @@ test("coverage the exporter stored in laps.json stands in for decoding the trace
   // The stored values disagree with the trace on purpose: only a reader that
   // skips the decode judges lap 1 complete.
   const midLapTrace = withDistance(range(2000, TRACK_LENGTH - 1, 2));
+  // Stored with nothing past the line reads like a missing key, so it is
+  // measured, to the same verdict.
+  const beforeLineTrace = withDistance(range(-100, -10, 10));
   const bytes = await buildPngt({
     drivers: [
       {
@@ -117,7 +122,7 @@ test("coverage the exporter stored in laps.json stands in for decoding the trace
           {
             lapNumber: 2,
             lapTimeMs: fullLap.lapTimeMs,
-            channels: midLapTrace,
+            channels: beforeLineTrace,
             stored: { startM: null, endM: null, maxGapM: null },
           },
           // A pre-beta.3 lap in the same file is still measured from its trace.
@@ -263,10 +268,78 @@ test("recordings keep the 64-bit session UID and reject unknown format versions"
   assert.equal(manifest.id, "race-melbourne-2026-10-05-17-00-04");
 
   await assert.rejects(
-    openLapRecording(await buildPngt({ version: 2, drivers }), {
+    openLapRecording(await buildPngt({ version: 3, drivers }), {
       fileName: "x.pngt",
     }),
-    /Unsupported lap recording format pngt v2/,
+    /Unsupported pngt version 3/,
+  );
+});
+
+/** A shared .pngt sample file (Pits n' Giggles' tests/pngt_sample_data) and its expected values. */
+async function sampleFile(name: string) {
+  const dir = new URL("./fixtures/pngt/", import.meta.url);
+  const [bytes, expected] = await Promise.all([
+    readFile(new URL(`${name}.pngt`, dir)),
+    readFile(new URL(`${name}.json`, dir), "utf8"),
+  ]);
+  return {
+    bytes: new Uint8Array(bytes),
+    expected: JSON.parse(expected) as {
+      telemetry: Record<string, Record<string, { bound?: number }>>;
+    },
+  };
+}
+
+test("version 1 and version 2 recordings of the same lap read alike", async () => {
+  const v1 = await sampleFile("same_lap_v1");
+  const v2 = await sampleFile("same_lap_v2");
+  const open = (bytes: Uint8Array) =>
+    openLapRecording(bytes, {
+      fileName: "Race_Spa_2026_12_04_10_00_00.pngt",
+    });
+  const [a, b] = await Promise.all([open(v1.bytes), open(v2.bytes)]);
+  assert.deepEqual(b.manifest, a.manifest);
+  // Driver 1's telemetry is restricted: no folder, so no row.
+  assert.deepEqual(
+    a.manifest.drivers.map((driver) => driver.index),
+    [0],
+  );
+  assert.equal(a.manifest.sessionUid, "8723641095837261824");
+
+  const [traceA, traceB] = await Promise.all([
+    a.readLap(0, 1),
+    b.readLap(0, 1),
+  ]);
+  assert.ok(traceA && traceB);
+  assert.deepEqual(Object.keys(traceB).sort(), Object.keys(traceA).sort());
+  for (const [channel, values] of Object.entries(traceA)) {
+    const bound = v2.expected.telemetry["0/1"][channel].bound ?? 0;
+    values!.forEach((value, i) => {
+      const other = traceB[channel]![i];
+      assert.ok(
+        Number.isNaN(value)
+          ? Number.isNaN(other)
+          : Math.abs(other - value) <= bound + Math.abs(value) * 2 ** -23,
+        `${channel}[${i}]: ${value} vs ${other}`,
+      );
+    });
+  }
+  assert.equal(await a.readLap(0, 9), undefined);
+});
+
+test("a served version 2 lap reads as the library's own decode", async () => {
+  const { bytes } = await sampleFile("same_lap_v2");
+  const served = await (await openLapArchive(bytes)).readLapBytes(0, 1);
+  assert.ok(served);
+  const trace = await parseLapTrace(served);
+  const own = await (await openPngt(bytes)).readLap(0, 1);
+  assert.ok(Object.keys(trace).length > 0);
+  for (const [channel, values] of Object.entries(trace)) {
+    assert.deepEqual([...values!], [...own[channel]!], channel);
+  }
+  assert.equal(
+    await (await openLapArchive(bytes)).readLapBytes(0, 9),
+    undefined,
   );
 });
 
