@@ -1,7 +1,7 @@
 packages: []
 minimumReleaseAge: 10080
 minimumReleaseAgeExclude:
-  - '@pits_n_giggles/pngt'
+  - "@pits_n_giggles/pngt"
 blockExoticSubdeps: true
 strictDepBuilds: true
 allowBuilds:
