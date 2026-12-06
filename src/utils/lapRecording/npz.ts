@@ -131,15 +131,16 @@ export function encodeNpy(values: ArrayLike<number>): Uint8Array {
   return bytes;
 }
 
-/** Encode a lap's arrays as an `.npz` of float32 arrays, what `decodeLapNpz()` reads. */
+/**
+ * Encode a lap's arrays as an uncompressed `.npz` of float32 arrays, what
+ * `decodeLapNpz()` reads. The server compresses the response instead.
+ */
 export function encodeLapNpz(
   channels: Readonly<Record<string, ArrayLike<number> | undefined>>,
 ): Promise<Uint8Array> {
   const zip = new JSZip();
   for (const [name, values] of Object.entries(channels)) {
-    if (values) {
-      zip.file(`${name}.npy`, encodeNpy(values), { compression: "DEFLATE" });
-    }
+    if (values) zip.file(`${name}.npy`, encodeNpy(values));
   }
   return zip.generateAsync({ type: "uint8array" });
 }

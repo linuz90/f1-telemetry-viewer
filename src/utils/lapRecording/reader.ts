@@ -351,6 +351,34 @@ async function readFileLap(
   }
 }
 
+/**
+ * A function to await between steps of synchronous work: it returns to the
+ * event loop once `budgetMs` has passed since it last did, else at once.
+ */
+function eventLoopYielder(budgetMs = 16): () => Promise<void> {
+  let since = performance.now();
+  return async () => {
+    if (performance.now() - since < budgetMs) return;
+    await nextTask();
+    since = performance.now();
+  };
+}
+
+/** Resolves on the next task, with no timer: setTimeout(0) waits ~15 ms on Windows. */
+function nextTask(): Promise<void> {
+  if (typeof setImmediate === "function") {
+    return new Promise((resolve) => setImmediate(resolve));
+  }
+  const { port1, port2 } = new MessageChannel();
+  return new Promise((resolve) => {
+    port1.onmessage = () => {
+      port1.close();
+      resolve();
+    };
+    port2.postMessage(null);
+  });
+}
+
 /** An opened `.pngt` that can read single laps. */
 export interface LapArchive {
   /**
@@ -406,37 +434,39 @@ export async function openLapRecording(
   const file = await open(data, { name: options.fileName });
   const session = file.session;
 
-  const parsedDrivers = await Promise.all(
-    [...file.drivers].map(async (driver) => {
-      const index = driver.driver_index;
-      const laps = await Promise.all(
-        file.laps(index).map(async (lap) => {
-          const stored = storedCoverage(lap);
-          const trace = stored
-            ? undefined
-            : await readFileLap(file, index, lap.lap_number, []);
-          return {
-            lapNumber: lap.lap_number,
-            lapTime: finitePositive(lap.lap_time_ms) ?? null,
-            valid: lap.valid,
-            tyreCompound: lap.tyre_compound,
-            tyreLaps: lap.tyre_laps,
-            // Null in version 1 files, whose pit flags are unreliable.
-            pitInLap: lap.pit_in_lap === true,
-            pitOutLap: lap.pit_out_lap === true,
-            coverage: stored ?? measureCoverage(trace?.[LAP_DISTANCE]),
-          };
-        }),
-      );
-      return {
-        index,
-        name: driver.name,
-        team: driver.team,
-        carNumber: driver.car_number,
-        laps,
-      };
-    }),
-  );
+  // Decoding is synchronous, and a pre-beta.3 file decodes every lap here.
+  const yieldWhenBusy = eventLoopYielder();
+  const parsedDrivers = [];
+  for (const driver of file.drivers) {
+    const index = driver.driver_index;
+    const laps = [];
+    for (const lap of file.laps(index)) {
+      const stored = storedCoverage(lap);
+      let trace: LapTrace | undefined;
+      if (!stored) {
+        await yieldWhenBusy();
+        trace = await readFileLap(file, index, lap.lap_number, []);
+      }
+      laps.push({
+        lapNumber: lap.lap_number,
+        lapTime: finitePositive(lap.lap_time_ms) ?? null,
+        valid: lap.valid,
+        tyreCompound: lap.tyre_compound,
+        tyreLaps: lap.tyre_laps,
+        // Null in version 1 files, whose pit flags are unreliable.
+        pitInLap: lap.pit_in_lap === true,
+        pitOutLap: lap.pit_out_lap === true,
+        coverage: stored ?? measureCoverage(trace?.[LAP_DISTANCE]),
+      });
+    }
+    parsedDrivers.push({
+      index,
+      name: driver.name,
+      team: driver.team,
+      carNumber: driver.car_number,
+      laps,
+    });
+  }
 
   let pairing = options.pairing;
   if (file.contents.session_data !== null) {
@@ -461,7 +491,7 @@ export async function openLapRecording(
   const trackLengthM = pairing?.trackLengthM ?? recordedLength;
 
   const drivers: RecordedDriver[] = parsedDrivers
-    // A driver whose telemetry was restricted has no laps folder.
+    // A driver with no laps, restricted telemetry included, has nothing to pick.
     .filter((driver) => driver.laps.length > 0)
     .map((driver) => ({
       index: driver.index,
