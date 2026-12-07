@@ -23,6 +23,7 @@ import {
   parseLapTrace,
   recordingPairKey,
   resolvePairKey,
+  stringifyLapTrace,
 } from "../src/utils/lapRecording/reader";
 import type {
   LapRecordingManifest,
@@ -329,17 +330,24 @@ test("version 1 and version 2 recordings of the same lap read alike", async () =
 
 test("a served version 2 lap reads as the library's own decode", async () => {
   const { bytes } = await sampleFile("same_lap_v2");
-  const served = await (await openLapArchive(bytes)).readLapBytes(0, 1);
+  const archive = await openLapArchive(bytes);
+  const served = archive.readLap(0, 1);
   assert.ok(served);
-  const trace = await parseLapTrace(served);
-  const own = await (await openPngt(bytes)).readLap(0, 1);
+  const trace = parseLapTrace(JSON.parse(stringifyLapTrace(served)));
+  const own = (await openPngt(bytes)).lap(0, 1);
   assert.ok(Object.keys(trace).length > 0);
   for (const [channel, values] of Object.entries(trace)) {
-    assert.deepEqual([...values!], [...own[channel]!], channel);
+    assert.deepEqual([...values!], [...own.getSensor(channel)!], channel);
   }
-  assert.equal(
-    await (await openLapArchive(bytes)).readLapBytes(0, 9),
-    undefined,
+  assert.equal(archive.readLap(0, 9), undefined);
+});
+
+test("a missing sample is sent as null and read back as NaN", () => {
+  const json = stringifyLapTrace({ speed: Float32Array.of(287, NaN, 0.1) });
+  assert.equal(json, `{"speed":[287,null,${Math.fround(0.1)}]}`);
+  assert.deepEqual(
+    [...parseLapTrace(JSON.parse(json)).speed!],
+    [287, NaN, Math.fround(0.1)],
   );
 });
 
@@ -644,12 +652,15 @@ test("the API lists, describes and serves recorded laps from a telemetry folder"
     `/lap-analyzer/api/v1/telemetry/${summary.id}/21/1`,
     index,
   );
-  assert.equal(lap.contentType, "application/octet-stream");
-  const trace = await parseLapTrace(lap.body as Uint8Array);
-  assert.equal(
-    trace.lap_distance?.length,
-    fullLap.channels.lap_distance.length,
-  );
+  assert.equal(lap.contentType, "application/json");
+  const trace = parseLapTrace(JSON.parse(lap.body));
+  for (const [channel, values] of Object.entries(fullLap.channels)) {
+    assert.deepEqual(
+      [...trace[channel]!],
+      [...Float32Array.from(values)],
+      channel,
+    );
+  }
 
   for (const missing of [
     `/lap-analyzer/api/v1/telemetry/${summary.id}/21/9`,

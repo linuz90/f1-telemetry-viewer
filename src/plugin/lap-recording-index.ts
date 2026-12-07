@@ -7,6 +7,7 @@ import {
   openLapRecording,
   recordingPairKey,
   resolvePairKey,
+  stringifyLapTrace,
   summarizeLapRecording,
   type LapArchive,
 } from "../utils/lapRecording/reader.ts";
@@ -14,6 +15,7 @@ import {
   LAP_RECORDING_EXTENSION,
   type LapRecordingManifest,
   type LapRecordingSummary,
+  type LapTrace,
   type RecordingPairing,
 } from "../utils/lapRecording/types.ts";
 import {
@@ -55,11 +57,11 @@ const LAP_INDEX_FORMAT_VERSION = 1;
 export interface LapRecordingIndex {
   list(): Promise<LapRecordingSummary[]>;
   manifest(slug: string): Promise<LapRecordingManifest | undefined>;
-  lapBytes(
+  lap(
     slug: string,
     driverIndex: number,
     lapNumber: number,
-  ): Promise<Uint8Array | undefined>;
+  ): Promise<LapTrace | undefined>;
 }
 
 /** What the index persists per recording: enough to tell it is unchanged. */
@@ -473,7 +475,7 @@ export function createLapRecordingIndex(options: {
     async manifest(slug) {
       return (await findRecording(slug))?.manifest;
     },
-    async lapBytes(slug, driverIndex, lapNumber) {
+    async lap(slug, driverIndex, lapNumber) {
       const recording = await findRecording(slug);
       if (!recording) return undefined;
       const key = `${recording.relativePath}|${recording.signature.size}|${recording.signature.mtimeNs}`;
@@ -496,7 +498,7 @@ export function createLapRecordingIndex(options: {
       }
       const opened = await archive;
       if (!opened) openArchives.delete(key);
-      return opened?.readLapBytes(driverIndex, lapNumber);
+      return opened?.readLap(driverIndex, lapNumber);
     },
   };
 }
@@ -504,7 +506,7 @@ export function createLapRecordingIndex(options: {
 export interface LapRecordingResponse {
   status: number;
   contentType: string;
-  body: string | Uint8Array;
+  body: string;
   cacheControl: string;
 }
 
@@ -557,7 +559,7 @@ function jsonResponse(status: number, value: unknown): LapRecordingResponse {
  *   GET /lap-analyzer/api/v1/sessions/<slug>           the recording without drivers
  *   GET /lap-analyzer/api/v1/sessions/<slug>/drivers   its drivers without laps
  *   GET /lap-analyzer/api/v1/sessions/<slug>/laps      every driver's laps, by driver index
- *   GET /lap-analyzer/api/v1/telemetry/<slug>/<driver>/<lap>  raw `.npz` bytes of one lap
+ *   GET /lap-analyzer/api/v1/telemetry/<slug>/<driver>/<lap>  one lap's arrays by key, null for a missing sample
  */
 export async function resolveLapRecordingRequest(
   pathname: string,
@@ -606,12 +608,12 @@ export async function resolveLapRecordingRequest(
     ) {
       return notFound("Lap not found");
     }
-    const bytes = await index.lapBytes(slug, Number(driver), Number(lap));
-    if (!bytes) return notFound("Lap not found");
+    const trace = await index.lap(slug, Number(driver), Number(lap));
+    if (!trace) return notFound("Lap not found");
     return {
       status: 200,
-      contentType: "application/octet-stream",
-      body: bytes,
+      contentType: "application/json",
+      body: stringifyLapTrace(trace),
       // TanStack keeps laps for the whole visit; no-cache keeps a rewritten
       // recording from ever serving a stale lap after a reload.
       cacheControl: "private, no-cache",

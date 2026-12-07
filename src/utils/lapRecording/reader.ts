@@ -1,13 +1,6 @@
-import {
-  DriverNotFoundError,
-  LAP_DISTANCE,
-  open,
-  type Lap as PngtLap,
-  type PngtFile,
-} from "@pits_n_giggles/pngt";
+import { open, type Lap as PngtLap, type PngtFile } from "@pits_n_giggles/pngt";
 import { isRaceSessionType } from "../sessionTypes";
 import { parseFilename, toSlug } from "../parseFilename";
-import { decodeLapNpz, encodeLapNpz } from "./npz";
 import {
   LAP_RECORDING_EXTENSION,
   type LapChannel,
@@ -320,7 +313,7 @@ export function embeddedSessionPath(header: unknown): string | undefined {
 export async function readEmbeddedSession(
   data: Uint8Array | ArrayBuffer | Blob,
 ): Promise<string | undefined> {
-  return (await (await open(data)).sessionDataText()) ?? undefined;
+  return (await open(data)).sessionDataText() ?? undefined;
 }
 
 /** Whether a file is an all-in-one save, without reading its session. */
@@ -337,18 +330,19 @@ export async function isAllInOneSave(
  * One lap of an open file, decoded by @pits_n_giggles/pngt (versions 1 and 2),
  * or undefined when the file has no such lap.
  */
-async function readFileLap(
+function readFileLap(
   file: PngtFile,
   driverIndex: number,
   lapNumber: number,
-  sensors: readonly string[],
-): Promise<LapTrace | undefined> {
-  try {
-    return await file.readLap(driverIndex, lapNumber, { sensors });
-  } catch (error) {
-    if (error instanceof DriverNotFoundError) return undefined;
-    throw error;
-  }
+): LapTrace | undefined {
+  if (!file.isLapAvailable(driverIndex, lapNumber)) return undefined;
+  const lap = file.lap(driverIndex, lapNumber);
+  return Object.fromEntries(
+    LAP_CHANNELS.flatMap((key) => {
+      const values = lap.getSensor(key);
+      return values ? [[key, values]] : [];
+    }),
+  );
 }
 
 /**
@@ -381,15 +375,8 @@ function nextTask(): Promise<void> {
 
 /** An opened `.pngt` that can read single laps. */
 export interface LapArchive {
-  /**
-   * One lap as an `.npz` of float32 arrays, as Pits n' Giggles' lap analyzer
-   * API serves it, so `parseLapTrace()` reads both servers' bytes alike.
-   * Undefined when the recording has no such lap.
-   */
-  readLapBytes(
-    driverIndex: number,
-    lapNumber: number,
-  ): Promise<Uint8Array | undefined>;
+  /** One lap's traces, or undefined when the recording has no such lap. */
+  readLap(driverIndex: number, lapNumber: number): LapTrace | undefined;
 }
 
 /**
@@ -401,15 +388,8 @@ export async function openLapArchive(
 ): Promise<LapArchive> {
   const file = await open(data);
   return {
-    async readLapBytes(driverIndex, lapNumber) {
-      const trace = await readFileLap(
-        file,
-        driverIndex,
-        lapNumber,
-        LAP_CHANNELS,
-      );
-      return trace && encodeLapNpz(trace);
-    },
+    readLap: (driverIndex, lapNumber) =>
+      readFileLap(file, driverIndex, lapNumber),
   };
 }
 
@@ -441,11 +421,10 @@ export async function openLapRecording(
     const index = driver.driver_index;
     const laps = [];
     for (const lap of file.laps(index)) {
-      const stored = storedCoverage(lap);
-      let trace: LapTrace | undefined;
-      if (!stored) {
+      let coverage = storedCoverage(lap);
+      if (!coverage) {
         await yieldWhenBusy();
-        trace = await readFileLap(file, index, lap.lap_number, []);
+        coverage = measureCoverage(lap.getSensor("lap_distance") ?? undefined);
       }
       laps.push({
         lapNumber: lap.lap_number,
@@ -456,7 +435,7 @@ export async function openLapRecording(
         // Null in version 1 files, whose pit flags are unreliable.
         pitInLap: lap.pit_in_lap === true,
         pitOutLap: lap.pit_out_lap === true,
-        coverage: stored ?? measureCoverage(trace?.[LAP_DISTANCE]),
+        coverage,
       });
     }
     parsedDrivers.push({
@@ -471,7 +450,7 @@ export async function openLapRecording(
   let pairing = options.pairing;
   if (file.contents.session_data !== null) {
     try {
-      const embedded = await file.sessionDataText();
+      const embedded = file.sessionDataText();
       if (embedded) {
         pairing = buildRecordingPairing(options.fileName, JSON.parse(embedded));
       }
@@ -548,8 +527,8 @@ export async function openLapRecording(
 
   return {
     manifest,
-    readLap: (driverIndex, lapNumber) =>
-      readFileLap(file, driverIndex, lapNumber, LAP_CHANNELS),
+    readLap: async (driverIndex, lapNumber) =>
+      readFileLap(file, driverIndex, lapNumber),
   };
 }
 
@@ -582,9 +561,27 @@ const LAP_CHANNELS: readonly LapChannel[] = [
   "surface_type.rr",
 ];
 
-/** Decode one lap's traces from the float32 `.npz` bytes the lap analyzer API serves. */
-export function parseLapTrace(bytes: Uint8Array): Promise<LapTrace> {
-  return decodeLapNpz(bytes, LAP_CHANNELS);
+/** One lap's arrays as JSON, as the lap analyzer API serves them: null for a missing sample (NaN). */
+export function stringifyLapTrace(trace: LapTrace): string {
+  return JSON.stringify(
+    Object.fromEntries(
+      Object.entries(trace).flatMap(([key, values]) =>
+        values ? [[key, Array.from(values)]] : [],
+      ),
+    ),
+  );
+}
+
+/** One lap's traces from the lap analyzer API's JSON, null back to NaN. Other keys are skipped. */
+export function parseLapTrace(
+  json: Readonly<Record<string, readonly (number | null)[]>>,
+): LapTrace {
+  return Object.fromEntries(
+    LAP_CHANNELS.flatMap((key) => {
+      const values = json[key];
+      return values ? [[key, Float32Array.from(values, (v) => v ?? NaN)]] : [];
+    }),
+  );
 }
 
 /** Compact per-recording row: each driver's best lap plus any faster partial one. */

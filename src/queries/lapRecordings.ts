@@ -166,21 +166,18 @@ export function lapTraceQueryOptions(
   return queryOptions({
     queryKey: lapRecordingKeys.lap(mode, slug, driverIndex, lapNumber),
     queryFn: async (): Promise<LapTrace> => {
+      let trace: LapTrace | undefined;
       const held = store.get(slug);
       if (held) {
-        const trace = await held.readLap(driverIndex, lapNumber);
-        if (!trace) throw new Error("Lap trace not found");
-        return trace;
-      }
-      let bytes: Uint8Array | undefined;
-      if (mode === "api") {
+        trace = await held.readLap(driverIndex, lapNumber);
+      } else if (mode === "api") {
         const res = await fetch(
           `${API_BASE}/telemetry/${encodeURIComponent(slug)}/${driverIndex}/${lapNumber}`,
         );
-        if (res.ok) bytes = new Uint8Array(await res.arrayBuffer());
+        if (res.ok) trace = parseLapTrace(await res.json());
       }
-      if (!bytes) throw new Error("Lap trace not found");
-      return parseLapTrace(bytes);
+      if (!trace) throw new Error("Lap trace not found");
+      return trace;
     },
     // A recorded lap never changes; decoded arrays are ~300 KB, so let unused
     // ones go after a while instead of pinning every lap ever opened.

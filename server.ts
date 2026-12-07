@@ -356,7 +356,6 @@ async function handleLapRecordingApi(
       lapRecordingIndex,
     );
     if (res.destroyed || res.writableEnded) return;
-    // Lap bytes are an uncompressed .npz, so they are compressed here like the JSON.
     const encoding = selectContentEncoding(req.headers["accept-encoding"]);
     const body =
       encoding === "br"
