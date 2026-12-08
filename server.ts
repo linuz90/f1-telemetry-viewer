@@ -32,11 +32,14 @@ import {
 } from "node:http";
 import { join, extname, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import {
+  brotliCompress,
   brotliCompressSync,
   constants as zlibConstants,
   createBrotliCompress,
   createGzip,
+  gzip,
   gzipSync,
 } from "node:zlib";
 import {
@@ -79,6 +82,8 @@ const BROTLI_OPTIONS = {
   params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 4 },
 };
 const GZIP_OPTIONS = { level: 6 };
+const brotliCompressAsync = promisify(brotliCompress);
+const gzipAsync = promisify(gzip);
 
 function selectContentEncoding(
   header: string | string[] | undefined,
@@ -356,22 +361,19 @@ async function handleLapRecordingApi(
       lapRecordingIndex,
     );
     if (res.destroyed || res.writableEnded) return;
-    // Manifests and lists are JSON worth compressing; lap bytes are already
-    // deflated inside the recording.
-    const encoding =
-      typeof response.body === "string"
-        ? selectContentEncoding(req.headers["accept-encoding"])
-        : undefined;
+    const encoding = selectContentEncoding(req.headers["accept-encoding"]);
+    // On the threadpool: a lap is MBs of JSON, too long to compress on the loop.
     const body =
-      typeof response.body === "string" && encoding === "br"
-        ? brotliCompressSync(response.body, BROTLI_OPTIONS)
-        : typeof response.body === "string" && encoding === "gzip"
-          ? gzipSync(response.body, GZIP_OPTIONS)
+      encoding === "br"
+        ? await brotliCompressAsync(response.body, BROTLI_OPTIONS)
+        : encoding === "gzip"
+          ? await gzipAsync(response.body, GZIP_OPTIONS)
           : response.body;
+    if (res.destroyed || res.writableEnded) return;
     res.writeHead(response.status, {
       "Cache-Control": response.cacheControl,
       "Content-Type": response.contentType,
-      ...(typeof response.body === "string" ? { Vary: "Accept-Encoding" } : {}),
+      Vary: "Accept-Encoding",
       ...(encoding ? { "Content-Encoding": encoding } : {}),
     });
     res.end(body);

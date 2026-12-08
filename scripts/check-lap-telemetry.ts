@@ -29,7 +29,6 @@ import {
   type PreparedLap,
 } from "../src/analysis/lapTelemetryAnalysis.ts";
 import { createLapRecordingIndex } from "../src/plugin/lap-recording-index.ts";
-import { parseLapTrace } from "../src/utils/lapRecording/reader.ts";
 import type { LapRecordingManifest } from "../src/utils/lapRecording/types.ts";
 import { getTrackCorners } from "../src/utils/tracks.ts";
 
@@ -104,16 +103,16 @@ async function main(): Promise<void> {
       for (const recorded of driver.laps) {
         if (!recorded.complete || !recorded.lapTime) continue;
         try {
-          const bytes = await index.lapBytes(
+          const trace = await index.lap(
             manifest.id,
             driver.index,
             recorded.lapNumber,
           );
-          if (!bytes) continue;
+          if (!trace) continue;
           laps.push({
             manifest,
             lap: prepareLap(
-              await parseLapTrace(bytes),
+              trace,
               {
                 key: `${manifest.id}~${driver.index}~${recorded.lapNumber}`,
                 driverName: driver.name,

@@ -1,6 +1,3 @@
-import JSZip from "jszip";
-import type { LapTrace } from "./types";
-
 const NPY_MAGIC = [0x93, 0x4e, 0x55, 0x4d, 0x50, 0x59]; // "\x93NUMPY"
 
 type NpyReader = (view: DataView, offset: number) => number;
@@ -81,35 +78,4 @@ export function readNpy(bytes: Uint8Array): {
     data[i] = reader.read(view, dataStart + i * reader.size);
   }
   return { data, shape };
-}
-
-/** Decode one 1-D `.npy` array, the only shape a lap's channels come in. */
-export function decodeNpy(bytes: Uint8Array): Float32Array {
-  const { data, shape } = readNpy(bytes);
-  if (shape.length !== 1) {
-    throw new Error(`Unsupported .npy array (shape ${shape.join("x")})`);
-  }
-  return data;
-}
-
-/** Decode every array in one lap's `.npz`, or only the requested channels. */
-export async function decodeLapNpz(
-  bytes: Uint8Array,
-  channels?: readonly string[],
-): Promise<LapTrace> {
-  const zip = await JSZip.loadAsync(bytes);
-  const trace: Record<string, Float32Array> = {};
-  const wanted = channels ? new Set(channels) : undefined;
-  const entries: [string, JSZip.JSZipObject][] = [];
-  zip.forEach((path, entry) => {
-    if (entry.dir || !path.endsWith(".npy")) return;
-    const channel = path.slice(0, -4);
-    if (!wanted || wanted.has(channel)) entries.push([channel, entry]);
-  });
-  await Promise.all(
-    entries.map(async ([channel, entry]) => {
-      trace[channel] = decodeNpy(await entry.async("uint8array"));
-    }),
-  );
-  return trace;
 }

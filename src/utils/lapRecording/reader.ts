@@ -1,10 +1,9 @@
+import { open, type Lap as PngtLap, type PngtFile } from "@pits_n_giggles/pngt";
 import JSZip from "jszip";
 import { isRaceSessionType } from "../sessionTypes";
 import { parseFilename, toSlug } from "../parseFilename";
-import { decodeLapNpz } from "./npz";
 import {
   LAP_RECORDING_EXTENSION,
-  LAP_RECORDING_FORMAT_VERSION,
   type LapChannel,
   type LapRecordingManifest,
   type LapRecordingSummary,
@@ -26,11 +25,11 @@ export const COMPLETE_LAP_TOLERANCE_M = 30;
 
 export interface OpenedLapRecording {
   manifest: LapRecordingManifest;
-  /** Raw `.npz` bytes for one lap, or undefined when the recording has no such lap. */
-  readLapBytes(
+  /** One lap's traces, or undefined when the recording has no such lap. */
+  readLap(
     driverIndex: number,
     lapNumber: number,
-  ): Promise<Uint8Array | undefined>;
+  ): Promise<LapTrace | undefined>;
 }
 
 function stripExtension(fileName: string): string {
@@ -174,20 +173,6 @@ export function buildRecordingPairing(
   };
 }
 
-interface RawLap {
-  lap_number?: unknown;
-  lap_time_ms?: unknown;
-  valid?: unknown;
-  tyre_compound?: unknown;
-  tyre_laps?: unknown;
-  pit_in_lap?: unknown;
-  pit_out_lap?: unknown;
-  num_points?: unknown;
-  start_distance_m?: unknown;
-  end_distance_m?: unknown;
-  max_gap_m?: unknown;
-}
-
 interface DistanceCoverage {
   sampleCount: number;
   startDistanceM: number | null;
@@ -195,32 +180,19 @@ interface DistanceCoverage {
   maxGapM: number | null;
 }
 
-const isCoverageValue = (value: unknown): value is number | null =>
-  value === null || (typeof value === "number" && Number.isFinite(value));
-
 /**
  * Coverage Pits n' Giggles measured while writing the lap (laps.json since
  * 5.0.0-beta.3), with its port of `measureCoverage`. Older files lack the
  * keys and are measured from the lap's own distance trace instead, which
- * costs a decode per lap and dominates opening a recording.
+ * costs a decode per lap and dominates opening a recording. The reader
+ * returns a missing key as null, so a lap stored with nothing past the line
+ * is measured too, to the same result.
  */
-function storedCoverage(lap: RawLap): DistanceCoverage | undefined {
-  const {
-    num_points: samples,
-    start_distance_m: start,
-    end_distance_m: end,
-    max_gap_m: gap,
-  } = lap;
-  if (
-    typeof samples !== "number" ||
-    !isCoverageValue(start) ||
-    !isCoverageValue(end) ||
-    !isCoverageValue(gap)
-  ) {
-    return undefined;
-  }
+function storedCoverage(lap: PngtLap): DistanceCoverage | undefined {
+  const { start_distance_m: start, end_distance_m: end, max_gap_m: gap } = lap;
+  if (start === null || end === null || gap === null) return undefined;
   return {
-    sampleCount: samples,
+    sampleCount: lap.num_points,
     startDistanceM: start,
     endDistanceM: end,
     maxGapM: gap,
@@ -320,16 +292,6 @@ export function isEligibleBestLap(
   );
 }
 
-function lapEntryPath(folder: string, lapNumber: number): string {
-  return `drivers/${folder}/lap_${String(lapNumber).padStart(3, "0")}.npz`;
-}
-
-async function readJson<T>(zip: JSZip, path: string): Promise<T> {
-  const entry = zip.file(path);
-  if (!entry) throw new Error(`Recording is missing ${path}`);
-  return JSON.parse(await entry.async("text")) as T;
-}
-
 /**
  * Where an all-in-one save keeps its session JSON. Since 5.0.0-beta.4 Pits n'
  * Giggles can write each session as one `.pngt` with no sidecar `.json`: its
@@ -348,6 +310,10 @@ export function embeddedSessionPath(header: unknown): string | undefined {
     : undefined;
 }
 
+/**
+ * The session entry only, so a lap section the reader rejects cannot hide the
+ * session, as `src/plugin/embedded-session.ts` does on the server.
+ */
 async function openEmbeddedSession(data: Uint8Array | ArrayBuffer | Blob) {
   const zip = await JSZip.loadAsync(data);
   const header = await zip.file("header.json")?.async("text");
@@ -369,54 +335,73 @@ export async function isAllInOneSave(
   return !!(await openEmbeddedSession(data).catch(() => null));
 }
 
-/** An opened `.pngt` that can read single laps. */
-export interface LapArchive {
-  zip: JSZip;
-  /** The all-in-one save's session JSON entry; see `embeddedSessionPath()`. */
-  sessionDataPath?: string;
-  /** Driver index -> folder name under `drivers/`. */
-  folders: Map<number, string>;
-  readLapBytes(
-    driverIndex: number,
-    lapNumber: number,
-  ): Promise<Uint8Array | undefined>;
+/**
+ * The given arrays of one lap of an open file, decoded by @pits_n_giggles/pngt,
+ * or undefined when the file has no such lap.
+ */
+function readFileLap(
+  file: PngtFile,
+  driverIndex: number,
+  lapNumber: number,
+  keys: readonly string[],
+): LapTrace | undefined {
+  if (!file.isLapAvailable(driverIndex, lapNumber)) return undefined;
+  const lap = file.lap(driverIndex, lapNumber);
+  return Object.fromEntries(
+    keys.flatMap((key) => {
+      const values = lap.getSensor(key);
+      return values ? [[key, values]] : [];
+    }),
+  );
 }
 
 /**
- * Open a `.pngt` for lap reads only: header check and folder map, no manifest
- * scan. Serving one lap does not need every other lap's distance trace.
+ * A function to await between steps of synchronous work: it returns to the
+ * event loop once `budgetMs` has passed since it last did, else at once.
+ */
+function eventLoopYielder(budgetMs = 16): () => Promise<void> {
+  let since = performance.now();
+  return async () => {
+    if (performance.now() - since < budgetMs) return;
+    await nextTask();
+    since = performance.now();
+  };
+}
+
+/** Resolves on the next task, with no timer: setTimeout(0) waits ~15 ms on Windows. */
+function nextTask(): Promise<void> {
+  if (typeof setImmediate === "function") {
+    return new Promise((resolve) => setImmediate(resolve));
+  }
+  const { port1, port2 } = new MessageChannel();
+  return new Promise((resolve) => {
+    port1.onmessage = () => {
+      port1.close();
+      resolve();
+    };
+    port2.postMessage(null);
+  });
+}
+
+/** An opened `.pngt` that can read single laps. */
+export interface LapArchive {
+  /** Every array of one lap, or undefined when the recording has no such lap. */
+  readLap(driverIndex: number, lapNumber: number): LapTrace | undefined;
+}
+
+/**
+ * Open a `.pngt` for lap reads only: header and metadata, no manifest scan.
+ * Serving one lap does not need every other lap's distance trace.
  */
 export async function openLapArchive(
   data: Uint8Array | ArrayBuffer | Blob,
 ): Promise<LapArchive> {
-  const zip = await JSZip.loadAsync(data);
-  const header = await readJson<{ format?: unknown; version?: unknown }>(
-    zip,
-    "header.json",
-  );
-  const sessionDataPath = embeddedSessionPath(header);
-  if (
-    header.format !== "pngt" ||
-    header.version !== LAP_RECORDING_FORMAT_VERSION
-  ) {
-    throw new Error(
-      `Unsupported lap recording format ${String(header.format)} v${String(header.version)}; this viewer reads pngt v${LAP_RECORDING_FORMAT_VERSION}`,
-    );
-  }
-  const folders = new Map<number, string>();
-  zip.forEach((path) => {
-    const match = path.match(/^drivers\/(\d+)\/laps\.json$/);
-    if (match) folders.set(Number(match[1]), match[1]);
-  });
+  const file = await open(data);
+  // The API serves every sensor, as Pits n' Giggles' does, not only the viewer's channels.
+  const keys = ["lap_distance", "lap_time_ms", ...Object.keys(file.sensors)];
   return {
-    zip,
-    sessionDataPath,
-    folders,
-    async readLapBytes(driverIndex, lapNumber) {
-      const folder = folders.get(driverIndex);
-      const entry = folder ? zip.file(lapEntryPath(folder, lapNumber)) : null;
-      return entry ? entry.async("uint8array") : undefined;
-    },
+    readLap: (driverIndex, lapNumber) =>
+      readFileLap(file, driverIndex, lapNumber, keys),
   };
 }
 
@@ -426,7 +411,7 @@ export async function openLapArchive(
  * the manifest, completeness rules, pairing, or anything else a manifest is
  * computed from changes.
  */
-export const LAP_MANIFEST_CACHE_VERSION = 2;
+export const LAP_MANIFEST_CACHE_VERSION = 3;
 
 /**
  * Open a `.pngt` and build its manifest: session metadata, drivers, and every
@@ -438,86 +423,45 @@ export async function openLapRecording(
   data: Uint8Array | ArrayBuffer | Blob,
   options: { fileName: string; pairing?: RecordingPairing },
 ): Promise<OpenedLapRecording> {
-  const archive = await openLapArchive(data);
-  const { zip, folders } = archive;
+  const file = await open(data, { name: options.fileName });
+  const session = file.session;
 
-  const sessionText = await zip.file("session.json")?.async("text");
-  if (!sessionText) throw new Error("Recording is missing session.json");
-  const session = JSON.parse(sessionText) as {
-    session_type?: unknown;
-    session_name?: unknown;
-    app_version?: unknown;
-    game_year?: unknown;
-    formula?: unknown;
-    timestamp?: unknown;
-    track?: { name?: unknown };
-  };
-  // JSON.parse would round the 64-bit UID, so lift it from the raw text.
-  const sessionUid = sessionText.match(/"session_uid"\s*:\s*"?(\d+)/)?.[1];
-  const { drivers: rawDrivers = [] } = await readJson<{
-    drivers?: {
-      driver_index?: unknown;
-      name?: unknown;
-      team?: unknown;
-      car_number?: unknown;
-    }[];
-  }>(zip, "drivers.json");
-
-  const parsedDrivers = await Promise.all(
-    rawDrivers.map(async (raw) => {
-      const index = Number(raw.driver_index);
-      const folder = folders.get(index);
-      if (!Number.isInteger(index) || !folder) return null;
-      const { laps: rawLaps = [] } = await readJson<{ laps?: RawLap[] }>(
-        zip,
-        `drivers/${folder}/laps.json`,
-      );
-      const laps = await Promise.all(
-        rawLaps.map(async (lap) => {
-          const lapNumber = Number(lap.lap_number);
-          const entry = Number.isInteger(lapNumber)
-            ? zip.file(lapEntryPath(folder, lapNumber))
-            : null;
-          const stored = entry ? storedCoverage(lap) : undefined;
-          const trace =
-            entry && !stored
-              ? await decodeLapNpz(await entry.async("uint8array"), [
-                  "lap_distance",
-                ])
-              : undefined;
-          const lapTimeMs = finitePositive(lap.lap_time_ms) ?? null;
-          return {
-            lapNumber,
-            lapTime: lapTimeMs,
-            // Beta files write `valid` as 1 / false.
-            valid: lap.valid === true || lap.valid === 1,
-            tyreCompound:
-              typeof lap.tyre_compound === "string"
-                ? lap.tyre_compound
-                : undefined,
-            tyreLaps:
-              typeof lap.tyre_laps === "number" ? lap.tyre_laps : undefined,
-            pitInLap: lap.pit_in_lap === true,
-            pitOutLap: lap.pit_out_lap === true,
-            coverage: stored ?? measureCoverage(trace?.lap_distance),
-          };
-        }),
-      );
-      return {
-        index,
-        name: typeof raw.name === "string" ? raw.name : `Car ${index}`,
-        team: typeof raw.team === "string" ? raw.team : undefined,
-        carNumber:
-          typeof raw.car_number === "number" ? raw.car_number : undefined,
-        laps: laps.filter((lap) => Number.isInteger(lap.lapNumber)),
-      };
-    }),
-  );
+  // Decoding is synchronous, and a pre-beta.3 file decodes every lap here.
+  const yieldWhenBusy = eventLoopYielder();
+  const parsedDrivers = [];
+  for (const driver of file.drivers) {
+    const index = driver.driver_index;
+    const laps = [];
+    for (const lap of file.laps(index)) {
+      let coverage = storedCoverage(lap);
+      if (!coverage) {
+        await yieldWhenBusy();
+        coverage = measureCoverage(lap.getSensor("lap_distance") ?? undefined);
+      }
+      laps.push({
+        lapNumber: lap.lap_number,
+        lapTime: finitePositive(lap.lap_time_ms) ?? null,
+        valid: lap.valid,
+        tyreCompound: lap.tyre_compound,
+        tyreLaps: lap.tyre_laps,
+        pitInLap: lap.pit_in_lap === true,
+        pitOutLap: lap.pit_out_lap === true,
+        coverage,
+      });
+    }
+    parsedDrivers.push({
+      index,
+      name: driver.name,
+      team: driver.team,
+      carNumber: driver.car_number,
+      laps,
+    });
+  }
 
   let pairing = options.pairing;
-  if (archive.sessionDataPath) {
+  if (file.contents.session_data !== null) {
     try {
-      const embedded = await zip.file(archive.sessionDataPath)?.async("text");
+      const embedded = file.sessionDataText();
       if (embedded) {
         pairing = buildRecordingPairing(options.fileName, JSON.parse(embedded));
       }
@@ -529,7 +473,7 @@ export async function openLapRecording(
   const recordedLength = Math.max(
     0,
     ...parsedDrivers.flatMap((driver) =>
-      (driver?.laps ?? [])
+      driver.laps
         .filter((lap) => lap.lapTime)
         .map((lap) => lap.coverage.endDistanceM ?? 0),
     ),
@@ -537,7 +481,8 @@ export async function openLapRecording(
   const trackLengthM = pairing?.trackLengthM ?? recordedLength;
 
   const drivers: RecordedDriver[] = parsedDrivers
-    .filter((driver): driver is NonNullable<typeof driver> => driver !== null)
+    // A driver with no laps to draw (restricted, or no lap files) has nothing to pick.
+    .filter((driver) => driver.laps.length > 0)
     .map((driver) => ({
       index: driver.index,
       name: driver.name,
@@ -567,30 +512,20 @@ export async function openLapRecording(
   // A shared file is often renamed ("... (1).pngt"); its session start,
   // local time with an offset, then stands in for the filename's.
   const localStart = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/;
-  const stamped =
-    typeof session.timestamp === "string" ? session.timestamp.slice(0, 19) : "";
+  const stamped = session.timestamp.slice(0, 19);
   const date =
     localStart.test(parsedName.date) || !localStart.test(stamped)
       ? parsedName.date
       : stamped;
-  const sessionType =
-    typeof session.session_type === "string"
-      ? session.session_type
-      : parsedName.sessionType;
   const manifest: LapRecordingManifest = {
     id: lapRecordingSlug(options.fileName),
     fileName: `${stripExtension(options.fileName)}${LAP_RECORDING_EXTENSION}`,
-    sessionUid,
-    type: sessionType,
-    trackName:
-      typeof session.track?.name === "string"
-        ? session.track.name
-        : parsedName.track,
-    formula: typeof session.formula === "string" ? session.formula : undefined,
-    gameYear:
-      typeof session.game_year === "number" ? session.game_year : undefined,
-    appVersion:
-      typeof session.app_version === "string" ? session.app_version : undefined,
+    sessionUid: session.session_uid,
+    type: session.session_type,
+    trackName: session.track.name,
+    formula: session.formula,
+    gameYear: session.game_year,
+    appVersion: session.app_version,
     date,
     trackLengthM,
     sessionSlug: pairing?.sessionSlug,
@@ -601,7 +536,11 @@ export async function openLapRecording(
     drivers,
   };
 
-  return { manifest, readLapBytes: archive.readLapBytes };
+  return {
+    manifest,
+    readLap: async (driverIndex, lapNumber) =>
+      readFileLap(file, driverIndex, lapNumber, LAP_CHANNELS),
+  };
 }
 
 /**
@@ -633,9 +572,27 @@ const LAP_CHANNELS: readonly LapChannel[] = [
   "surface_type.rr",
 ];
 
-/** Decode one lap's traces from the bytes served by the API or held in memory. */
-export function parseLapTrace(bytes: Uint8Array): Promise<LapTrace> {
-  return decodeLapNpz(bytes, LAP_CHANNELS);
+/** One lap's arrays as JSON, as the lap analyzer API serves them: null for a missing sample (NaN). */
+export function stringifyLapTrace(trace: LapTrace): string {
+  return JSON.stringify(
+    Object.fromEntries(
+      Object.entries(trace).flatMap(([key, values]) =>
+        values ? [[key, Array.from(values)]] : [],
+      ),
+    ),
+  );
+}
+
+/** One lap's traces from the lap analyzer API's JSON, null back to NaN. Other keys are skipped. */
+export function parseLapTrace(
+  json: Readonly<Record<string, readonly (number | null)[]>>,
+): LapTrace {
+  return Object.fromEntries(
+    LAP_CHANNELS.flatMap((key) => {
+      const values = json[key];
+      return values ? [[key, Float32Array.from(values, (v) => v ?? NaN)]] : [];
+    }),
+  );
 }
 
 /** Compact per-recording row: each driver's best lap plus any faster partial one. */

@@ -57,7 +57,6 @@ export interface FixtureDriver {
 export async function buildPngt(options: {
   sessionType?: string;
   track?: string;
-  version?: number;
   sessionUid?: string;
   /** Session start as exported, local time with its offset. */
   timestamp?: string;
@@ -70,7 +69,7 @@ export async function buildPngt(options: {
     "header.json",
     JSON.stringify({
       format: "pngt",
-      version: options.version ?? 1,
+      version: 1,
       ...(options.sessionData && {
         contents: {
           lap_telemetry: {
@@ -92,9 +91,27 @@ export async function buildPngt(options: {
   // Written by hand so the 64-bit UID stays an unquoted integer, as exported.
   zip.file(
     "session.json",
-    `{"session_uid": ${options.sessionUid ?? "6148745969696205249"}, "session_type": ${JSON.stringify(options.sessionType ?? "Short Qualifying")}, "app_version": "5.0.0-beta.1", "game_year": 25, "formula": "F1 26",${options.timestamp ? ` "timestamp": ${JSON.stringify(options.timestamp)},` : ""} "track": {"id": 0, "name": ${JSON.stringify(options.track ?? "Melbourne")}}}`,
+    `{"session_uid": ${options.sessionUid ?? "6148745969696205249"}, "session_name": "Fixture", "session_type": ${JSON.stringify(options.sessionType ?? "Short Qualifying")}, "app_version": "5.0.0-beta.1", "game_year": 25, "formula": "F1 26", "game_version": "1.0", "timestamp": ${JSON.stringify(options.timestamp ?? "2026-10-05T20:49:14.000000+00:00")}, "track": {"id": 0, "name": ${JSON.stringify(options.track ?? "Melbourne")}}, "laps": {"count": 0, "session_best": null}}`,
   );
-  zip.file("manifest.json", JSON.stringify({ sensors: {} }));
+  // Every array a lap holds needs a manifest entry, apart from the two every lap has.
+  const sensorKeys = new Set(
+    options.drivers.flatMap((driver) =>
+      driver.laps.flatMap((lap) => Object.keys(lap.channels)),
+    ),
+  );
+  sensorKeys.delete("lap_distance");
+  sensorKeys.delete("lap_time_ms");
+  zip.file(
+    "manifest.json",
+    JSON.stringify({
+      sensors: Object.fromEntries(
+        [...sensorKeys].map((key) => [
+          key,
+          { label: key, unit: "", type: "continuous" },
+        ]),
+      ),
+    }),
+  );
   zip.file(
     "drivers.json",
     JSON.stringify({

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import JSZip from "jszip";
 import {
   chmod,
   mkdir,
@@ -16,11 +17,14 @@ import {
 } from "../src/plugin/lap-recording-index";
 import {
   buildRecordingPairing,
+  isAllInOneSave,
   judgeLapCoverage,
   openLapRecording,
   parseLapTrace,
+  readEmbeddedSession,
   recordingPairKey,
   resolvePairKey,
+  stringifyLapTrace,
 } from "../src/utils/lapRecording/reader";
 import type {
   LapRecordingManifest,
@@ -102,6 +106,9 @@ test("coverage the exporter stored in laps.json stands in for decoding the trace
   // The stored values disagree with the trace on purpose: only a reader that
   // skips the decode judges lap 1 complete.
   const midLapTrace = withDistance(range(2000, TRACK_LENGTH - 1, 2));
+  // Stored with nothing past the line reads like a missing key, so it is
+  // measured, to the same verdict.
+  const beforeLineTrace = withDistance(range(-100, -10, 10));
   const bytes = await buildPngt({
     drivers: [
       {
@@ -117,7 +124,7 @@ test("coverage the exporter stored in laps.json stands in for decoding the trace
           {
             lapNumber: 2,
             lapTimeMs: fullLap.lapTimeMs,
-            channels: midLapTrace,
+            channels: beforeLineTrace,
             stored: { startM: null, endM: null, maxGapM: null },
           },
           // A pre-beta.3 lap in the same file is still measured from its trace.
@@ -253,7 +260,7 @@ test("a session JSON that could not be read is paired once it can, across restar
   assert.equal((await open().list())[0].playerIndex, 0);
 });
 
-test("recordings keep the 64-bit session UID and reject unknown format versions", async () => {
+test("recordings keep the 64-bit session UID", async () => {
   const drivers = [{ index: 0, name: "OCON", laps: [] }];
   const { manifest } = await openLapRecording(
     await buildPngt({ sessionUid: "14519567076918017992", drivers }),
@@ -261,12 +268,14 @@ test("recordings keep the 64-bit session UID and reject unknown format versions"
   );
   assert.equal(manifest.sessionUid, "14519567076918017992");
   assert.equal(manifest.id, "race-melbourne-2026-10-05-17-00-04");
+});
 
-  await assert.rejects(
-    openLapRecording(await buildPngt({ version: 2, drivers }), {
-      fileName: "x.pngt",
-    }),
-    /Unsupported lap recording format pngt v2/,
+test("a missing sample is sent as null and read back as NaN", () => {
+  const json = stringifyLapTrace({ speed: Float32Array.of(287, NaN, 0.1) });
+  assert.equal(json, `{"speed":[287,null,${Math.fround(0.1)}]}`);
+  assert.deepEqual(
+    [...parseLapTrace(JSON.parse(json)).speed!],
+    [287, NaN, Math.fround(0.1)],
   );
 });
 
@@ -480,7 +489,42 @@ test("an all-in-one save pairs its laps with its own session, and a dropped one 
   assert.equal(lapOnly.sessions.length, 0);
 });
 
+test("an all-in-one save whose laps the reader rejects still opens its session", async () => {
+  const stem = "Short_Qualifying_Zandvoort_2026_02_07_11_33_48";
+  const sessionText = await readFile(
+    new URL(
+      "./fixtures/session-index/short-qualifying-zandvoort-2026-02-07-11-33-48.json",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  const zip = await JSZip.loadAsync(
+    await buildPngt({
+      sessionData: { path: `session_data/${stem}.json`, text: sessionText },
+      drivers: [],
+    }),
+  );
+  // A format version this reader doesn't know, as a newer Pits n' Giggles might write.
+  const header = JSON.parse(await zip.file("header.json")!.async("text"));
+  zip.file("header.json", JSON.stringify({ ...header, version: 99 }));
+  const bytes = await zip.generateAsync({ type: "uint8array" });
+  await assert.rejects(openLapRecording(bytes, { fileName: `${stem}.pngt` }));
+
+  assert.equal(await isAllInOneSave(bytes), true);
+  assert.equal(await readEmbeddedSession(bytes), sessionText);
+  const dropped = await loadEmbeddedSessions(
+    [{ fileName: `${stem}.pngt`, data: bytes }],
+    new Set(),
+  );
+  assert.equal(dropped.sessions.length, 1);
+});
+
 test("the API lists, describes and serves recorded laps from a telemetry folder", async (t) => {
+  // A sensor the viewer doesn't draw is still served, as Pits n' Giggles' API does.
+  const channels: Record<string, number[]> = {
+    ...fullLap.channels,
+    fuel_in_tank: Array.from(fullLap.channels.lap_distance, (_, i) => i / 8),
+  };
   const root = await mkdtemp(path.join(tmpdir(), "lap-recording-index-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const day = path.join(root, "2026_10_05");
@@ -502,7 +546,7 @@ test("the API lists, describes and serves recorded laps from a telemetry folder"
             {
               lapNumber: 1,
               lapTimeMs: fullLap.lapTimeMs + 500,
-              channels: fullLap.channels,
+              channels,
             },
           ],
         },
@@ -513,7 +557,7 @@ test("the API lists, describes and serves recorded laps from a telemetry folder"
             {
               lapNumber: 1,
               lapTimeMs: fullLap.lapTimeMs,
-              channels: fullLap.channels,
+              channels,
             },
           ],
         },
@@ -571,12 +615,16 @@ test("the API lists, describes and serves recorded laps from a telemetry folder"
     `/lap-analyzer/api/v1/telemetry/${summary.id}/21/1`,
     index,
   );
-  assert.equal(lap.contentType, "application/octet-stream");
-  const trace = await parseLapTrace(lap.body as Uint8Array);
-  assert.equal(
-    trace.lap_distance?.length,
-    fullLap.channels.lap_distance.length,
-  );
+  assert.equal(lap.contentType, "application/json");
+  const served = JSON.parse(lap.body) as Record<string, number[]>;
+  assert.deepEqual(Object.keys(served).sort(), Object.keys(channels).sort());
+  for (const [channel, values] of Object.entries(channels)) {
+    assert.deepEqual(served[channel], [...Float32Array.from(values)], channel);
+  }
+  // The viewer keeps the channels it draws.
+  const trace = parseLapTrace(served);
+  assert.equal(trace.fuel_in_tank, undefined);
+  assert.deepEqual([...trace.speed!], [...Float32Array.from(channels.speed)]);
 
   for (const missing of [
     `/lap-analyzer/api/v1/telemetry/${summary.id}/21/9`,
