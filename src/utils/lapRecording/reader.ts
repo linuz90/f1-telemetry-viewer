@@ -327,8 +327,8 @@ export async function isAllInOneSave(
 }
 
 /**
- * One lap of an open file, decoded by @pits_n_giggles/pngt (versions 1 and 2),
- * or undefined when the file has no such lap.
+ * One lap of an open file, decoded by @pits_n_giggles/pngt, or undefined
+ * when the file has no such lap.
  */
 function readFileLap(
   file: PngtFile,
@@ -432,7 +432,6 @@ export async function openLapRecording(
         valid: lap.valid,
         tyreCompound: lap.tyre_compound,
         tyreLaps: lap.tyre_laps,
-        // Null in version 1 files, whose pit flags are unreliable.
         pitInLap: lap.pit_in_lap === true,
         pitOutLap: lap.pit_out_lap === true,
         coverage,

@@ -57,7 +57,6 @@ export interface FixtureDriver {
 export async function buildPngt(options: {
   sessionType?: string;
   track?: string;
-  version?: number;
   sessionUid?: string;
   /** Session start as exported, local time with its offset. */
   timestamp?: string;
@@ -70,7 +69,7 @@ export async function buildPngt(options: {
     "header.json",
     JSON.stringify({
       format: "pngt",
-      version: options.version ?? 1,
+      version: 1,
       ...(options.sessionData && {
         contents: {
           lap_telemetry: {

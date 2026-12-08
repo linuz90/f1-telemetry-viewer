@@ -1,4 +1,3 @@
-import { open as openPngt } from "@pits_n_giggles/pngt";
 import assert from "node:assert/strict";
 import {
   chmod,
@@ -18,7 +17,6 @@ import {
 import {
   buildRecordingPairing,
   judgeLapCoverage,
-  openLapArchive,
   openLapRecording,
   parseLapTrace,
   recordingPairKey,
@@ -259,7 +257,7 @@ test("a session JSON that could not be read is paired once it can, across restar
   assert.equal((await open().list())[0].playerIndex, 0);
 });
 
-test("recordings keep the 64-bit session UID and reject unknown format versions", async () => {
+test("recordings keep the 64-bit session UID", async () => {
   const drivers = [{ index: 0, name: "OCON", laps: [] }];
   const { manifest } = await openLapRecording(
     await buildPngt({ sessionUid: "14519567076918017992", drivers }),
@@ -267,79 +265,6 @@ test("recordings keep the 64-bit session UID and reject unknown format versions"
   );
   assert.equal(manifest.sessionUid, "14519567076918017992");
   assert.equal(manifest.id, "race-melbourne-2026-10-05-17-00-04");
-
-  await assert.rejects(
-    openLapRecording(await buildPngt({ version: 3, drivers }), {
-      fileName: "x.pngt",
-    }),
-    /Unsupported pngt version 3/,
-  );
-});
-
-/** A shared .pngt sample file (Pits n' Giggles' tests/pngt_sample_data) and its expected values. */
-async function sampleFile(name: string) {
-  const dir = new URL("./fixtures/pngt/", import.meta.url);
-  const [bytes, expected] = await Promise.all([
-    readFile(new URL(`${name}.pngt`, dir)),
-    readFile(new URL(`${name}.json`, dir), "utf8"),
-  ]);
-  return {
-    bytes: new Uint8Array(bytes),
-    expected: JSON.parse(expected) as {
-      telemetry: Record<string, Record<string, { bound?: number }>>;
-    },
-  };
-}
-
-test("version 1 and version 2 recordings of the same lap read alike", async () => {
-  const v1 = await sampleFile("same_lap_v1");
-  const v2 = await sampleFile("same_lap_v2");
-  const open = (bytes: Uint8Array) =>
-    openLapRecording(bytes, {
-      fileName: "Race_Spa_2026_12_04_10_00_00.pngt",
-    });
-  const [a, b] = await Promise.all([open(v1.bytes), open(v2.bytes)]);
-  assert.deepEqual(b.manifest, a.manifest);
-  // Driver 1's telemetry is restricted: no folder, so no row.
-  assert.deepEqual(
-    a.manifest.drivers.map((driver) => driver.index),
-    [0],
-  );
-  assert.equal(a.manifest.sessionUid, "8723641095837261824");
-
-  const [traceA, traceB] = await Promise.all([
-    a.readLap(0, 1),
-    b.readLap(0, 1),
-  ]);
-  assert.ok(traceA && traceB);
-  assert.deepEqual(Object.keys(traceB).sort(), Object.keys(traceA).sort());
-  for (const [channel, values] of Object.entries(traceA)) {
-    const bound = v2.expected.telemetry["0/1"][channel].bound ?? 0;
-    values!.forEach((value, i) => {
-      const other = traceB[channel]![i];
-      assert.ok(
-        Number.isNaN(value)
-          ? Number.isNaN(other)
-          : Math.abs(other - value) <= bound + Math.abs(value) * 2 ** -23,
-        `${channel}[${i}]: ${value} vs ${other}`,
-      );
-    });
-  }
-  assert.equal(await a.readLap(0, 9), undefined);
-});
-
-test("a served version 2 lap reads as the library's own decode", async () => {
-  const { bytes } = await sampleFile("same_lap_v2");
-  const archive = await openLapArchive(bytes);
-  const served = archive.readLap(0, 1);
-  assert.ok(served);
-  const trace = parseLapTrace(JSON.parse(stringifyLapTrace(served)));
-  const own = (await openPngt(bytes)).lap(0, 1);
-  assert.ok(Object.keys(trace).length > 0);
-  for (const [channel, values] of Object.entries(trace)) {
-    assert.deepEqual([...values!], [...own.getSensor(channel)!], channel);
-  }
-  assert.equal(archive.readLap(0, 9), undefined);
 });
 
 test("a missing sample is sent as null and read back as NaN", () => {

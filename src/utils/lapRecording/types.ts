@@ -1,6 +1,6 @@
 /**
- * Shapes for Pits n' Giggles lap recordings (`.pngt`, format versions 1 and 2,
- * read through @pits_n_giggles/pngt in `reader.ts`).
+ * Shapes for Pits n' Giggles lap recordings (`.pngt`, read through
+ * @pits_n_giggles/pngt in `reader.ts`).
  *
  * A recording is a zip beside the session JSON with distance-based traces for
  * every car's laps. Field names are the lap-analyzer API's (`/lap-analyzer/api/v1`),
