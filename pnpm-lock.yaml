@@ -15,7 +15,7 @@ importers:
         specifier: ^5.2.8
         version: 5.2.8
       '@pits_n_giggles/pngt':
-        specifier: ^0.2.1
+        specifier: 0.2.1
         version: 0.2.1
       '@tanstack/react-query':
         specifier: ^5.101.2

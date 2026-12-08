@@ -1,4 +1,5 @@
 import { open, type Lap as PngtLap, type PngtFile } from "@pits_n_giggles/pngt";
+import JSZip from "jszip";
 import { isRaceSessionType } from "../sessionTypes";
 import { parseFilename, toSlug } from "../parseFilename";
 import {
@@ -309,36 +310,45 @@ export function embeddedSessionPath(header: unknown): string | undefined {
     : undefined;
 }
 
+/**
+ * The session entry only, so a lap section the reader rejects cannot hide the
+ * session, as `src/plugin/embedded-session.ts` does on the server.
+ */
+async function openEmbeddedSession(data: Uint8Array | ArrayBuffer | Blob) {
+  const zip = await JSZip.loadAsync(data);
+  const header = await zip.file("header.json")?.async("text");
+  const path = header ? embeddedSessionPath(JSON.parse(header)) : undefined;
+  return path ? zip.file(path) : null;
+}
+
 /** The session JSON text an all-in-one `.pngt` embeds, or undefined for a lap-only one. */
 export async function readEmbeddedSession(
   data: Uint8Array | ArrayBuffer | Blob,
 ): Promise<string | undefined> {
-  return (await open(data)).sessionDataText() ?? undefined;
+  return (await openEmbeddedSession(data))?.async("text");
 }
 
 /** Whether a file is an all-in-one save, without reading its session. */
 export async function isAllInOneSave(
   data: Uint8Array | ArrayBuffer | Blob,
 ): Promise<boolean> {
-  return open(data).then(
-    (file) => file.contents.session_data !== null,
-    () => false,
-  );
+  return !!(await openEmbeddedSession(data).catch(() => null));
 }
 
 /**
- * One lap of an open file, decoded by @pits_n_giggles/pngt, or undefined
- * when the file has no such lap.
+ * The given arrays of one lap of an open file, decoded by @pits_n_giggles/pngt,
+ * or undefined when the file has no such lap.
  */
 function readFileLap(
   file: PngtFile,
   driverIndex: number,
   lapNumber: number,
+  keys: readonly string[],
 ): LapTrace | undefined {
   if (!file.isLapAvailable(driverIndex, lapNumber)) return undefined;
   const lap = file.lap(driverIndex, lapNumber);
   return Object.fromEntries(
-    LAP_CHANNELS.flatMap((key) => {
+    keys.flatMap((key) => {
       const values = lap.getSensor(key);
       return values ? [[key, values]] : [];
     }),
@@ -375,7 +385,7 @@ function nextTask(): Promise<void> {
 
 /** An opened `.pngt` that can read single laps. */
 export interface LapArchive {
-  /** One lap's traces, or undefined when the recording has no such lap. */
+  /** Every array of one lap, or undefined when the recording has no such lap. */
   readLap(driverIndex: number, lapNumber: number): LapTrace | undefined;
 }
 
@@ -387,9 +397,11 @@ export async function openLapArchive(
   data: Uint8Array | ArrayBuffer | Blob,
 ): Promise<LapArchive> {
   const file = await open(data);
+  // The API serves every sensor, as Pits n' Giggles' does, not only the viewer's channels.
+  const keys = ["lap_distance", "lap_time_ms", ...Object.keys(file.sensors)];
   return {
     readLap: (driverIndex, lapNumber) =>
-      readFileLap(file, driverIndex, lapNumber),
+      readFileLap(file, driverIndex, lapNumber, keys),
   };
 }
 
@@ -469,7 +481,7 @@ export async function openLapRecording(
   const trackLengthM = pairing?.trackLengthM ?? recordedLength;
 
   const drivers: RecordedDriver[] = parsedDrivers
-    // A driver with no laps, restricted telemetry included, has nothing to pick.
+    // A driver with no laps to draw (restricted, or no lap files) has nothing to pick.
     .filter((driver) => driver.laps.length > 0)
     .map((driver) => ({
       index: driver.index,
@@ -527,7 +539,7 @@ export async function openLapRecording(
   return {
     manifest,
     readLap: async (driverIndex, lapNumber) =>
-      readFileLap(file, driverIndex, lapNumber),
+      readFileLap(file, driverIndex, lapNumber, LAP_CHANNELS),
   };
 }
 

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import JSZip from "jszip";
 import {
   chmod,
   mkdir,
@@ -16,9 +17,11 @@ import {
 } from "../src/plugin/lap-recording-index";
 import {
   buildRecordingPairing,
+  isAllInOneSave,
   judgeLapCoverage,
   openLapRecording,
   parseLapTrace,
+  readEmbeddedSession,
   recordingPairKey,
   resolvePairKey,
   stringifyLapTrace,
@@ -486,7 +489,42 @@ test("an all-in-one save pairs its laps with its own session, and a dropped one 
   assert.equal(lapOnly.sessions.length, 0);
 });
 
+test("an all-in-one save whose laps the reader rejects still opens its session", async () => {
+  const stem = "Short_Qualifying_Zandvoort_2026_02_07_11_33_48";
+  const sessionText = await readFile(
+    new URL(
+      "./fixtures/session-index/short-qualifying-zandvoort-2026-02-07-11-33-48.json",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  const zip = await JSZip.loadAsync(
+    await buildPngt({
+      sessionData: { path: `session_data/${stem}.json`, text: sessionText },
+      drivers: [],
+    }),
+  );
+  // A format version this reader doesn't know, as a newer Pits n' Giggles might write.
+  const header = JSON.parse(await zip.file("header.json")!.async("text"));
+  zip.file("header.json", JSON.stringify({ ...header, version: 99 }));
+  const bytes = await zip.generateAsync({ type: "uint8array" });
+  await assert.rejects(openLapRecording(bytes, { fileName: `${stem}.pngt` }));
+
+  assert.equal(await isAllInOneSave(bytes), true);
+  assert.equal(await readEmbeddedSession(bytes), sessionText);
+  const dropped = await loadEmbeddedSessions(
+    [{ fileName: `${stem}.pngt`, data: bytes }],
+    new Set(),
+  );
+  assert.equal(dropped.sessions.length, 1);
+});
+
 test("the API lists, describes and serves recorded laps from a telemetry folder", async (t) => {
+  // A sensor the viewer doesn't draw is still served, as Pits n' Giggles' API does.
+  const channels: Record<string, number[]> = {
+    ...fullLap.channels,
+    fuel_in_tank: Array.from(fullLap.channels.lap_distance, (_, i) => i / 8),
+  };
   const root = await mkdtemp(path.join(tmpdir(), "lap-recording-index-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const day = path.join(root, "2026_10_05");
@@ -508,7 +546,7 @@ test("the API lists, describes and serves recorded laps from a telemetry folder"
             {
               lapNumber: 1,
               lapTimeMs: fullLap.lapTimeMs + 500,
-              channels: fullLap.channels,
+              channels,
             },
           ],
         },
@@ -519,7 +557,7 @@ test("the API lists, describes and serves recorded laps from a telemetry folder"
             {
               lapNumber: 1,
               lapTimeMs: fullLap.lapTimeMs,
-              channels: fullLap.channels,
+              channels,
             },
           ],
         },
@@ -578,14 +616,15 @@ test("the API lists, describes and serves recorded laps from a telemetry folder"
     index,
   );
   assert.equal(lap.contentType, "application/json");
-  const trace = parseLapTrace(JSON.parse(lap.body));
-  for (const [channel, values] of Object.entries(fullLap.channels)) {
-    assert.deepEqual(
-      [...trace[channel]!],
-      [...Float32Array.from(values)],
-      channel,
-    );
+  const served = JSON.parse(lap.body) as Record<string, number[]>;
+  assert.deepEqual(Object.keys(served).sort(), Object.keys(channels).sort());
+  for (const [channel, values] of Object.entries(channels)) {
+    assert.deepEqual(served[channel], [...Float32Array.from(values)], channel);
   }
+  // The viewer keeps the channels it draws.
+  const trace = parseLapTrace(served);
+  assert.equal(trace.fuel_in_tank, undefined);
+  assert.deepEqual([...trace.speed!], [...Float32Array.from(channels.speed)]);
 
   for (const missing of [
     `/lap-analyzer/api/v1/telemetry/${summary.id}/21/9`,

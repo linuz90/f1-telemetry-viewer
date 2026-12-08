@@ -32,11 +32,14 @@ import {
 } from "node:http";
 import { join, extname, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import {
+  brotliCompress,
   brotliCompressSync,
   constants as zlibConstants,
   createBrotliCompress,
   createGzip,
+  gzip,
   gzipSync,
 } from "node:zlib";
 import {
@@ -79,6 +82,8 @@ const BROTLI_OPTIONS = {
   params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 4 },
 };
 const GZIP_OPTIONS = { level: 6 };
+const brotliCompressAsync = promisify(brotliCompress);
+const gzipAsync = promisify(gzip);
 
 function selectContentEncoding(
   header: string | string[] | undefined,
@@ -357,12 +362,14 @@ async function handleLapRecordingApi(
     );
     if (res.destroyed || res.writableEnded) return;
     const encoding = selectContentEncoding(req.headers["accept-encoding"]);
+    // On the threadpool: a lap is MBs of JSON, too long to compress on the loop.
     const body =
       encoding === "br"
-        ? brotliCompressSync(response.body, BROTLI_OPTIONS)
+        ? await brotliCompressAsync(response.body, BROTLI_OPTIONS)
         : encoding === "gzip"
-          ? gzipSync(response.body, GZIP_OPTIONS)
+          ? await gzipAsync(response.body, GZIP_OPTIONS)
           : response.body;
+    if (res.destroyed || res.writableEnded) return;
     res.writeHead(response.status, {
       "Cache-Control": response.cacheControl,
       "Content-Type": response.contentType,
