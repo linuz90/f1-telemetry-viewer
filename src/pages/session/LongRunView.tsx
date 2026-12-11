@@ -11,9 +11,11 @@ import {
   type WorthTarget,
 } from "../../analysis/worthALook";
 import {
+  comparisonPaces,
+  leadComparison,
   placeComparisonOnLaps,
+  PROGRESSION_HEADLINE_RUNS,
   progressionHeadline,
-  stintCompareDetail,
   stintDeltaClaim,
   stintHistory,
 } from "../../analysis/stintCompare";
@@ -25,15 +27,13 @@ import {
   driverBestLapTimeMs,
   findFocusedDriver,
 } from "../../utils/stats/drivers";
-import { getTrackDisplayName } from "../../utils/tracks";
 import { msToLapTime } from "../../utils/format";
 import { sessionSaveSlugs } from "../../utils/deduplicateSessions";
 import { LapChart, type LapChartPanel } from "../../components/charts/LapChart";
 import {
-  PROGRESSION_TILES,
   StintCompareLine,
   StintComparePicker,
-  StintProgression,
+  StintVersus,
   stintCompareTooltipRows,
 } from "../../components/session/StintCompare";
 import {
@@ -88,16 +88,16 @@ export function LongRunView({
   );
   const compareLabel = compare ? label(compare) : "";
 
-  // Each stint against the latest earlier run on its tyre; the biggest
-  // change is the headline, the rest are Worth a look.
+  // Each stint against its default run (`defaultCompareStint()`);
+  // `leadComparison()` picks the headline, the rest are Worth a look.
   const labelled = useMemo(
     () => model.defaults.map((c) => ({ comparison: c, label: label(c.b) })),
     [model.defaults, label],
   );
-  const headlineComparison =
-    [...model.defaults]
-      .filter((c) => c.deltaMs != null)
-      .sort((x, y) => Math.abs(y.deltaMs!) - Math.abs(x.deltaMs!))[0] ?? null;
+  const headlineComparison = useMemo(
+    () => leadComparison(model.defaults),
+    [model.defaults],
+  );
   const worth = useMemo(
     () =>
       buildLongRunWorthALook({
@@ -162,22 +162,19 @@ export function LongRunView({
       (progressionHeadline(
         headlineComparison.a,
         headlineHistory
-          .slice(-PROGRESSION_TILES)
+          .slice(-PROGRESSION_HEADLINE_RUNS)
           .map((stint) => ({ stint, label: label(stint) })),
         headlineHistory.length,
       ) ??
         stintDeltaClaim(headlineComparison, label(headlineComparison.b)))) ||
+    // No default to lead with: a picked run speaks, so the headline never
+    // shows a whole-stint pace above cards on the paired laps.
+    (comparison && stintDeltaClaim(comparison, label(comparison.b))) ||
     stints
       .filter((s) => s.averageMs != null)
       .map((s) => `${s.compound} ${msToLapTime(s.averageMs!)}`)
       .join(" · ") ||
     "Not enough clean laps for a pace number.";
-  const headlineDetail = headlineComparison
-    ? stintCompareDetail(headlineComparison)
-    : "";
-  const trackName = getTrackDisplayName(
-    meta?.track ?? String(session["session-info"]["track-id"]),
-  );
   const openTarget = (target: WorthTarget) => {
     if (TABS.some((t) => t.key === target))
       setTab(target as (typeof TABS)[number]["key"]);
@@ -206,6 +203,26 @@ export function LongRunView({
       ],
     };
   };
+  // The page's one pace per stint (`comparisonPaces`): beside a comparison
+  // the flat lines sit on the laps both runs share, at the cards' numbers.
+  const paces = comparison ? comparisonPaces(comparison) : null;
+  const pairedSpan =
+    paces?.a.paired && paces.a.ms != null
+      ? { from: paces.a.laps[0], to: paces.a.laps[paces.a.laps.length - 1] }
+      : null;
+  // The compared stint is drawn on this run's laps, so its line is too.
+  const compareSpan =
+    pairedSpan ??
+    (comparison
+      ? {
+          from: comparison.a.startLap,
+          to: Math.min(
+            laps,
+            comparison.a.startLap +
+              (comparison.b.endLap - comparison.b.startLap),
+          ),
+        }
+      : null);
   // Your laps, with the compared stint on the same tyre age and the running
   // gap to it underneath.
   const lapPanels = (height: number): LapChartPanel[] => [
@@ -221,18 +238,8 @@ export function LongRunView({
                 lapsMs: placed.lapsMs,
                 excluded: placed.excluded,
                 averages:
-                  comparison.b.averageMs != null
-                    ? [
-                        {
-                          from: comparison.a.startLap,
-                          to: Math.min(
-                            laps,
-                            comparison.a.startLap +
-                              (comparison.b.endLap - comparison.b.startLap),
-                          ),
-                          ms: comparison.b.averageMs,
-                        },
-                      ]
+                  paces?.b.ms != null && compareSpan
+                    ? [{ ...compareSpan, ms: paces.b.ms }]
                     : [],
               },
             ]
@@ -244,7 +251,21 @@ export function LongRunView({
           excluded: series.excluded,
           averages: series.stints
             .filter((s) => s.averageMs != null)
-            .map((s) => ({ from: s.from, to: s.to, ms: s.averageMs! })),
+            // Compared with another stint of this run, that stint's one
+            // pace is the paired line above, not a second one on its laps.
+            .filter(
+              (s) =>
+                !(
+                  pairedSpan &&
+                  comparison?.b.slug === comparison?.a.slug &&
+                  s.from === comparison?.b.startLap
+                ),
+            )
+            .map((s) =>
+              s.from === comparison?.a.startLap && pairedSpan
+                ? { ...pairedSpan, ms: paces!.a.ms! }
+                : { from: s.from, to: s.to, ms: s.averageMs! },
+            ),
         },
       ],
     },
@@ -281,27 +302,7 @@ export function LongRunView({
             <p className="max-w-3xl text-lg leading-snug font-medium text-tone-50">
               {headline}
             </p>
-            {headlineDetail && (
-              <p className="mt-1 max-w-3xl text-sm text-tone-400">
-                {headlineDetail}
-              </p>
-            )}
-            <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {stints.map((stint) => (
-                <StintProgression
-                  key={stint.id}
-                  model={model}
-                  stint={stint}
-                  trackName={trackName}
-                />
-              ))}
-            </div>
-            {compareControls && (
-              <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
-                <StintCompareLine model={model} />
-                {compareControls}
-              </div>
-            )}
+            <StintVersus model={model} className="mt-4" />
             <LapChart
               className="mt-4"
               laps={laps}
@@ -312,12 +313,14 @@ export function LongRunView({
               tooltip={tooltip}
             />
             <p className="mt-2 text-xs text-tone-500">
-              Faded dots are left out of the averages: the start, in-laps and
-              pit laps.
+              Faded dots are left out of the pace: the start, in-laps and pit
+              laps.
+              {pairedSpan &&
+                " The flat lines are the two paces, over the laps both ran."}
               {placed &&
                 " The gap adds up lap-for-lap differences on the same tyre age; below the line is time gained."}
               {thin.length > 0 &&
-                ` ${thin.map((s) => `${s.compound}s rest on ${s.cleanLaps} clean lap${s.cleanLaps === 1 ? "" : "s"}`).join(", ")}, so treat that number as rough.`}
+                ` ${thin.map((s) => `${s.compound}s have ${s.cleanLaps} clean lap${s.cleanLaps === 1 ? "" : "s"}`).join(", ")}, too few for a pace.`}
             </p>
           </section>
           <WorthList
@@ -332,7 +335,7 @@ export function LongRunView({
         <>
           <Panel
             title="Lap times"
-            hint="Hover any lap. Faded dots are left out of the averages."
+            hint="Hover any lap. Faded dots are left out of the pace."
             action={compareControls}
           >
             <StintCompareLine model={model} className="mb-3" />

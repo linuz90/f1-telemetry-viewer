@@ -15,6 +15,7 @@ import {
   comparableStints,
   compareStints,
   defaultCompareStint,
+  leadComparison,
   type ComparableStint,
   type StintComparison,
 } from "../analysis/stintCompare";
@@ -43,7 +44,7 @@ export interface StintCompareModel {
   active: ComparableStint | null;
   compare: ComparableStint | null;
   comparison: StintComparison | null;
-  /** Each stint against the latest earlier one on its tyre, when it pairs. */
+  /** Each stint against its `defaultCompareStint()`, when one pairs. */
   defaults: StintComparison[];
   select: (activeId: string, compareId: string | null) => void;
   /** "18:24 run", "Thu 29 Oct race", "L1–9 stint". */
@@ -179,10 +180,8 @@ export function useStintComparison(
     [stints, pool],
   );
 
-  // The page opens on the stint with the biggest change, as the headline does.
-  const opening = [...defaults].sort(
-    (x, y) => Math.abs(y.deltaMs!) - Math.abs(x.deltaMs!),
-  )[0];
+  // The page opens on the stint the headline is about.
+  const opening = leadComparison(defaults);
   const stintParam = Number(params.get(STINT_PARAM));
   const active =
     stints.find((s) => s.startLap === stintParam) ??

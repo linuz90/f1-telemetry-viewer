@@ -14,11 +14,14 @@ import {
   comparableStintPool,
   comparableStints,
   compareStints,
+  comparisonPaces,
   defaultCompareStint,
+  leadComparison,
   describeSetupDifference,
   snapshotSetup,
   stintCandidates,
   stintCompareDetail,
+  stintPace,
   type ComparableStint,
 } from "../src/analysis/stintCompare";
 import { buildLongRunWorthALook } from "../src/analysis/worthALook";
@@ -97,6 +100,8 @@ test("laps pair by tyre age, and the delta is the mean of the pairs", () => {
   assert.equal(c.pairs.at(-1)!.gapMs, -900);
   // The stint averages alone would have called a 0.275 s a lap slower.
   assert.equal(a.averageMs! - b.averageMs!, 275);
+  // The averages shown side by side use the same three laps.
+  assert.deepEqual(c.pairedAverageMs, { a: 90_000, b: 90_300 });
 });
 
 test("a lap only pairs when Race Pace counts it in both stints", () => {
@@ -135,6 +140,8 @@ test("a lighter car is put back on equal fuel, but wear is never corrected", () 
   const c = compareStints(a, b);
   assert.equal(c.deltaMs, 0);
   assert.equal(c.fuelCorrected, true);
+  // The run's average is put on the race car's fuel, so it matches the delta.
+  assert.deepEqual(c.pairedAverageMs, { a: 89_400, b: 89_400 });
   assert.equal(c.pairs[0].lapA, 15);
   assert.equal(c.pairs[0].lapB, 2);
   assert.equal(c.wearPerLapDelta, 1);
@@ -157,6 +164,9 @@ test("too few paired laps give no delta, and the default skips such runs", () =>
     date: "2026-10-30T18:00:00",
   });
   assert.equal(compareStints(current, short).deltaMs, null);
+  // Two clean laps are under the three any pace needs.
+  assert.equal(short.averageMs, null);
+  assert.equal(solid.averageMs, 90_200);
   assert.equal(defaultCompareStint(current, [solid, short])?.slug, "solid");
 });
 
@@ -176,12 +186,16 @@ test("the pool keeps one race length and leaves the session itself out", () => {
   );
 });
 
-test("candidates keep slicks with slicks and wets with wets", () => {
-  const current = stint("now", trace([1, 2, 3], { compound: "Medium" }));
+test("candidates keep slicks with slicks, and only stints that can pair", () => {
+  const laps = [1, 2, 3, 4];
+  const current = stint("now", trace(laps, { compound: "Medium" }));
   const pool = [
-    stint("m", trace([1, 2, 3], { compound: "Medium" })),
-    stint("h", trace([1, 2, 3], { compound: "Hard" })),
-    stint("i", trace([1, 2, 3], { compound: "Inters" })),
+    stint("m", trace(laps, { compound: "Medium" })),
+    stint("h", trace(laps, { compound: "Hard" })),
+    stint("i", trace(laps, { compound: "Inters" })),
+    // A lap-1 crash and a two-lap stint can never pair three laps.
+    stint("crash", trace([1], { compound: "Medium" })),
+    stint("brief", trace([1, 2, 3], { compound: "Medium" })),
   ];
   const candidates = stintCandidates(current, [current], pool);
   assert.deepEqual(
@@ -427,4 +441,87 @@ test("fade words cover stints that got quicker", () => {
     stintCompareDetail(compareStints(a, b)),
     "Same wear, 5.0% a lap. It got 0.30 s a lap quicker, the other got 0.05 s a lap quicker.",
   );
+});
+
+test("the default skips a short run that pairs only a few laps for a fuller one", () => {
+  const laps = (n: number, ms: number) => [95_000, ...Array(n - 1).fill(ms)];
+  const current = stint("now", trace(laps(13, 90_000)), {
+    date: "2026-10-30T21:00:00",
+  });
+  const full = stint("full", trace(laps(13, 89_900)), {
+    date: "2026-10-30T17:00:00",
+  });
+  // The latest earlier run was abandoned after six laps: five pair.
+  const aborted = stint("aborted", trace(laps(6, 90_700)), {
+    date: "2026-10-30T18:00:00",
+  });
+  assert.equal(compareStints(current, aborted).pairs.length, 5);
+  assert.equal(defaultCompareStint(current, [full, aborted])?.slug, "full");
+  // With nothing fuller, the short run still beats no comparison.
+  assert.equal(defaultCompareStint(current, [aborted])?.slug, "aborted");
+});
+
+test("the default meets an opening stint with that race's opening stint", () => {
+  const fuel = (from: number, n: number) =>
+    Array.from({ length: n }, (_, i) => from - i * 2);
+  const current = stint(
+    "now",
+    trace([95_000, ...Array(7).fill(90_000)], { fuelKg: fuel(100, 8) }),
+    { date: "2026-10-30T21:00:00" },
+  );
+  const race = comparableStints({
+    slug: "race",
+    date: "2026-10-30T18:00:00",
+    kind: "race",
+    stintLaps: {
+      raceLaps: 29,
+      stints: [
+        trace([95_000, ...Array(10).fill(90_100)], { fuelKg: fuel(100, 11) }),
+        // The race's last stint on the same tyre ran three laps.
+        trace([95_000, 89_000, 89_000, 89_000], {
+          startLap: 20,
+          fuelKg: fuel(40, 4),
+        }),
+      ],
+    },
+  });
+  assert.equal(defaultCompareStint(current, race)?.startLap, 1);
+});
+
+test("the lead comparison prefers a solid delta over a bigger thin one", () => {
+  const laps = (n: number, ms: number) => [95_000, ...Array(n - 1).fill(ms)];
+  const medium = stint("now", trace(laps(10, 90_000)));
+  const hard = stint("now", trace(laps(10, 90_000), { compound: "Hard" }));
+  const solid = compareStints(medium, stint("m", trace(laps(10, 90_200))));
+  const thin = compareStints(
+    hard,
+    stint("h", trace(laps(4, 91_000), { compound: "Hard" })),
+  );
+  assert.equal(leadComparison([thin, solid]), solid);
+  assert.equal(leadComparison([thin]), thin);
+});
+
+test("a view shows one pace per stint: the shared laps when compared, all its laps alone", () => {
+  // a ran three laps longer, and they were its slowest.
+  const a = stint(
+    "a",
+    trace([95_000, 90_000, 90_000, 90_000, 91_500, 91_500, 91_500]),
+  );
+  const b = stint("b", trace([95_000, 89_700, 89_700, 89_700]));
+  assert.deepEqual(stintPace(a), {
+    ms: 90_750,
+    laps: [2, 3, 4, 5, 6, 7],
+    paired: false,
+    onEqualFuel: false,
+  });
+  const comparison = compareStints(a, b);
+  const paces = comparisonPaces(comparison);
+  // Both sides cover the same laps, so they differ by exactly the delta.
+  assert.deepEqual(paces.a.laps, [2, 3, 4]);
+  assert.deepEqual(paces.b.laps, [2, 3, 4]);
+  assert.equal(paces.a.ms! - paces.b.ms!, comparison.deltaMs);
+  assert.deepEqual(comparison.unpairedLapsA, [5, 6, 7]);
+  // With nothing shared, each side keeps its own pace.
+  const short = stint("short", trace([95_000, 89_000, 89_000]));
+  assert.deepEqual(comparisonPaces(compareStints(a, short)).a, stintPace(a));
 });

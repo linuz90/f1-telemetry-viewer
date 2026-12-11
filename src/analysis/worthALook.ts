@@ -801,7 +801,8 @@ export function buildLongRunWorthALook({
       stint.fadeSPerLap < STINT_FADE_MIN_S_PER_LAP
     )
       continue;
-    // The headline's detail already set this fade against the other run's.
+    // The stint cards under the headline already set this fade beside the
+    // other run's.
     if (headline?.a.id === stint.id && detailNamesFade(headline)) continue;
     items.push({
       id: `fade-${stint.startLap}`,
