@@ -6,6 +6,7 @@ import {
   hasCompleteLapTiming,
   isCompleteValidLap,
 } from "../utils/stats/laps";
+import { meanPaceMs } from "../utils/stats/racePace";
 import {
   getCompletedStints,
   getDriverStints,
@@ -106,10 +107,7 @@ export function buildDriverLapSeries(
       from: stint["start-lap"],
       to: Math.min(stint["end-lap"], laps.length),
       compound,
-      averageMs:
-        times.length >= 2
-          ? times.reduce((a, b) => a + b, 0) / times.length
-          : null,
+      averageMs: meanPaceMs(times),
     };
   });
 

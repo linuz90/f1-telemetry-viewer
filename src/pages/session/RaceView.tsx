@@ -1099,7 +1099,7 @@ export function RaceView({
           )}
           <Panel
             title="Against the field"
-            hint="Each stint against the best on the same compound"
+            hint="Each stint against the quickest driver on the same tyre, over the laps both ran"
           >
             <StintComparisonTable player={focused} allDrivers={drivers} />
           </Panel>

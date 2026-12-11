@@ -25,22 +25,25 @@ function confidenceForSampleCount(
   return "high";
 }
 
+/**
+ * The one pace formula: the arithmetic mean of race-pace lap times, or null
+ * under `MIN_RACE_PACE_SAMPLE_COUNT`. Every pace on screen is this over a
+ * stated set of eligible laps (`getRacePaceLapSamples()`): the whole race, one
+ * compound, one stint, or the laps two runs share.
+ */
+export function meanPaceMs(timesMs: readonly number[]): number | null {
+  if (timesMs.length < MIN_RACE_PACE_SAMPLE_COUNT) return null;
+  return timesMs.reduce((total, ms) => total + ms, 0) / timesMs.length;
+}
+
 export function calculateRacePaceEstimate(
   samples: readonly RacePaceLapSample[],
 ): RacePaceEstimate {
   const sampleCount = samples.length;
   const confidence = confidenceForSampleCount(sampleCount);
 
-  if (confidence == null) {
-    return { timeMs: null, sampleCount, confidence };
-  }
-
-  const totalTimeMs = samples.reduce(
-    (total, sample) => total + sample.timeMs,
-    0,
-  );
   return {
-    timeMs: totalTimeMs / sampleCount,
+    timeMs: meanPaceMs(samples.map((sample) => sample.timeMs)),
     sampleCount,
     confidence,
   };

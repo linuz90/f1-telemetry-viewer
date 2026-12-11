@@ -28,14 +28,12 @@ import {
   getRacePaceRankingSampleThreshold,
   getRacePaceReferenceSampleCount,
   isRacePaceRankEligible,
+  meanPaceMs,
   MIN_RACE_PACE_SAMPLE_COUNT,
+  RACE_PACE_RANKING_REFERENCE_FRACTION,
   type RacePaceConfidence,
 } from "../utils/stats/racePace";
-import {
-  getBestDriverOnCompound,
-  medianPaceInRange,
-  paceDrop,
-} from "../utils/stats/pace";
+import { paceFadeSPerLap } from "../utils/stats/pace";
 import {
   getCompletedStints,
   getDriverStints,
@@ -124,14 +122,19 @@ export interface StintComparisonRow {
   stintNumber: number;
   compound: string;
   playerWearRate: number;
-  playerPace: number;
-  playerDrop: number;
+  /** The race laps the deltas cover: the laps both drivers' Race Pace
+   *  counts beside a rival, the stint's own counted laps without one. */
+  comparedLaps: number[];
+  /** The stint's pace, `meanPaceMs()` of every lap of it Race Pace counts:
+   *  the number the Stints table shows, so the tab has one pace per stint. */
+  playerPaceMs: number | null;
+  /** `paceFadeSPerLap()` of those same laps. */
+  playerFadeSPerLap: number | null;
   bestDriverName?: string;
-  bestLapStart?: number;
-  bestLapEnd?: number;
-  paceDelta: number;
+  /** Player minus rival over `comparedLaps`; null without a rival. */
+  paceDeltaMs: number | null;
+  fadeDeltaS: number | null;
   wearDelta: number;
-  dropDelta: number;
 }
 
 function minPositive(values: Iterable<number>): number {
@@ -606,10 +609,13 @@ export function buildQualifyingTableModel({
 }
 
 /**
- * Compare each player stint against the fastest overlapping same-compound
- * stint from the rest of the field. Overlap matters: comparing a late hard
- * stint against somebody else's opening hard stint would mix fuel load with
- * driver/tyre performance.
+ * Each player stint against the same-compound stint in the rest of the field
+ * that gained the most on it, on the one pace formula (`meanPaceMs()`). The
+ * deltas cover exactly the race laps both drivers' Race Pace counts: sharing
+ * race laps keeps fuel load and track state equal (a late hard stint never
+ * meets somebody else's opening one), and sharing the lap set keeps one
+ * driver's safety car or pit lap out of both averages. The pace and fade
+ * shown beside them are the whole stint's, the Stints table's numbers.
  */
 export function buildStintComparisonRows({
   player,
@@ -618,35 +624,71 @@ export function buildStintComparisonRows({
   player: DriverData;
   allDrivers: readonly DriverData[];
 }): StintComparisonRow[] {
-  const stints = getDriverStints(player);
-  const playerLaps = player["session-history"]["lap-history-data"];
-  const others = allDrivers.filter((driver) => driver.index !== player.index);
   const neutralisedLaps = getNeutralisedLaps(player["per-lap-info"]);
+  const paceLaps = (driver: DriverData) =>
+    new Map(
+      getRacePaceLapSamples(driver).map((sample) => [
+        sample.lapNumber,
+        sample.timeMs,
+      ]),
+    );
+  const playerLaps = paceLaps(player);
+  const others = allDrivers
+    .filter((driver) => driver.index !== player.index)
+    .map((driver) => ({
+      driver,
+      laps: paceLaps(driver),
+      neutralised: getNeutralisedLaps(driver["per-lap-info"]),
+    }));
+  const over = (laps: ReadonlyMap<number, number>, lapNumbers: number[]) =>
+    lapNumbers.map((lap) => ({ lap, ms: laps.get(lap)! }));
 
-  return stints.map((stint, index) => {
+  return getDriverStints(player).map((stint, index) => {
     const compound = stint["tyre-set-data"]["visual-tyre-compound"];
     const playerWearRate = stintWearRate(stint, neutralisedLaps);
-    const best = getBestDriverOnCompound(
-      others,
-      compound,
-      stint["start-lap"],
-      stint["end-lap"],
+    const ownLaps = [...playerLaps.keys()].filter(
+      (lap) => lap >= stint["start-lap"] && lap <= stint["end-lap"],
     );
-    const compareStartLap = best?.lapStart ?? stint["start-lap"];
-    const compareEndLap = best?.lapEnd ?? stint["end-lap"];
-    const playerPace = medianPaceInRange(
-      playerLaps,
-      compareStartLap,
-      compareEndLap,
+
+    const candidates = others.flatMap((other) =>
+      getDriverStints(other.driver).flatMap((rivalStint) => {
+        if (rivalStint["tyre-set-data"]["visual-tyre-compound"] !== compound)
+          return [];
+        const laps = ownLaps.filter(
+          (lap) =>
+            lap >= rivalStint["start-lap"] &&
+            lap <= rivalStint["end-lap"] &&
+            other.laps.has(lap),
+        );
+        const paceMs = meanPaceMs(laps.map((lap) => other.laps.get(lap)!));
+        const ownPaceMs = meanPaceMs(laps.map((lap) => playerLaps.get(lap)!));
+        return paceMs == null || ownPaceMs == null
+          ? []
+          : [{ other, rivalStint, laps, paceMs, gainMs: ownPaceMs - paceMs }];
+      }),
     );
-    const playerDrop = paceDrop(playerLaps, compareStartLap, compareEndLap);
-    const bestPace = best?.paceMs ?? 0;
-    const bestDrop = best
-      ? paceDrop(
-          best.driver["session-history"]["lap-history-data"],
-          best.lapStart,
-          best.lapEnd,
-        )
+    // A rival sharing only a few late laps runs them on less fuel, so the
+    // reference shares at least half the stint's laps, Race Pace's own
+    // ranking floor; only when nobody does is a shorter overlap used.
+    const floor = Math.ceil(
+      ownLaps.length * RACE_PACE_RANKING_REFERENCE_FRACTION,
+    );
+    const solid = candidates.filter((c) => c.laps.length >= floor);
+    // The rival who gained the most on the player over the laps both ran.
+    const best = (solid.length > 0 ? solid : candidates).sort(
+      (x, y) => y.gainMs - x.gainMs,
+    )[0];
+
+    const comparedLaps = best?.laps ?? ownLaps;
+    const stintTimes = over(playerLaps, ownLaps);
+    const sharedFade = best
+      ? paceFadeSPerLap(over(playerLaps, comparedLaps))
+      : null;
+    const rivalFade = best
+      ? paceFadeSPerLap(over(best.other.laps, comparedLaps))
+      : null;
+    const rivalWearRate = best
+      ? stintWearRate(best.rivalStint, best.other.neutralised)
       : 0;
 
     return {
@@ -654,17 +696,17 @@ export function buildStintComparisonRows({
       stintNumber: index + 1,
       compound,
       playerWearRate,
-      playerPace,
-      playerDrop,
-      bestDriverName: best?.driver["driver-name"],
-      bestLapStart: best?.lapStart,
-      bestLapEnd: best?.lapEnd,
+      comparedLaps,
+      playerPaceMs: meanPaceMs(stintTimes.map((lap) => lap.ms)),
+      playerFadeSPerLap: paceFadeSPerLap(stintTimes),
+      bestDriverName: best?.other.driver["driver-name"],
+      paceDeltaMs: best ? best.gainMs : null,
+      fadeDeltaS:
+        sharedFade != null && rivalFade != null ? sharedFade - rivalFade : null,
       wearDelta:
-        best && playerWearRate > 0 && best.wearRate > 0
-          ? playerWearRate - best.wearRate
+        playerWearRate > 0 && rivalWearRate > 0
+          ? playerWearRate - rivalWearRate
           : 0,
-      paceDelta: playerPace > 0 && bestPace > 0 ? playerPace - bestPace : 0,
-      dropDelta: playerDrop !== 0 && bestDrop !== 0 ? playerDrop - bestDrop : 0,
     };
   });
 }

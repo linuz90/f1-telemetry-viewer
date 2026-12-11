@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   buildRaceDriverStats,
+  buildStintComparisonRows,
   listRacePaceCompounds,
 } from "../src/analysis/resultsAnalysis";
 import type { SessionSpeedAnalysis } from "../src/analysis/speedAnalysis";
@@ -122,4 +123,49 @@ test("a late stop's out-lap is not a best lap on the new compound", () => {
   const hard = buildRaceDriverStats(lateStop, noSpeed, "Hard");
   assert.equal(hard.get(0)?.bestLap, 93_000);
   assert.equal(hard.get(1)?.bestLap, 0);
+});
+
+test("a stint keeps its own pace and meets the field over the laps both drivers ran", () => {
+  // The player fades 0.1 s a lap from lap 3, after a slow lap 2 that only
+  // the whole stint counts.
+  const player = driver(0, [
+    {
+      compound: "Medium",
+      timesMs: Array.from(
+        { length: 10 },
+        (_, i) => 92_000 + i * 100 + (i === 0 ? 500 : 0),
+      ),
+    },
+  ]);
+  // Stops early for Mediums and shares laps 6-11 once the pit laps are out.
+  const steady = driver(1, [
+    { compound: "Soft", timesMs: Array(2).fill(91_000) },
+    { compound: "Medium", timesMs: Array(8).fill(92_250) },
+  ]);
+  // Fits Mediums late and flies on three light-fuel laps (9-11): under half
+  // the stint's laps, so not the reference while someone shares more.
+  const late = driver(2, [
+    { compound: "Soft", timesMs: Array(5).fill(91_000) },
+    { compound: "Medium", timesMs: Array(5).fill(90_000) },
+  ]);
+  const [row] = buildStintComparisonRows({
+    player,
+    allDrivers: [player, steady, late],
+  });
+  assert.equal(row.bestDriverName, "Driver 1");
+  assert.deepEqual(row.comparedLaps, [6, 7, 8, 9, 10, 11]);
+  // The pace and fade are the whole stint's, laps 2-11, as the Stints table
+  // has it: the slow lap 2 lifts the mean and flattens the trend.
+  assert.equal(row.playerPaceMs, 92_500);
+  assert.ok(Math.abs(row.playerFadeSPerLap! - 0.8 / 11) < 1e-9);
+  // The deltas cover the six shared laps: 92.65 s against 92.25 s, and a
+  // 0.1 s a lap fade against none.
+  assert.equal(row.paceDeltaMs, 400);
+  assert.ok(Math.abs(row.fadeDeltaS! - 0.1) < 1e-9);
+
+  // Alone on the compound, a stint keeps its own pace and no delta.
+  const [alone] = buildStintComparisonRows({ player, allDrivers: [player] });
+  assert.equal(alone.playerPaceMs, 92_500);
+  assert.equal(alone.paceDeltaMs, null);
+  assert.equal(alone.bestDriverName, undefined);
 });
