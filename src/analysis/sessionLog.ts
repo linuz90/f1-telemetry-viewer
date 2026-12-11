@@ -1,4 +1,5 @@
 import type { SessionSummary } from "../types/telemetry";
+import { meanPaceMs } from "../utils/stats/racePace";
 import { getTrackId } from "../utils/tracks";
 import { summaryKind, type SessionKind } from "./sessionKind";
 
@@ -45,6 +46,8 @@ export interface SessionLogGroup {
   counts: Record<SessionKind, number>;
   /** Best lap per kind, for the folded summary line. */
   bestMs: Partial<Record<SessionKind, number>>;
+  /** Quickest long-run pace (`sessionPaceMs()`), beside its best lap. */
+  longRunPaceMs?: number;
 }
 
 export function sessionDayKey(session: SessionSummary): string {
@@ -55,6 +58,21 @@ export function sessionDayKey(session: SessionSummary): string {
 export function sessionBestLapMs(session: SessionSummary): number | undefined {
   const ms = session.bestLapTimeMs ?? session.playerRaceResult?.bestLapTimeMs;
   return ms && ms > 0 ? ms : undefined;
+}
+
+/**
+ * A run's pace: `meanPaceMs()` over every lap Race Pace counts, all its
+ * stints together. A long run is judged on it more than on its best lap, so
+ * the log shows both. Summaries without `stintLaps` (Pits n' Giggles' own)
+ * have none.
+ */
+export function sessionPaceMs(session: SessionSummary): number | undefined {
+  const times = (session.stintLaps?.stints ?? []).flatMap((stint) =>
+    stint.lapMs.filter(
+      (ms, age): ms is number => ms != null && stint.counted[age],
+    ),
+  );
+  return meanPaceMs(times) ?? undefined;
 }
 
 function offlineLabel(sessions: SessionSummary[]): string {
@@ -115,6 +133,10 @@ export function buildSessionLog(sessions: SessionSummary[]): SessionLogDay[] {
     const best = sessionBestLapMs(session);
     if (best && (group.bestMs[kind] == null || best < group.bestMs[kind]!)) {
       group.bestMs[kind] = best;
+    }
+    const pace = kind === "long-run" ? sessionPaceMs(session) : undefined;
+    if (pace && (group.longRunPaceMs == null || pace < group.longRunPaceMs)) {
+      group.longRunPaceMs = pace;
     }
     if (session.isOnline === true) {
       group.driverCount = Math.max(

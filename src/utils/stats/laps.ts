@@ -39,26 +39,6 @@ export function getValidLaps(
   return laps.filter(isCompleteValidLap);
 }
 
-export function medianLapTimeMs(laps: LapHistoryEntry[]): number {
-  return median(getValidLaps(laps).map((l) => l["lap-time-in-ms"])) ?? 0;
-}
-
-/**
- * Filter outlier laps from a subset using median-based filtering.
- * Any lap > 1.2× the median is excluded. Used for stint-level analysis
- * (e.g. avgPaceInRange, paceDrop, compound comparisons) where we operate
- * on a narrow range of laps and don't have full SC/pit context.
- */
-export function filterOutlierLaps(laps: LapHistoryEntry[]): LapHistoryEntry[] {
-  const valid = getValidLaps(laps);
-  if (valid.length < 3) return valid;
-  const times = valid.map((l) => l["lap-time-in-ms"]);
-  const baseline = median(times);
-  if (baseline == null) return valid;
-  const threshold = baseline * 1.2;
-  return valid.filter((l) => l["lap-time-in-ms"] <= threshold);
-}
-
 /**
  * Get pit in/out lap numbers from a driver's tyre stint history.
  * The last lap of each stint (except the final one) is the pit-in lap,

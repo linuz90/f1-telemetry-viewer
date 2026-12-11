@@ -185,3 +185,23 @@ export function getSessionIcon(type: string): string {
       return "\u{1F3C1}"; // 🏁
   }
 }
+
+/** The laps a pace covers: "laps 2–10", "lap 5", or "9 laps between 2 and
+ *  12" when one in between is left out, so a range never claims laps it
+ *  skipped. */
+export function formatLapSpan(laps: readonly number[]): string {
+  const first = laps[0];
+  const last = laps[laps.length - 1];
+  if (laps.length === 1) return `lap ${first}`;
+  return last - first + 1 === laps.length
+    ? `laps ${first}–${last}`
+    : `${laps.length} laps between ${first} and ${last}`;
+}
+
+/** A fade in s/lap without a "−0.00" for a flat stint; a stint that got
+ *  quicker reads with a true minus, like the other deltas. */
+export function formatFade(fadeSPerLap: number): string {
+  return (Math.abs(fadeSPerLap) < 0.005 ? 0 : fadeSPerLap)
+    .toFixed(2)
+    .replace("-", "−");
+}

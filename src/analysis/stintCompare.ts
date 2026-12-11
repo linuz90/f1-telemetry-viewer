@@ -12,6 +12,11 @@ import {
   hasCompleteLapTiming,
   isCompleteValidLap,
 } from "../utils/stats/laps";
+import { paceFadeSPerLap } from "../utils/stats/pace";
+import {
+  MIN_RACE_PACE_SAMPLE_COUNT,
+  meanPaceMs,
+} from "../utils/stats/racePace";
 import {
   getCompletedStints,
   getDriverStints,
@@ -45,12 +50,15 @@ import { SETUP_IDENTITY_KEYS } from "./trackSetups";
 
 // --- Tuning -----------------------------------------------------------------
 
-/** Clean laps a stint needs for an average (long runs are short). */
-export const STINT_AVERAGE_MIN_LAPS = 2;
-/** Clean laps a stint needs before its fade is a trend. */
-export const STINT_FADE_MIN_LAPS = 4;
-/** Paired laps two stints need for a pace delta: Race Pace's own floor. */
-export const STINT_COMPARE_MIN_LAPS = 3;
+/** Paired laps two stints need for a pace delta: Race Pace's own floor, the
+ *  same three laps any pace needs (`meanPaceMs()`). */
+export const STINT_COMPARE_MIN_LAPS = MIN_RACE_PACE_SAMPLE_COUNT;
+/** Paired laps a default comparison needs to lead with: an aborted 8-lap run
+ *  paired on five laps flipped a 0.13 s loss into a 0.7 s gain. A stint with
+ *  fewer clean laps needs two thirds of them instead (`enoughPairs()`). */
+export const STINT_DEFAULT_PAIRS = 6;
+/** Earlier runs `progressionHeadline()` weighs a stint against. */
+export const PROGRESSION_HEADLINE_RUNS = 3;
 /** A pace delta under this (ms a lap) reads as matched. */
 export const STINT_MATCHED_MS = 50;
 /** Wear-rate gap (% a lap) under which two stints read as the same wear. */
@@ -161,7 +169,7 @@ export interface ComparableStint {
   compound: string;
   startLap: number;
   endLap: number;
-  /** Mean of the counted laps, or null under `STINT_AVERAGE_MIN_LAPS`. */
+  /** The stint's pace: `meanPaceMs()` of its counted laps. */
   averageMs: number | null;
   cleanLaps: number;
   bestMs: number | null;
@@ -173,15 +181,6 @@ export interface ComparableStint {
 
 export function stintId(slug: string, startLap: number): string {
   return `${slug}~${startLap}`;
-}
-
-function slope(points: { x: number; y: number }[]): number {
-  const n = points.length;
-  const mx = points.reduce((s, p) => s + p.x, 0) / n;
-  const my = points.reduce((s, p) => s + p.y, 0) / n;
-  const num = points.reduce((s, p) => s + (p.x - mx) * (p.y - my), 0);
-  const den = points.reduce((s, p) => s + (p.x - mx) ** 2, 0);
-  return den > 0 ? num / den : 0;
 }
 
 function countedLaps(trace: StintTrace): { lap: number; ms: number }[] {
@@ -210,18 +209,12 @@ export function comparableStints(source: {
       compound: trace.compound,
       startLap: trace.startLap,
       endLap: trace.startLap + trace.lapMs.length - 1,
-      averageMs:
-        clean.length >= STINT_AVERAGE_MIN_LAPS
-          ? clean.reduce((s, c) => s + c.ms, 0) / clean.length
-          : null,
+      averageMs: meanPaceMs(clean.map((c) => c.ms)),
       cleanLaps: clean.length,
       bestMs: trace.bestMs,
       wearPerLap: trace.wearPerLap,
       lifeLaps: trace.lifeLaps,
-      fadeSPerLap:
-        clean.length >= STINT_FADE_MIN_LAPS
-          ? slope(clean.map((c) => ({ x: c.lap, y: c.ms / 1000 })))
-          : null,
+      fadeSPerLap: paceFadeSPerLap(clean),
     };
   });
 }
@@ -254,17 +247,59 @@ export function stintHistory(
     .sort(byRunOrder);
 }
 
-/** What a stint opens compared with: the latest earlier stint on its
- *  compound that pairs enough laps for a delta. */
+function enoughPairs(stint: ComparableStint): number {
+  return Math.max(
+    STINT_COMPARE_MIN_LAPS,
+    Math.min(STINT_DEFAULT_PAIRS, Math.ceil((stint.cleanLaps * 2) / 3)),
+  );
+}
+
+/** A comparison pairing most of the stint, sound enough to lead a page. */
+export function isSolidComparison(comparison: StintComparison): boolean {
+  return (
+    comparison.deltaMs != null &&
+    comparison.pairs.length >= enoughPairs(comparison.a)
+  );
+}
+
+/**
+ * What a stint opens compared with: the latest earlier session on its
+ * compound that pairs most of it (`isSolidComparison`), else the latest that
+ * pairs at all. Within a session it takes the stint pairing the most laps,
+ * so an opening stint meets that race's opening stint, not its last one.
+ */
 export function defaultCompareStint(
   current: ComparableStint,
   pool: readonly ComparableStint[],
 ): ComparableStint | null {
   const history = stintHistory(current, pool);
-  for (let i = history.length - 1; i >= 0; i--) {
-    if (compareStints(current, history[i]).deltaMs != null) return history[i];
+  const newestFirst = [...new Set(history.map((s) => s.slug))].reverse();
+  let fallback: StintComparison | null = null;
+  for (const slug of newestFirst) {
+    const best = history
+      .filter((s) => s.slug === slug)
+      .map((s) => compareStints(current, s))
+      .filter((c) => c.deltaMs != null)
+      .sort((x, y) => y.pairs.length - x.pairs.length)[0];
+    if (!best) continue;
+    if (isSolidComparison(best)) return best.b;
+    fallback ??= best;
   }
-  return null;
+  return fallback?.b ?? null;
+}
+
+/** The comparison a page leads with, and opens its stint: the biggest change
+ *  among the solid ones, or among any with a delta when none is solid. */
+export function leadComparison(
+  comparisons: readonly StintComparison[],
+): StintComparison | null {
+  const withDelta = comparisons.filter((c) => c.deltaMs != null);
+  const solid = withDelta.filter(isSolidComparison);
+  return (
+    [...(solid.length > 0 ? solid : withDelta)].sort(
+      (x, y) => Math.abs(y.deltaMs!) - Math.abs(x.deltaMs!),
+    )[0] ?? null
+  );
 }
 
 export interface StintCandidates {
@@ -282,10 +317,15 @@ export function stintCandidates(
   pool: readonly ComparableStint[],
 ): StintCandidates {
   const wet = isWetCompound(current.compound);
-  const newestFirst = [...pool].reverse();
+  // A stint too short to pair (a lap-1 crash, two laps before the pits) can
+  // never give a delta, so the picker leaves it out.
+  const pairable = (s: ComparableStint) =>
+    s.cleanLaps >= STINT_COMPARE_MIN_LAPS;
+  const newestFirst = [...pool].reverse().filter(pairable);
   return {
     sameSession: sessionStints.filter(
-      (s) => s.id !== current.id && isWetCompound(s.compound) === wet,
+      (s) =>
+        s.id !== current.id && isWetCompound(s.compound) === wet && pairable(s),
     ),
     sameCompound: newestFirst.filter((s) => s.compound === current.compound),
     otherCompounds: newestFirst.filter(
@@ -316,6 +356,17 @@ export interface StintComparison {
   pairs: StintLapPair[];
   /** Mean of the paired deltas; null under `STINT_COMPARE_MIN_LAPS` pairs. */
   deltaMs: number | null;
+  /** Each side's average over the same paired laps, b's put on a's fuel,
+   *  so `a − b` is exactly `deltaMs`: the fair pair to show beside each
+   *  other. Null with `deltaMs`. */
+  pairedAverageMs: { a: number; b: number } | null;
+  /** Mean fuel correction on b's paired laps (ms); non-zero means b's
+   *  paired average is not its raw laps, so a page labels it. */
+  fuelAdjustMs: number;
+  /** a's counted race laps left out of the pairs (b stopped sooner, or its
+   *  lap at that tyre age did not count), so a page can say why the
+   *  compared average differs from a's own. */
+  unpairedLapsA: number[];
   /** The fuel correction moved the delta enough to say so. */
   fuelCorrected: boolean;
   /** a − b worst-wheel wear at each tyre age both reached, index age - 1. */
@@ -372,15 +423,33 @@ export function compareStints(
     const wb = b.trace.wear[i];
     return wa != null && wb != null ? wa - wb : null;
   });
+  const fuelCorrected =
+    pairs.length > 0 && correctionMs / pairs.length >= FUEL_CORRECTION_NOTE_MS;
   return {
     a,
     b,
     pairs,
     deltaMs:
       pairs.length >= STINT_COMPARE_MIN_LAPS ? gapMs / pairs.length : null,
-    fuelCorrected:
-      pairs.length > 0 &&
-      correctionMs / pairs.length >= FUEL_CORRECTION_NOTE_MS,
+    pairedAverageMs:
+      pairs.length >= STINT_COMPARE_MIN_LAPS
+        ? {
+            a: pairs.reduce((sum, p) => sum + p.msA, 0) / pairs.length,
+            // msA − deltaMs is b's lap with the fuel correction applied.
+            b:
+              pairs.reduce((sum, p) => sum + p.msA - p.deltaMs, 0) /
+              pairs.length,
+          }
+        : null,
+    unpairedLapsA: a.trace.lapMs.flatMap((ms, i) =>
+      ms != null &&
+      a.trace.counted[i] &&
+      !pairs.some((p) => p.lapA === a.startLap + i)
+        ? [a.startLap + i]
+        : [],
+    ),
+    fuelCorrected,
+    fuelAdjustMs: pairs.length > 0 ? correctionMs / pairs.length : 0,
     wearDelta,
     wearPerLapDelta:
       a.wearPerLap > 0 && b.wearPerLap > 0 ? a.wearPerLap - b.wearPerLap : null,
@@ -389,6 +458,65 @@ export function compareStints(
         ? a.fadeSPerLap - b.fadeSPerLap
         : null,
     setupNote: describeSetupDifference(a.setup, b.setup),
+  };
+}
+
+// --- Pace -------------------------------------------------------------------
+
+/**
+ * A stint's pace as a view shows it. One formula everywhere: the mean of the
+ * laps Race Pace counts, over a stated set of laps. Only that set changes,
+ * and a view picks it once: the whole stint on its own (`stintPace`), or
+ * the laps shared with the stint it is compared with (`comparisonPaces`).
+ * Every pace on the view (cards, chart lines, picker rows) then reads the
+ * same, and says which laps it covers.
+ */
+export interface StintPace {
+  /** `meanPaceMs()` of `laps`: null under Race Pace's three-lap floor. */
+  ms: number | null;
+  /** The stint's own race laps it averages. */
+  laps: number[];
+  /** Narrowed to the laps paired with another stint. */
+  paired: boolean;
+  /** Put on the other stint's fuel lap by lap, by at least a thousandth:
+   *  no longer the mean of its raw laps, so a view says so. */
+  onEqualFuel: boolean;
+}
+
+/** A stint on its own: every counted lap. */
+export function stintPace(stint: ComparableStint): StintPace {
+  return {
+    ms: stint.averageMs,
+    laps: countedLaps(stint.trace).map((c) => c.lap),
+    paired: false,
+    onEqualFuel: false,
+  };
+}
+
+/**
+ * Both sides of a comparison over the laps paired by tyre age, b on a's
+ * fuel, so the two differ by exactly `deltaMs`. Without a delta there is no
+ * shared set of laps and each side keeps its own pace.
+ */
+export function comparisonPaces(comparison: StintComparison): {
+  a: StintPace;
+  b: StintPace;
+} {
+  const { a, b, pairs, pairedAverageMs, fuelAdjustMs } = comparison;
+  if (!pairedAverageMs) return { a: stintPace(a), b: stintPace(b) };
+  return {
+    a: {
+      ms: pairedAverageMs.a,
+      laps: pairs.map((p) => p.lapA),
+      paired: true,
+      onEqualFuel: false,
+    },
+    b: {
+      ms: pairedAverageMs.b,
+      laps: pairs.map((p) => p.lapB),
+      paired: true,
+      onEqualFuel: fuelAdjustMs >= 0.5,
+    },
   };
 }
 

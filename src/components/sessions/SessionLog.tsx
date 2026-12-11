@@ -7,7 +7,7 @@ import type {
   SessionLogGroup,
   SessionLogTrack,
 } from "../../analysis/sessionLog";
-import { sessionBestLapMs } from "../../analysis/sessionLog";
+import { sessionBestLapMs, sessionPaceMs } from "../../analysis/sessionLog";
 import { sessionRowLabel, summaryKind } from "../../analysis/sessionKind";
 import type { SessionSummary } from "../../types/telemetry";
 import { getCompoundColor } from "../../utils/colors";
@@ -31,6 +31,9 @@ import {
 } from "./sessionFormat";
 
 const DAYS_PER_PAGE = 14;
+/** A practice group folds behind its summary line from this many sessions;
+ *  fewer read faster as rows, and a lone session is just its row. */
+const OFFLINE_FOLD_FROM = 5;
 /** Days shown per history entry, so Back returns to a log as long as it was. */
 const visibleDaysByEntry = new Map<string, number>();
 
@@ -70,6 +73,12 @@ function SessionLogRow({
   const best = sessionBestLapMs(session);
   const compounds = sessionCompounds(session);
   const laps = sessionLapCount(session);
+  // A long run has no result; its pace says more than its best lap, so the
+  // result cell carries it and the row shows both.
+  const pace =
+    !spectator && summaryKind(session) === "long-run"
+      ? sessionPaceMs(session)
+      : undefined;
   return (
     <Link
       to={sessionSummaryPath(session)}
@@ -99,6 +108,13 @@ function SessionLogRow({
               {session.spectatedDriver}
             </span>
           )
+        ) : pace ? (
+          <span className="whitespace-nowrap text-tone-500">
+            Pace{" "}
+            <span className="font-mono text-tone-200 tabular-nums">
+              {msToLapTime(pace)}
+            </span>
+          </span>
         ) : isPb ? (
           <span className="rounded px-1 text-[11px] text-best ring-1 ring-best/40">
             PB
@@ -218,9 +234,17 @@ function OfflineGroup({
                 />
                 {part.label}
               </span>
+              {part.pace && (
+                <>
+                  , {part.pace.several ? "best pace" : "pace"}{" "}
+                  <b className="font-mono font-medium text-tone-100">
+                    {msToLapTime(part.pace.ms)}
+                  </b>
+                </>
+              )}
               {part.bestMs && (
                 <>
-                  , best{" "}
+                  , {part.pace ? "best lap" : "best"}{" "}
                   <b
                     className={cn(
                       "font-mono font-medium",
@@ -281,12 +305,24 @@ function TrackGroups({
           <SpectatorGroup key={group.key} group={group} />
         ) : group.online ? (
           <OnlineGroup key={group.key} group={group} isPb={isPb} />
+        ) : group.sessions.length === 1 ? (
+          <div
+            key={group.key}
+            className={cn(cardSurface, "overflow-hidden rounded-xl")}
+          >
+            <SessionLogRow
+              session={group.sessions[0]}
+              isPb={isPb(group.sessions[0])}
+            />
+          </div>
         ) : (
           <OfflineGroup
             key={`${group.key}:${expandOffline}`}
             group={group}
             isPb={isPb}
-            defaultOpen={expandOffline}
+            defaultOpen={
+              expandOffline || group.sessions.length < OFFLINE_FOLD_FROM
+            }
           />
         ),
       )}
@@ -296,7 +332,8 @@ function TrackGroups({
 
 /**
  * The session log: days newest first, split by circuit, each circuit's online
- * event as one block, its offline runs folded into a practice group, and saves
+ * event as one block, its offline runs in a practice group (open under
+ * `OFFLINE_FOLD_FROM` sessions, a lone session as its plain row), and saves
  * with no player car in a spectator block.
  * Renders a couple of weeks at a time and keeps growing as you scroll.
  * `expandOffline` opens the practice groups, for a log already filtered to one

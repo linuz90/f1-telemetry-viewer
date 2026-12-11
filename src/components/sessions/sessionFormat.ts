@@ -104,8 +104,10 @@ export function offlineGroupSummary(group: SessionLogGroup): {
   kind: SessionKind;
   label: string;
   bestMs?: number;
+  /** Long runs: the quickest run's pace, named before the best lap. */
+  pace?: { ms: number; several: boolean };
 }[] {
-  const parts: { kind: SessionKind; label: string; bestMs?: number }[] = [];
+  const parts: ReturnType<typeof offlineGroupSummary> = [];
   const plural = (n: number, word: string) =>
     `${n} ${word}${n === 1 ? "" : "s"}`;
   if (group.counts.qualifying) {
@@ -120,6 +122,10 @@ export function offlineGroupSummary(group: SessionLogGroup): {
       kind: "long-run",
       label: plural(group.counts["long-run"], "long run"),
       bestMs: group.bestMs["long-run"],
+      pace:
+        group.longRunPaceMs != null
+          ? { ms: group.longRunPaceMs, several: group.counts["long-run"] > 1 }
+          : undefined,
     });
   }
   if (group.counts.race) {

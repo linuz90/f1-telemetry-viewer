@@ -18,6 +18,9 @@ export type PillSelectValue = string | number;
 export interface PillSelectOption {
   value: PillSelectValue;
   label: string;
+  /** A richer menu row (columns, a swatch) in place of `label`, which still
+   *  names the option for the trigger and typeahead. */
+  content?: ReactNode;
   disabled?: boolean;
   /** Consecutive options with the same group render under one heading. */
   group?: string;
@@ -44,8 +47,15 @@ const renderOption = (option: PillSelectOption) => (
     disabled={option.disabled}
     className={cn(menuItemClass, "text-xs text-tone-300")}
   >
-    <Select.ItemText className="min-w-0 flex-1">{option.label}</Select.ItemText>
-    <Select.ItemIndicator>
+    <Select.ItemText className="min-w-0 flex-1">
+      {option.content ?? option.label}
+    </Select.ItemText>
+    {/* Kept mounted so every row reserves the check's width and columns in
+        rich rows line up whichever option is picked. */}
+    <Select.ItemIndicator
+      keepMounted
+      className={(state) => (state.selected ? undefined : "invisible")}
+    >
       <Check aria-hidden className="size-3.5" />
     </Select.ItemIndicator>
   </Select.Item>
@@ -87,6 +97,7 @@ export function PillSelect({
   width = "auto",
   size = "md",
   className,
+  trigger,
 }: {
   value: PillSelectValue;
   onChange: (value: string) => void;
@@ -98,6 +109,9 @@ export function PillSelect({
   width?: PillSelectWidth;
   size?: PillSelectSize;
   className?: string;
+  /** Replaces the pill with your own trigger, such as a whole card that
+   *  opens the menu; it brings its own chevron. */
+  trigger?: { className?: string; children: ReactNode };
 }) {
   return (
     <Select.Root
@@ -108,38 +122,44 @@ export function PillSelect({
         label: option.label,
       }))}
     >
-      <span
-        className={cn(
-          FORM_CONTROL_CONTAINER_STYLES,
-          FORM_CONTROL_WIDTH_STYLES[width],
-          className,
-        )}
-      >
-        <Select.Trigger
-          aria-label={ariaLabel}
-          className={triggerVariants({ size })}
-        >
-          {LeadingIcon ? (
-            <LeadingIcon
-              aria-hidden
-              className="size-3 shrink-0 text-tone-500"
-            />
-          ) : (
-            <span
-              aria-hidden
-              className="size-1.5 shrink-0 rounded-full bg-tone-500/60"
-              style={{ backgroundColor: dotColor }}
-            />
-          )}
-          <Select.Value className="min-w-0 flex-1 truncate" />
-          <Select.Icon>
-            <ChevronDown
-              aria-hidden
-              className="size-3 shrink-0 text-tone-500"
-            />
-          </Select.Icon>
+      {trigger ? (
+        <Select.Trigger aria-label={ariaLabel} className={trigger.className}>
+          {trigger.children}
         </Select.Trigger>
-      </span>
+      ) : (
+        <span
+          className={cn(
+            FORM_CONTROL_CONTAINER_STYLES,
+            FORM_CONTROL_WIDTH_STYLES[width],
+            className,
+          )}
+        >
+          <Select.Trigger
+            aria-label={ariaLabel}
+            className={triggerVariants({ size })}
+          >
+            {LeadingIcon ? (
+              <LeadingIcon
+                aria-hidden
+                className="size-3 shrink-0 text-tone-500"
+              />
+            ) : (
+              <span
+                aria-hidden
+                className="size-1.5 shrink-0 rounded-full bg-tone-500/60"
+                style={{ backgroundColor: dotColor }}
+              />
+            )}
+            <Select.Value className="min-w-0 flex-1 truncate" />
+            <Select.Icon>
+              <ChevronDown
+                aria-hidden
+                className="size-3 shrink-0 text-tone-500"
+              />
+            </Select.Icon>
+          </Select.Trigger>
+        </span>
+      )}
       <Select.Portal>
         <Select.Positioner
           sideOffset={6}

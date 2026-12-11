@@ -1,6 +1,6 @@
 import type { DriverData } from "../types/telemetry";
 import { buildStintComparisonRows } from "../analysis/resultsAnalysis";
-import { msToLapTime } from "../utils/format";
+import { formatFade, formatLapSpan, msToLapTime } from "../utils/format";
 import { cn } from "../utils/cn";
 import { CompoundSwatchLabel } from "./ui/CompoundSwatchLabel";
 import { ScrollArea } from "./ui/ScrollArea";
@@ -18,8 +18,9 @@ interface StintComparisonTableProps {
 }
 
 /**
- * Per-stint comparison: each of your stints against the best stint on the
- * same compound. The page's panel supplies the title.
+ * Per-stint comparison: each of your stints against the quickest driver on
+ * the same compound, pace and fade over the laps both ran (named in the last
+ * column). The page's panel supplies the title.
  */
 export function StintComparisonTable({
   player,
@@ -31,7 +32,7 @@ export function StintComparisonTable({
   return (
     <div>
       <ScrollArea axis="x">
-        <table className={cn(tableClassDense, "min-w-[520px]")}>
+        <table className={cn(tableClassDense, "min-w-[640px]")}>
           <thead className={tableHeadClass}>
             <tr>
               <th className={tableHeadCellClass({ layout: "flush" })}>Stint</th>
@@ -52,7 +53,7 @@ export function StintComparisonTable({
                   align: "right",
                 })}
               >
-                Median pace
+                Pace
               </th>
               <th
                 className={tableHeadCellClass({
@@ -68,7 +69,7 @@ export function StintComparisonTable({
                   align: "right",
                 })}
               >
-                Pace drop
+                Fade a lap
               </th>
               <th className={tableHeadCellClass({ layout: "flush" })}>
                 Best on compound
@@ -105,13 +106,16 @@ export function StintComparisonTable({
                       layout: "flush",
                       align: "right",
                       mono: true,
+                      className: "whitespace-nowrap",
                     })}
                   >
                     <span className="text-tone-300">
-                      {row.playerPace > 0 ? msToLapTime(row.playerPace) : "–"}
+                      {row.playerPaceMs != null
+                        ? msToLapTime(row.playerPaceMs)
+                        : "–"}
                     </span>
-                    {row.paceDelta !== 0 && (
-                      <Delta value={row.paceDelta} unit="s" factor={1000} />
+                    {row.paceDeltaMs != null && (
+                      <Delta value={row.paceDeltaMs / 1000} unit="s" />
                     )}
                   </td>
                   <td
@@ -119,6 +123,7 @@ export function StintComparisonTable({
                       layout: "flush",
                       align: "right",
                       mono: true,
+                      className: "whitespace-nowrap",
                     })}
                   >
                     <span className="text-tone-300">
@@ -135,15 +140,16 @@ export function StintComparisonTable({
                       layout: "flush",
                       align: "right",
                       mono: true,
+                      className: "whitespace-nowrap",
                     })}
                   >
                     <span className="text-tone-300">
-                      {row.playerDrop !== 0
-                        ? `${row.playerDrop > 0 ? "+" : ""}${(row.playerDrop / 1000).toFixed(3)}s`
+                      {row.playerFadeSPerLap != null
+                        ? `${formatFade(row.playerFadeSPerLap)} s`
                         : "–"}
                     </span>
-                    {row.dropDelta !== 0 && (
-                      <Delta value={row.dropDelta} unit="s" factor={1000} />
+                    {row.fadeDeltaS != null && (
+                      <Delta value={row.fadeDeltaS} unit="s" digits={2} />
                     )}
                   </td>
                   <td
@@ -153,7 +159,7 @@ export function StintComparisonTable({
                     })}
                   >
                     {row.bestDriverName
-                      ? `${row.bestDriverName} L${row.bestLapStart}-${row.bestLapEnd}`
+                      ? `${row.bestDriverName} · ${formatLapSpan(row.comparedLaps)}`
                       : "–"}
                   </td>
                 </tr>
@@ -169,21 +175,20 @@ export function StintComparisonTable({
 function Delta({
   value,
   unit,
-  factor = 1,
+  digits = unit === "%" ? 1 : 3,
 }: {
   value: number;
   unit: string;
-  factor?: number;
+  digits?: number;
 }) {
-  const display = factor > 1 ? value / factor : value;
-  if (Math.abs(display) < 0.001) return null;
-  const positive = display > 0;
+  if (Math.abs(value) < 0.5 / 10 ** digits) return null;
+  const positive = value > 0;
   return (
     <span
       className={cn("ml-1.5 text-2xs", positive ? "text-behind" : "text-ahead")}
     >
-      {positive ? "+" : ""}
-      {display.toFixed(unit === "%" ? 1 : 3)}
+      {positive ? "+" : "−"}
+      {Math.abs(value).toFixed(digits)}
       {unit}
     </span>
   );

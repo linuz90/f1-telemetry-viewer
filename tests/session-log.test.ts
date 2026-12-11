@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildSessionLog, sessionLogOrder } from "../src/analysis/sessionLog";
+import {
+  buildSessionLog,
+  sessionLogOrder,
+  sessionPaceMs,
+} from "../src/analysis/sessionLog";
 import type { SessionSummary } from "../src/types/telemetry";
 
 const save = (
@@ -93,4 +97,52 @@ test("a save with no player car sits in its own block and never counts as the dr
     spectator.sessions.map((s) => s.slug),
     ["spectated-online", "rival-lap"],
   );
+});
+
+test("a long run carries its pace, and its group the quickest one", () => {
+  const run = (
+    slug: string,
+    date: string,
+    lapMs: number[],
+  ): SessionSummary => ({
+    ...save(slug, "Monza", date),
+    stintLaps: {
+      raceLaps: 29,
+      stints: [
+        {
+          compound: "Medium",
+          startLap: 1,
+          lapMs,
+          // The standing start never counts.
+          counted: lapMs.map((_, age) => age > 0),
+          bestMs: Math.min(...lapMs),
+          wear: lapMs.map(() => null),
+          fuelKg: lapMs.map(() => null),
+          wearPerLap: 0,
+          lifeLaps: 0,
+        },
+      ],
+    },
+  });
+  const quick = run(
+    "quick",
+    "2026-11-24T21:00:00",
+    [95_000, 90_000, 90_200, 90_400],
+  );
+  const slow = run(
+    "slow",
+    "2026-11-24T20:00:00",
+    [95_000, 91_000, 91_000, 91_000],
+  );
+  // Two clean laps are under the three any pace needs.
+  const brief = run("brief", "2026-11-24T19:00:00", [95_000, 89_000, 89_000]);
+  assert.equal(sessionPaceMs(quick), 90_200);
+  assert.equal(sessionPaceMs(brief), undefined);
+  // Summaries built elsewhere carry no laps to average.
+  assert.equal(
+    sessionPaceMs(save("png", "Monza", "2026-11-24T18:00:00")),
+    undefined,
+  );
+  const [day] = buildSessionLog([slow, quick, brief]);
+  assert.equal(day.groups[0].longRunPaceMs, 90_200);
 });

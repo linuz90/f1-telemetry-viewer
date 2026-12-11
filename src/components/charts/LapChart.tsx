@@ -120,7 +120,8 @@ function tickLabel(ms: number, stepS: number): string {
   return `${minutes}:${seconds.toFixed(digits).padStart(digits ? 4 : 2, "0")}`;
 }
 
-/** Fit the scale to the clean laps of every series on the axis. */
+/** Fit the scale to the clean laps of every series on the axis, and to its
+ *  flat lines: a pace put on another run's fuel can sit clear of its dots. */
 function timeDomain(
   panel: TimePanel,
   firstLap: number,
@@ -136,9 +137,15 @@ function timeDomain(
         !s.excluded?.has(i + 1),
     ),
   );
-  if (clean.length === 0) return [0, 1];
-  const lo = Math.min(...clean);
-  const hi = Math.max(...clean);
+  const lines = panel.series.flatMap((s) =>
+    (s.averages ?? [])
+      .filter((a) => a.to >= firstLap && a.from <= lastLap)
+      .map((a) => a.ms),
+  );
+  const values = [...clean, ...lines];
+  if (values.length === 0) return [0, 1];
+  const lo = Math.min(...values);
+  const hi = Math.max(...values);
   const pad = Math.max(150, (hi - lo) * 0.08);
   return [lo - pad, hi + pad];
 }
