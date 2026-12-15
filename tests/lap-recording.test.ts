@@ -18,6 +18,7 @@ import {
 import {
   buildRecordingPairing,
   isAllInOneSave,
+  isEligibleBestLap,
   judgeLapCoverage,
   openLapRecording,
   parseLapTrace,
@@ -25,13 +26,18 @@ import {
   recordingPairKey,
   resolvePairKey,
   stringifyLapTrace,
+  summarizeLapRecording,
 } from "../src/utils/lapRecording/reader";
 import type {
   LapRecordingManifest,
   LapRecordingSummary,
 } from "../src/utils/lapRecording/types";
 import { range, syntheticLap } from "../src/utils/lapRecording/syntheticLap";
-import { lapRefKey, parseLapRefs } from "../src/analysis/lapTelemetrySelection";
+import {
+  lapRefKey,
+  manifestCandidates,
+  parseLapRefs,
+} from "../src/analysis/lapTelemetrySelection";
 import { openDroppedFile } from "../src/context/lapImports";
 import { loadEmbeddedSessions } from "../src/context/zipLoader";
 import { toSlug } from "../src/utils/parseFilename";
@@ -151,6 +157,76 @@ test("coverage the exporter stored in laps.json stands in for decoding the trace
       [1, true, undefined],
       [2, false, "not recorded past the line"],
       [3, false, "last 2000 m only"],
+    ],
+  );
+});
+
+test("laps.json standing_start marks restarts, and a race's lap 1 stands whatever it says", async () => {
+  const lap = (
+    lapNumber: number,
+    startM: number,
+    standingStart?: boolean | null,
+  ) => ({
+    lapNumber,
+    lapTimeMs: fullLap.lapTimeMs,
+    channels: fullLap.channels,
+    stored: { startM, endM: TRACK_LENGTH - 2, maxGapM: 2 },
+    standingStart,
+  });
+  const bytes = await buildPngt({
+    sessionType: "Race",
+    drivers: [
+      {
+        index: 0,
+        name: "OCON",
+        laps: [
+          lap(1, 10, false), // grid 10 m past the line, the start lights missed
+          lap(2, 1, false),
+          lap(3, 160, true), // a red-flag restart
+          lap(4, 3000, true), // flagged, but recorded only from 3 km in
+        ],
+      },
+      // A file written before the flag existed
+      { index: 1, name: "GASLY", laps: [lap(1, 10)] },
+    ],
+  });
+  const { manifest } = await openLapRecording(bytes, {
+    fileName: "Race_Melbourne_2026_11_15_10_52_44.pngt",
+    pairing: { sessionSlug: "x", trackLengthM: TRACK_LENGTH },
+  });
+  assert.deepEqual(
+    manifest.drivers.map((driver) =>
+      driver.laps.map((l) => [l.lapNumber, l.standingStart, l.complete]),
+    ),
+    [
+      [
+        [1, false, true],
+        [2, false, true],
+        [3, true, true],
+        [4, true, false],
+      ],
+      [[1, null, true]],
+    ],
+  );
+  assert.deepEqual(
+    manifest.drivers.map((driver) =>
+      driver.laps
+        .filter((l) => isEligibleBestLap(l, manifest.type))
+        .map((l) => l.lapNumber),
+    ),
+    [[2], []],
+  );
+  assert.deepEqual(
+    manifestCandidates(manifest, summarizeLapRecording(manifest)).map((c) => [
+      c.ref.driverIndex,
+      c.ref.lapNumber,
+      c.standingStart,
+    ]),
+    [
+      [0, 1, true],
+      [0, 2, false],
+      [0, 3, true],
+      [1, 1, true],
     ],
   );
 });

@@ -41,6 +41,8 @@ export interface FixtureLap {
     endM: number | null;
     maxGapM: number | null;
   };
+  /** laps.json `standing_start`, as 5.0.0-beta.5 and later write it. Left out when undefined. */
+  standingStart?: boolean | null;
 }
 
 export interface FixtureDriver {
@@ -143,6 +145,9 @@ export async function buildPngt(options: {
             start_distance_m: lap.stored.startM,
             end_distance_m: lap.stored.endM,
             max_gap_m: lap.stored.maxGapM,
+          }),
+          ...(lap.standingStart !== undefined && {
+            standing_start: lap.standingStart,
           }),
         })),
       }),

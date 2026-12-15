@@ -1,3 +1,4 @@
+import { isStandingStart } from "../utils/lapRecording/reader";
 import type { LapTrace } from "../utils/lapRecording/types";
 import { titleCaseName } from "../utils/format";
 import { isRaceSessionType } from "../utils/sessionTypes";
@@ -280,6 +281,8 @@ export interface LapContext {
   /** The recording the lap is from: two race laps from different races. */
   recordingSlug?: string;
   lapNumber: number;
+  /** Started on the grid, as recorded; a race's lap 1 counts either way. */
+  standingStart?: boolean;
   lapTimeMs: number;
   /** Official elapsed time at the ends of sectors 1 and 2, from the paired session JSON. */
   sectorEndsMs?: [number, number];
@@ -437,10 +440,10 @@ function lapClock(
     t = new Float64Array(n).fill(Number.NaN);
     t[0] = 0;
     t[1] = travel[1];
-    // A race's first lap starts on the grid, the clock running from lights
+    // A standing start begins on the grid, the clock running from lights
     // out, so past the line it already holds that time. Read it after the
     // last reset near the line: another car's clock can be stale at first.
-    if (isRaceSessionType(context.sessionType) && context.lapNumber === 1) {
+    if (isStandingStart(context, context.sessionType)) {
       let start = 1;
       for (let i = 2; i < n - 1 && d[i] <= CLOCK_RESYNC_WINDOW_M; i += 1) {
         if (clock[i - 1] < clock[i - 2]) start = i;
@@ -2249,8 +2252,8 @@ function compareContext(
           },
     );
   }
-  const standingA = isRaceSessionType(ca.sessionType) && ca.lapNumber === 1;
-  const standingB = isRaceSessionType(cb.sessionType) && cb.lapNumber === 1;
+  const standingA = isStandingStart(ca, ca.sessionType);
+  const standingB = isStandingStart(cb, cb.sessionType);
   if (standingA !== standingB) {
     items.push({
       id: "start",
@@ -2413,10 +2416,8 @@ export function compareLaps(
         earlierSpend: spender?.extraJ >= ENERGY_DIFF_J ? spender : undefined,
         earlierSaving: saver?.extraJ <= -ENERGY_DIFF_J ? saver : undefined,
         previousName: units[i - 1]?.name,
-        standingStart: [a, b].some(
-          (lap) =>
-            isRaceSessionType(lap.context.sessionType) &&
-            lap.context.lapNumber === 1,
+        standingStart: [a, b].some((lap) =>
+          isStandingStart(lap.context, lap.context.sessionType),
         ),
       },
       voice,
