@@ -15,8 +15,8 @@ importers:
         specifier: ^5.2.8
         version: 5.2.8
       '@pits_n_giggles/pngt':
-        specifier: 0.2.1
-        version: 0.2.1
+        specifier: 0.2.3
+        version: 0.2.3
       '@tanstack/react-query':
         specifier: ^5.101.2
         version: 5.101.2(react@19.2.4)
@@ -328,8 +328,8 @@ packages:
   '@oxc-project/types@0.137.0':
     resolution: {integrity: sha512-WT+Gb24i8hmvo85AIv2oEYouEXkRlKAlT9WaCa3TfLgNCN+GhrJOGZuIlMouAh38Qe4QOx26eUOVsq70qXrywA==}
 
-  '@pits_n_giggles/pngt@0.2.1':
-    resolution: {integrity: sha512-asuAzO9Hx+XwYJZOsTN8t/VcjVdjpF1zx0d1HMrJY55aM2CkgW0Fu4uZf3l4k0VYMrTLyr5QUEzGBTpAYBBG4A==}
+  '@pits_n_giggles/pngt@0.2.3':
+    resolution: {integrity: sha512-UsMggBQhrVkTkgMCo+Rf5PIO2HX2o3ugUSVsWI9F649fEi8R2qV+smdleTFPnEG3MyZwxOYOLnS499QT0Sc6Eg==}
     engines: {node: '>=20.19'}
 
   '@reduxjs/toolkit@2.11.2':
@@ -1291,7 +1291,7 @@ snapshots:
 
   '@oxc-project/types@0.137.0': {}
 
-  '@pits_n_giggles/pngt@0.2.1':
+  '@pits_n_giggles/pngt@0.2.3':
     dependencies:
       fflate: 0.8.3
       npyjs: 1.2.0

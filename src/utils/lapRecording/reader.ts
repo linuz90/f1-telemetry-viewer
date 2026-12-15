@@ -199,15 +199,6 @@ function storedCoverage(lap: PngtLap): DistanceCoverage | undefined {
   };
 }
 
-/**
- * laps.json `standing_start`, written since Pits n' Giggles 5.0.0-beta.5 and
- * read by @pits_n_giggles/pngt from 0.2.3; null before either.
- */
-function standingStart(lap: PngtLap): boolean | null {
-  const value = (lap as { standing_start?: unknown }).standing_start;
-  return typeof value === "boolean" ? value : null;
-}
-
 function measureCoverage(distance: Float32Array | undefined): DistanceCoverage {
   if (!distance) {
     return {
@@ -470,7 +461,7 @@ export async function openLapRecording(
         tyreLaps: lap.tyre_laps,
         pitInLap: lap.pit_in_lap === true,
         pitOutLap: lap.pit_out_lap === true,
-        standingStart: standingStart(lap),
+        standingStart: lap.standing_start,
         coverage,
       });
     }
