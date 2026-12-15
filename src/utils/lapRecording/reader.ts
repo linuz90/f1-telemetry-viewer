@@ -22,6 +22,8 @@ import {
  * never trusted.
  */
 export const COMPLETE_LAP_TOLERANCE_M = 30;
+/** The deepest grid in the game files puts pole 308 m past the line (Monza); a grid is 168 m deep, 184 m with 24 cars. */
+export const STANDING_START_MAX_M = 500;
 
 export interface OpenedLapRecording {
   manifest: LapRecordingManifest;
@@ -234,11 +236,17 @@ function roundedMetres(value: number): number {
   return Math.max(10, Math.round(value / 10) * 10);
 }
 
-/** Viewer-owned completeness rule; see COMPLETE_LAP_TOLERANCE_M. */
+/**
+ * Viewer-owned completeness rule; see COMPLETE_LAP_TOLERANCE_M. A standing
+ * start (laps.json `standing_start`) may begin up to STANDING_START_MAX_M past
+ * the line: its grid can sit there, and its first metres are driven on the
+ * next lap.
+ */
 export function judgeLapCoverage(
   lapTimeMs: number | null,
   coverage: DistanceCoverage,
   trackLengthM: number,
+  standingStart: boolean | null = null,
 ): { complete: boolean; incompleteReason?: string } {
   if (!lapTimeMs || lapTimeMs <= 0) {
     return { complete: false, incompleteReason: "no lap time" };
@@ -247,7 +255,8 @@ export function judgeLapCoverage(
   if (start === null || end === null || gap === null) {
     return { complete: false, incompleteReason: "not recorded past the line" };
   }
-  const late = start > COMPLETE_LAP_TOLERANCE_M;
+  const onGrid = standingStart === true && start <= STANDING_START_MAX_M;
+  const late = start > COMPLETE_LAP_TOLERANCE_M && !onGrid;
   const early = end < trackLengthM - COMPLETE_LAP_TOLERANCE_M;
   if (late && !early) {
     return {
@@ -288,7 +297,21 @@ export function isEligibleBestLap(
     lap.lapTime > 0 &&
     !lap.pitInLap &&
     !lap.pitOutLap &&
-    !(isRaceSessionType(sessionType) && lap.lapNumber === 1)
+    !isStandingStart(lap, sessionType)
+  );
+}
+
+/**
+ * Recorded as one (a red-flag restart too), or a race's lap 1, which always
+ * is: a false flag there means the start lights were missed.
+ */
+export function isStandingStart(
+  lap: { lapNumber: number; standingStart?: boolean | null },
+  sessionType: string,
+): boolean {
+  return (
+    lap.standingStart === true ||
+    (isRaceSessionType(sessionType) && lap.lapNumber === 1)
   );
 }
 
@@ -411,7 +434,7 @@ export async function openLapArchive(
  * the manifest, completeness rules, pairing, or anything else a manifest is
  * computed from changes.
  */
-export const LAP_MANIFEST_CACHE_VERSION = 3;
+export const LAP_MANIFEST_CACHE_VERSION = 4;
 
 /**
  * Open a `.pngt` and build its manifest: session metadata, drivers, and every
@@ -446,6 +469,7 @@ export async function openLapRecording(
         tyreLaps: lap.tyre_laps,
         pitInLap: lap.pit_in_lap === true,
         pitOutLap: lap.pit_out_lap === true,
+        standingStart: lap.standing_start,
         coverage,
       });
     }
@@ -501,7 +525,17 @@ export async function openLapRecording(
                 ? timing.sectorEndsMs
                 : undefined,
             ...coverage,
-            ...judgeLapCoverage(lap.lapTime, coverage, trackLengthM),
+            // Files written before the flag (null) still start a race's lap 1
+            // on the grid; an explicit false means the start lights were missed.
+            ...judgeLapCoverage(
+              lap.lapTime,
+              coverage,
+              trackLengthM,
+              lap.standingStart ??
+                (isRaceSessionType(session.session_type) && lap.lapNumber === 1
+                  ? true
+                  : null),
+            ),
           };
         })
         .sort((a, b) => a.lapNumber - b.lapNumber),

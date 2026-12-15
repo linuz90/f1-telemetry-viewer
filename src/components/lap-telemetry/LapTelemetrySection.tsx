@@ -352,6 +352,7 @@ export function LapTelemetrySection({ scope }: { scope: LapTelemetryScope }) {
               sessionType: candidate.recording.type,
               recordingSlug: candidate.ref.recordingSlug,
               lapNumber: candidate.ref.lapNumber,
+              standingStart: candidate.standingStart,
               lapTimeMs: candidate.lapTimeMs,
               sectorEndsMs: recorded?.sectorEndsMs,
               compound: candidate.compound,

@@ -11,6 +11,13 @@
     {"lapTimeMs": 80000, "start": 3995.0, "end": 4381.0, "gap": 9.0, "trackLengthM": 4381, "complete": false, "reason": "last 390 m only"},
     {"lapTimeMs": 80000, "start": 30.0, "end": 4351.0, "gap": 30.0, "trackLengthM": 4381, "complete": true, "reason": null},
     {"lapTimeMs": 80000, "start": 30.5, "end": 4381.0, "gap": 9.0, "trackLengthM": 4381, "complete": false, "reason": "last 4350 m only"},
-    {"lapTimeMs": 80000, "start": 36.0, "end": 4381.0, "gap": 9.0, "trackLengthM": 4381, "complete": false, "reason": "last 4350 m only"}
+    {"lapTimeMs": 80000, "start": 36.0, "end": 4381.0, "gap": 9.0, "trackLengthM": 4381, "complete": false, "reason": "last 4350 m only"},
+    {"lapTimeMs": 101300, "start": 160.15, "end": 5809.97, "gap": 3.08, "trackLengthM": 5809, "standingStart": true, "complete": true, "reason": null},
+    {"lapTimeMs": 101300, "start": 160.15, "end": 5809.97, "gap": 3.08, "trackLengthM": 5809, "standingStart": false, "complete": false, "reason": "last 5650 m only"},
+    {"lapTimeMs": 101300, "start": 160.15, "end": 5809.97, "gap": 3.08, "trackLengthM": 5809, "standingStart": null, "complete": false, "reason": "last 5650 m only"},
+    {"lapTimeMs": 101320, "start": 151.77, "end": 5441.05, "gap": 34.59, "trackLengthM": 5451, "standingStart": true, "complete": false, "reason": "30 m gap in the trace"},
+    {"lapTimeMs": 101300, "start": 160.15, "end": 3000.0, "gap": 3.08, "trackLengthM": 5809, "standingStart": true, "complete": false, "reason": "first 3000 m only"},
+    {"lapTimeMs": 101300, "start": 500.0, "end": 5809.97, "gap": 3.08, "trackLengthM": 5809, "standingStart": true, "complete": true, "reason": null},
+    {"lapTimeMs": 101300, "start": 3000.0, "end": 5809.97, "gap": 3.08, "trackLengthM": 5809, "standingStart": true, "complete": false, "reason": "last 2810 m only"}
   ]
 }
