@@ -199,6 +199,15 @@ function storedCoverage(lap: PngtLap): DistanceCoverage | undefined {
   };
 }
 
+/**
+ * laps.json `standing_start`, written since Pits n' Giggles 5.0.0-beta.5 and
+ * read by @pits_n_giggles/pngt from 0.2.3; null before either.
+ */
+function standingStart(lap: PngtLap): boolean | null {
+  const value = (lap as { standing_start?: unknown }).standing_start;
+  return typeof value === "boolean" ? value : null;
+}
+
 function measureCoverage(distance: Float32Array | undefined): DistanceCoverage {
   if (!distance) {
     return {
@@ -234,11 +243,16 @@ function roundedMetres(value: number): number {
   return Math.max(10, Math.round(value / 10) * 10);
 }
 
-/** Viewer-owned completeness rule; see COMPLETE_LAP_TOLERANCE_M. */
+/**
+ * Viewer-owned completeness rule; see COMPLETE_LAP_TOLERANCE_M. A standing
+ * start (laps.json `standing_start`) may begin anywhere past the line: its
+ * grid can sit there, and its first metres are driven on the next lap.
+ */
 export function judgeLapCoverage(
   lapTimeMs: number | null,
   coverage: DistanceCoverage,
   trackLengthM: number,
+  standingStart: boolean | null = null,
 ): { complete: boolean; incompleteReason?: string } {
   if (!lapTimeMs || lapTimeMs <= 0) {
     return { complete: false, incompleteReason: "no lap time" };
@@ -247,7 +261,7 @@ export function judgeLapCoverage(
   if (start === null || end === null || gap === null) {
     return { complete: false, incompleteReason: "not recorded past the line" };
   }
-  const late = start > COMPLETE_LAP_TOLERANCE_M;
+  const late = start > COMPLETE_LAP_TOLERANCE_M && !standingStart;
   const early = end < trackLengthM - COMPLETE_LAP_TOLERANCE_M;
   if (late && !early) {
     return {
@@ -288,7 +302,17 @@ export function isEligibleBestLap(
     lap.lapTime > 0 &&
     !lap.pitInLap &&
     !lap.pitOutLap &&
-    !(isRaceSessionType(sessionType) && lap.lapNumber === 1)
+    !isStandingStart(lap, sessionType)
+  );
+}
+
+/** Recorded as such, or a race's lap 1 in files that predate the flag. */
+export function isStandingStart(
+  lap: Pick<RecordedLap, "lapNumber" | "standingStart">,
+  sessionType: string,
+): boolean {
+  return (
+    lap.standingStart ?? (isRaceSessionType(sessionType) && lap.lapNumber === 1)
   );
 }
 
@@ -446,6 +470,7 @@ export async function openLapRecording(
         tyreLaps: lap.tyre_laps,
         pitInLap: lap.pit_in_lap === true,
         pitOutLap: lap.pit_out_lap === true,
+        standingStart: standingStart(lap),
         coverage,
       });
     }
@@ -501,7 +526,12 @@ export async function openLapRecording(
                 ? timing.sectorEndsMs
                 : undefined,
             ...coverage,
-            ...judgeLapCoverage(lap.lapTime, coverage, trackLengthM),
+            ...judgeLapCoverage(
+              lap.lapTime,
+              coverage,
+              trackLengthM,
+              lap.standingStart,
+            ),
           };
         })
         .sort((a, b) => a.lapNumber - b.lapNumber),

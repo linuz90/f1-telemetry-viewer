@@ -891,6 +891,7 @@ const completeLap = (lapNumber: number, lapTimeMs: number): RecordedLap => ({
   startDistanceM: 1,
   endDistanceM: 5_806,
   maxGapM: 3,
+  standingStart: null,
   complete: true,
 });
 

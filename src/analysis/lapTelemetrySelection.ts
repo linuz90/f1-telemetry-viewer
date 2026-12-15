@@ -1,14 +1,14 @@
 import type { TrackSessionKind } from "./trackAnalysis";
-import { isEligibleBestLap } from "../utils/lapRecording/reader";
+import {
+  isEligibleBestLap,
+  isStandingStart,
+} from "../utils/lapRecording/reader";
 import type {
   LapRecordingManifest,
   LapRecordingSummary,
 } from "../utils/lapRecording/types";
 import { trackTabForSessionType } from "../utils/routes";
-import {
-  getFormulaComparisonKey,
-  isRaceSessionType,
-} from "../utils/sessionTypes";
+import { getFormulaComparisonKey } from "../utils/sessionTypes";
 import { isSameTrack } from "../utils/tracks";
 
 /**
@@ -219,8 +219,7 @@ export function manifestCandidates(
         eligible: isEligibleBestLap(lap, manifest.type),
         valid: lap.valid,
         pitLap: lap.pitInLap || lap.pitOutLap,
-        standingStart:
-          isRaceSessionType(manifest.type) && lap.lapNumber === 1,
+        standingStart: isStandingStart(lap, manifest.type),
       })),
   );
 }

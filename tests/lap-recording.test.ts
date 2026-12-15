@@ -661,6 +661,7 @@ test("judgeLapCoverage matches the shared completeness cases", async () => {
         maxGapM: c.gap,
       },
       c.trackLengthM,
+      c.standingStart ?? null,
     );
     assert.equal(verdict.complete, c.complete, JSON.stringify(c));
     assert.equal(verdict.incompleteReason ?? null, c.reason, JSON.stringify(c));

@@ -57,6 +57,11 @@ export interface RecordedLap {
   endDistanceM: number | null;
   /** Largest distance between consecutive samples past the line (m). */
   maxGapM: number | null;
+  /**
+   * Started from rest on the grid (a race's lap 1, or a red-flag restart), as
+   * laps.json records it; null in older files.
+   */
+  standingStart: boolean | null;
   /** Viewer-owned completeness verdict. Never derived from the exporter's `is_good`. */
   complete: boolean;
   /** Short reader-facing reason when not complete, e.g. "last 570 m only". */
