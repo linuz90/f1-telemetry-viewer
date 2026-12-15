@@ -22,7 +22,7 @@ import {
  * never trusted.
  */
 export const COMPLETE_LAP_TOLERANCE_M = 30;
-/** The furthest past the line a grid sits: Suzuka's reaches 272 m, a full grid is ~180 m deep. */
+/** The deepest grid in the game files puts pole 308 m past the line (Monza); a grid is 168 m deep, 184 m with 24 cars. */
 export const STANDING_START_MAX_M = 500;
 
 export interface OpenedLapRecording {
