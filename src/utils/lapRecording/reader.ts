@@ -525,11 +525,16 @@ export async function openLapRecording(
                 ? timing.sectorEndsMs
                 : undefined,
             ...coverage,
+            // Files written before the flag (null) still start a race's lap 1
+            // on the grid; an explicit false means the start lights were missed.
             ...judgeLapCoverage(
               lap.lapTime,
               coverage,
               trackLengthM,
-              lap.standingStart,
+              lap.standingStart ??
+                (isRaceSessionType(session.session_type) && lap.lapNumber === 1
+                  ? true
+                  : null),
             ),
           };
         })

@@ -186,8 +186,8 @@ test("laps.json standing_start marks restarts, and a race's lap 1 stands whateve
           lap(4, 3000, true), // flagged, but recorded only from 3 km in
         ],
       },
-      // A file written before the flag existed
-      { index: 1, name: "GASLY", laps: [lap(1, 10)] },
+      // A file written before the flag existed: its grid sits 160 m past the line
+      { index: 1, name: "GASLY", laps: [lap(1, 160)] },
     ],
   });
   const { manifest } = await openLapRecording(bytes, {
