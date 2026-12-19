@@ -390,6 +390,11 @@ export interface RaceControlEvent {
   "old-state"?: boolean;
   "new-state"?: boolean;
   "lap-distance"?: number | null;
+  /**
+   * Each involved car's own lap, in `involved-drivers` order; `lap-number` is
+   * the leader's. Pits n' Giggles' incident viewer branch adds it.
+   */
+  "car-laps"?: (number | null)[];
   sector?: RaceControlSector | null;
   "segment-info"?: RaceControlSegmentInfo | null;
   [key: string]: unknown;

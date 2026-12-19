@@ -30,6 +30,17 @@ export const LAPS_QUERY_PARAM = "laps";
 const SOLO_MARKER = "solo";
 /** Element id the section mounts on, so entry-point links can scroll to it. */
 export const LAP_TELEMETRY_ANCHOR = "lap-telemetry";
+/**
+ * Lap distance in metres the linked laps open on, such as where a
+ * race-control incident happened. It belongs to the laps `?laps=` names, so
+ * picking other laps drops it.
+ */
+export const LAP_FOCUS_QUERY_PARAM = "at";
+
+export function parseLapFocus(param: string | null): number | undefined {
+  if (!param || !/^-?\d+(\.\d+)?$/.test(param)) return undefined;
+  return Number(param);
+}
 
 export interface LapRef {
   recordingSlug: string;
@@ -364,8 +375,7 @@ export function importedLapRefs(
     fastest(
       mine.filter(
         (candidate) =>
-          trackTabForSessionType(candidate.recording.type) ===
-          family.kind,
+          trackTabForSessionType(candidate.recording.type) === family.kind,
       ),
     ) ?? fastest(mine);
   return [a?.ref, theirs].filter((ref): ref is LapRef => !!ref);

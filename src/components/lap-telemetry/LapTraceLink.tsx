@@ -6,17 +6,19 @@ import { cn } from "../../utils/cn";
 export function LapTraceLink({
   href,
   className,
+  title = "Open in Lap Telemetry",
 }: {
   href: string;
   className?: string;
+  title?: string;
 }) {
   return (
     <Link
       to={href}
       preventScrollReset
       replace
-      title="Open in Lap Telemetry"
-      aria-label="Open in Lap Telemetry"
+      title={title}
+      aria-label={title}
       className={cn(
         "inline-flex items-center rounded p-0.5 align-middle text-tone-500 transition-colors hover:bg-tone-800 hover:text-cyan-300",
         className,

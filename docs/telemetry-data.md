@@ -23,6 +23,11 @@ How to read Pits n' Giggles (PnG) session JSON: identity, units, and the exporte
 - Legacy exporter-derived track slugs keep resolving, so old bookmarks redirect to the canonical circuit route.
 - Turn numbers follow the official numbering in `getTrackCorners()`. Race-control locations come from PnG's `segment-info`, so `normalizeSession()` relabels the segments in `PNG_TURN_FIXES` where PnG's numbers differ; add a range there rather than patching labels in components.
 
+## Race control
+
+- A message's `lap-number` is the leader's lap when it fired, not the involved cars'. `lap-distance`, `sector` and `segment-info` are the first involved car's.
+- Pits n' Giggles' incident viewer branch adds `car-laps`, each involved car's own lap; until a save carries it, `raceIncident()` (`src/analysis/raceIncidents.ts`) matches each car's lap from the lap history. Read it from there rather than trusting `lap-number` for a car.
+
 ## Lap timing validity
 
 - PnG can mark a partial sector fragment as a valid lap while copying that sector into `lap-time-in-ms`. Use `hasCompleteLapTiming()` / `isCompleteValidLap()` for full-lap stats, not just the bit flags and a positive total.
