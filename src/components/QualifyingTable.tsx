@@ -20,6 +20,9 @@ import {
 interface QualifyingTableProps {
   session: TelemetrySession;
   focusedDriverIndex: number;
+  /** Row click: open that driver's drawer. */
+  onDriverSelect?: (name: string) => void;
+  selectedDriverName?: string | null;
 }
 
 /**
@@ -28,6 +31,8 @@ interface QualifyingTableProps {
 export function QualifyingTable({
   session,
   focusedDriverIndex,
+  onDriverSelect,
+  selectedDriverName,
 }: QualifyingTableProps) {
   const [focusedOnly, toggleFocusedOnly] = usePlayerOnly();
   const model = buildQualifyingTableModel({
@@ -41,6 +46,9 @@ export function QualifyingTable({
       <SectionHeader
         size="sm"
         title={formatQualifyingTableTitle(session)}
+        hint={
+          onDriverSelect ? "Click a driver to see their session" : undefined
+        }
         action={
           <FocusToggle value={focusedOnly} onChange={toggleFocusedOnly} />
         }
@@ -64,6 +72,8 @@ export function QualifyingTable({
           <tbody>
             {model.rows.map((row) => {
               const isFocused = row.driver.index === focusedDriverIndex;
+              const name = row.driver["driver-name"];
+              const clickable = !!onDriverSelect && !isFocused;
               const [rowS1, rowS2, rowS3] = row.sectorTimes;
               const gap =
                 row.position === 1
@@ -77,9 +87,12 @@ export function QualifyingTable({
               return (
                 <tr
                   key={row.driver.index}
+                  onClick={clickable ? () => onDriverSelect?.(name) : undefined}
                   className={cn(
                     tableRowClass,
                     isFocused && tableRowFocusedClass,
+                    clickable && "cursor-pointer hover:bg-tone-800/50",
+                    selectedDriverName === name && "bg-tone-800/60",
                   )}
                 >
                   <td className={tableCellClass()}>{row.position}</td>
@@ -88,7 +101,22 @@ export function QualifyingTable({
                       className="inline-block w-1 h-3 rounded-sm mr-1.5 align-middle"
                       style={{ backgroundColor: getTeamColor(row.driver.team) }}
                     />
-                    {row.driver["driver-name"]}
+                    {clickable ? (
+                      <button
+                        type="button"
+                        className="text-left focus:outline-none focus-visible:underline"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onDriverSelect?.(name);
+                        }}
+                      >
+                        {row.driver["is-player"] ? "You" : name}
+                      </button>
+                    ) : row.driver["is-player"] ? (
+                      "You"
+                    ) : (
+                      name
+                    )}
                   </td>
                   <td
                     className={tableCellClass({ className: "text-tone-400" })}

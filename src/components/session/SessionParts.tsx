@@ -32,7 +32,14 @@ export interface StatDoor {
 /** The numbers row under a hero; each one opens the place with its story. */
 export function StatDoors({ stats }: { stats: StatDoor[] }) {
   return (
-    <div className="mt-4 grid grid-cols-2 gap-px overflow-hidden rounded-2xl bg-tone-800 ring-1 ring-tone-800 md:grid-cols-4">
+    <div
+      className={cn(
+        "mt-4 grid grid-cols-2 gap-px overflow-hidden rounded-2xl bg-tone-800 ring-1 ring-tone-800",
+        // A row of three (another driver's session drops your PB) fills
+        // the width instead of leaving an empty fourth cell.
+        stats.length === 3 ? "md:grid-cols-3" : "md:grid-cols-4",
+      )}
+    >
       {stats.map((stat) => {
         const body = (
           <>

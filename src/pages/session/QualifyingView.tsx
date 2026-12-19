@@ -40,6 +40,10 @@ import { SessionDriverSelect } from "../../components/SessionDriverSelect";
 import { LapTelemetrySection } from "../../components/lap-telemetry/LapTelemetrySection";
 import { DuplicateNotice } from "../../components/DuplicateNotice";
 import { SessionSetup } from "./SessionSetup";
+import { QualiDriverPanel } from "./QualiDriverPanel";
+import { useDriverParams } from "../../hooks/useDriverParams";
+import { Button } from "../../components/ui/Button";
+import { driverDrawerColumnClass } from "../../components/session/DriverDrawer";
 
 const TABS = [
   { key: "overview", label: "Overview" },
@@ -48,6 +52,9 @@ const TABS = [
   { key: "lap-telemetry", label: "Lap telemetry" },
   { key: "setup", label: "Setup" },
 ] as const;
+
+/** The game saves only your car's setup, so another driver's session has none. */
+const THEIR_SESSION_TABS = TABS.filter((t) => t.key !== "setup");
 
 /** Gap rows around you: the front of the grid and the cars either side. */
 const GAP_ROWS = 7;
@@ -59,12 +66,23 @@ export function QualifyingView({
   session: TelemetrySession;
   slug: string;
 }) {
-  const [tab, setTab] = useSessionTab(TABS);
+  const drivers = session["classification-data"] ?? [];
+  // "Open their session" (?as=) re-centres the page on another driver.
+  const {
+    player,
+    viewed,
+    viewingOther,
+    drawerDriver,
+    openDriver,
+    openSession,
+  } = useDriverParams(drivers);
+  const tabs = viewingOther ? THEIR_SESSION_TABS : TABS;
+  const [tab, setTab] = useSessionTab(tabs);
+  const their = viewingOther ? "their" : "your";
   const navigate = useNavigate();
   const { activeFormulaKey } = useTelemetry();
   const scoped = useScopedSessions();
   const summaryMeta = scoped.find((s) => s.slug === slug);
-  const drivers = session["classification-data"] ?? [];
   const [focusedIndex, setFocusedIndex] = useState(
     () => findFocusedDriver(session)?.index ?? 0,
   );
@@ -72,7 +90,7 @@ export function QualifyingView({
     () => setFocusedIndex(findFocusedDriver(session)?.index ?? 0),
     [session],
   );
-  const focused = drivers.find((d) => d.index === focusedIndex);
+  const focused = viewed ?? drivers.find((d) => d.index === focusedIndex);
   const [expandedWorth, setExpandedWorth] = useState(false);
   const info = session["session-info"];
   const trackName = summaryMeta?.track ?? String(info["track-id"]);
@@ -90,7 +108,8 @@ export function QualifyingView({
   );
   const worth = useMemo(
     () =>
-      summary && focused
+      // Worth a look is coaching for you, so another driver's session has none.
+      summary && focused && !viewingOther
         ? buildQualiWorthALook({
             session,
             driver: focused,
@@ -99,7 +118,7 @@ export function QualifyingView({
             trackName: getTrackDisplayName(trackName),
           })
         : [],
-    [summary, focused, session, pbs, trackName],
+    [summary, focused, session, pbs, trackName, viewingOther],
   );
   const openTarget = (target: WorthTarget) => {
     if (target === "track") {
@@ -145,11 +164,11 @@ export function QualifyingView({
       session={session}
       slug={slug}
       kind="qualifying"
-      tabs={TABS}
+      tabs={tabs}
       activeTab={tab}
       onTabChange={setTab}
       actions={
-        !drivers.some((d) => d["is-player"]) ? (
+        !player ? (
           <SessionDriverSelect
             session={session}
             focusedDriverIndex={focusedIndex}
@@ -157,6 +176,26 @@ export function QualifyingView({
             size="sm"
             width="compact"
           />
+        ) : viewingOther && focused ? (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-tone-400">
+            Viewing
+            <SessionDriverSelect
+              session={session}
+              focusedDriverIndex={focused.index}
+              onFocusedDriverChange={(index) =>
+                openSession(drivers.find((d) => d.index === index))
+              }
+              size="sm"
+              width="compact"
+            />
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => openSession(player)}
+            >
+              Back to your session
+            </Button>
+          </div>
         ) : undefined
       }
     >
@@ -174,6 +213,9 @@ export function QualifyingView({
     );
 
   const ownIndex = field.findIndex((r) => r.d.index === focused.index);
+  const drawerPosition = drawerDriver
+    ? field.findIndex((r) => r.d.index === drawerDriver.index)
+    : -1;
   const gapRows =
     ownIndex < GAP_ROWS - 1
       ? field.slice(0, GAP_ROWS)
@@ -198,9 +240,9 @@ export function QualifyingView({
             summary.idealMs &&
             summary.bestMs - summary.idealMs < 5 &&
             summary.bestLapNumber > 0
-              ? `Lap ${summary.bestLapNumber} had all your best sectors`
+              ? `Lap ${summary.bestLapNumber} had all ${their} best sectors`
               : summary.idealMs
-                ? `${((summary.bestMs - summary.idealMs) / 1000).toFixed(3)} s left in your laps`
+                ? `${((summary.bestMs - summary.idealMs) / 1000).toFixed(3)} s left in ${their} laps`
                 : undefined,
           onOpen: () => setTab("laps"),
         },
@@ -219,26 +261,37 @@ export function QualifyingView({
           value: pole ? msToLapTime(pole.ms) : "—",
           note: pole
             ? pole.d.index === focused.index
-              ? "Yours"
+              ? viewingOther
+                ? "Theirs"
+                : "Yours"
               : pole.d["driver-name"]
             : undefined,
           onOpen: () => setTab("results"),
         },
-        {
-          label: `PB at ${getTrackDisplayName(trackName)}`,
-          icon: Trophy,
-          value: pbs?.bestQualiLapMs
-            ? msToLapTime(Math.min(pbs.bestQualiLapMs, summary.bestMs))
-            : msToLapTime(summary.bestMs),
-          tone: "best",
-          note:
-            pbs?.bestQualiLapMs && summary.bestMs > pbs.bestQualiLapMs
-              ? `this lap was +${((summary.bestMs - pbs.bestQualiLapMs) / 1000).toFixed(3)}`
-              : "this lap",
-          to: activeFormulaKey
-            ? trackPath(activeFormulaKey, getTrackId(trackName), "qualifying")
-            : undefined,
-        },
+        // Your track PB says nothing about another driver's lap.
+        ...(viewingOther
+          ? []
+          : [
+              {
+                label: `PB at ${getTrackDisplayName(trackName)}`,
+                icon: Trophy,
+                value: pbs?.bestQualiLapMs
+                  ? msToLapTime(Math.min(pbs.bestQualiLapMs, summary.bestMs))
+                  : msToLapTime(summary.bestMs),
+                tone: "best",
+                note:
+                  pbs?.bestQualiLapMs && summary.bestMs > pbs.bestQualiLapMs
+                    ? `this lap was +${((summary.bestMs - pbs.bestQualiLapMs) / 1000).toFixed(3)}`
+                    : "this lap",
+                to: activeFormulaKey
+                  ? trackPath(
+                      activeFormulaKey,
+                      getTrackId(trackName),
+                      "qualifying",
+                    )
+                  : undefined,
+              } satisfies StatDoor,
+            ]),
       ]
     : [];
 
@@ -291,7 +344,7 @@ export function QualifyingView({
                       P{row.position}
                     </span>
                     <span className="truncate">
-                      {me && row.d["is-player"] ? "You" : row.d["driver-name"]}
+                      {row.d["is-player"] ? "You" : row.d["driver-name"]}
                     </span>
                     <span className="hidden h-1.5 overflow-hidden rounded-full bg-tone-800 sm:block">
                       <span
@@ -350,7 +403,7 @@ export function QualifyingView({
                         {best
                           ? "Session best"
                           : pole?.d.index === focused.index
-                            ? "your pole lap"
+                            ? `${their} pole lap`
                             : `${delta > 0 ? "+" : delta < 0 ? "−" : ""}${(Math.abs(delta) / 1000).toFixed(3)} to pole`}
                       </div>
                     </div>
@@ -360,12 +413,14 @@ export function QualifyingView({
             )}
           </section>
           <StatDoors stats={stats} />
-          <WorthList
-            items={worth}
-            onOpen={openTarget}
-            expanded={expandedWorth}
-            onExpand={() => setExpandedWorth(true)}
-          />
+          {!viewingOther && (
+            <WorthList
+              items={worth}
+              onOpen={openTarget}
+              expanded={expandedWorth}
+              onExpand={() => setExpandedWorth(true)}
+            />
+          )}
         </>
       )}
       {tab === "laps" && (
@@ -377,16 +432,45 @@ export function QualifyingView({
             }
             perLapInfo={focused["per-lap-info"] ?? []}
             lapTraceHref={lapTraceHref}
+            title={
+              viewingOther ? `${focused["driver-name"]}'s laps` : undefined
+            }
           />
         </Panel>
       )}
       {tab === "results" && (
-        <Panel>
-          <QualifyingTable
-            session={session}
-            focusedDriverIndex={focusedIndex}
-          />
-        </Panel>
+        <div
+          className={cn("grid gap-5", drawerDriver && driverDrawerColumnClass)}
+        >
+          <Panel className="min-w-0">
+            <QualifyingTable
+              session={session}
+              focusedDriverIndex={focused.index}
+              onDriverSelect={(name) => openDriver(name)}
+              selectedDriverName={drawerDriver?.["driver-name"]}
+            />
+          </Panel>
+          {drawerDriver && (
+            <QualiDriverPanel
+              key={drawerDriver.index}
+              driver={drawerDriver}
+              you={player}
+              position={drawerPosition >= 0 ? drawerPosition + 1 : null}
+              gapToPoleMs={
+                drawerPosition >= 0 && pole
+                  ? field[drawerPosition].ms - pole.ms
+                  : null
+              }
+              onClose={() => openDriver(null)}
+              onOpenSession={() =>
+                openSession(
+                  drawerDriver,
+                  drawerDriver["is-player"] ? "keep" : "first",
+                )
+              }
+            />
+          )}
+        </div>
       )}
       {tab === "lap-telemetry" && (
         <LapTelemetrySection
@@ -394,7 +478,7 @@ export function QualifyingView({
             kind: "session",
             sessionSlug: slug,
             duplicateSlugs: summaryMeta?.duplicateSlugs,
-            focusedDriverIndex: focusedIndex,
+            focusedDriverIndex: focused.index,
           }}
         />
       )}
