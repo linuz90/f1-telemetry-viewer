@@ -1,12 +1,12 @@
 import { useState, useMemo, type KeyboardEvent, type ReactNode } from "react";
 import {
   buildFallbackRaceRows,
-  buildPenaltiesByDriver,
   buildRaceDriverStats,
   buildRaceResultHighlights,
   formatFallbackRaceGap,
   formatRaceGap,
   listRacePaceCompounds,
+  penaltiesForDriver,
   resolveRaceResultDriverIndex,
   sortRaceStintHistoryRows,
   type RaceResultSortKey,
@@ -237,10 +237,6 @@ export function RaceResultsTable({
         drivers.map((d) => [d.index, buildDriverRace(session, d)]),
       ),
     [session, drivers],
-  );
-  const penaltiesByDriver = useMemo(
-    () => buildPenaltiesByDriver(raceControlEvents),
-    [raceControlEvents],
   );
 
   const rows = useMemo<ResultRow[]>(() => {
@@ -545,7 +541,9 @@ export function RaceResultsTable({
                 stats?.racePaceRankEligible === true &&
                 racePace > 0 &&
                 Math.abs(racePace - highlights.bestPaceMs) < 1;
-              const penalties = penaltiesByDriver.get(row.name) ?? [];
+              const penalties = driver
+                ? penaltiesForDriver(raceControlEvents, driver, drivers)
+                : [];
               const gridGain = row.grid > 0 ? row.grid - row.position : null;
               const wear = race ? wearPerLapOn(race, compound) : null;
               const clickable = !!onDriverSelect && !!driver && !isFocused;

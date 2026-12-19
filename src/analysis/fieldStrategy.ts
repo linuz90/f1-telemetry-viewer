@@ -12,7 +12,7 @@ import {
   detectDamageFaults,
   type DamageFault,
 } from "./damageAnalysis";
-import { isRestrictedTelemetry } from "../utils/stats/drivers";
+import { findStintResult, isRestrictedTelemetry } from "../utils/stats/drivers";
 import {
   getCompletedStints,
   getDriverStints,
@@ -128,9 +128,7 @@ export function buildDriverRace(
   // Older saves keep some drivers' stints only in the exporter's v2 results.
   const v2Stints =
     getDriverStints(driver).length === 0
-      ? session["tyre-stint-history-v2"]?.find(
-          (e) => e.index === driver.index,
-        )?.["tyre-stint-history"]
+      ? findStintResult(session, driver)?.["tyre-stint-history"]
       : undefined;
   if (v2Stints?.length) driver = { ...driver, "tyre-set-history": v2Stints };
   const laps = driver["session-history"]?.["lap-history-data"] ?? [];

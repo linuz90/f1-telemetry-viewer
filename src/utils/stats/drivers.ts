@@ -71,10 +71,14 @@ export function findStintResult(
   // The car index first: hidden online names can repeat ("Ferrari" twice).
   const byIndex = entries.find((entry) => entry.index === driver.index);
   if (byIndex) return byIndex;
-  const byName = entries.filter(
-    (entry) => entry.index == null && entry.name === driver["driver-name"],
+  const name = driver["driver-name"];
+  const namesakes = (session["classification-data"] ?? []).filter(
+    (d) => d["driver-name"] === name,
   );
-  return byName.length === 1 ? byName[0] : undefined;
+  const byName = entries.filter(
+    (entry) => entry.index == null && entry.name === name,
+  );
+  return namesakes.length === 1 && byName.length === 1 ? byName[0] : undefined;
 }
 
 /**

@@ -374,25 +374,6 @@ export function penaltiesForDriver(
   });
 }
 
-export function buildPenaltiesByDriver(
-  raceControlEvents: readonly RaceControlEvent[],
-): Map<string, RaceControlEvent[]> {
-  const map = new Map<string, RaceControlEvent[]>();
-  for (const event of raceControlEvents) {
-    if (event["message-type"] !== "PENALTY" || !event["driver-info"]?.name) {
-      continue;
-    }
-
-    const driverName = event["driver-info"].name;
-    // Keep the full event objects; the table may need more than a count for
-    // tooltips or future steward-context UI.
-    const penalties = map.get(driverName) ?? [];
-    penalties.push(event);
-    map.set(driverName, penalties);
-  }
-  return map;
-}
-
 function compareRaceGap(
   a: TyreStintHistoryV2Entry,
   b: TyreStintHistoryV2Entry,
@@ -664,7 +645,11 @@ export function buildStintComparisonRows({
     );
   const playerLaps = paceLaps(player);
   const others = allDrivers
-    .filter((driver) => driver.index !== player.index)
+    // A Restricted rival's wear isn't real data to compare against.
+    .filter(
+      (driver) =>
+        driver.index !== player.index && !isRestrictedTelemetry(driver),
+    )
     .map((driver) => ({
       driver,
       laps: paceLaps(driver),
