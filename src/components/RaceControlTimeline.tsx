@@ -533,14 +533,16 @@ export function RaceControlTimeline({
         <ScrollArea
           key={activeLapFilter}
           axis="y"
-          className={
-            pagedEvents.length > 8
-              ? cn(
-                  EVENT_VIEWPORT_HEIGHT,
-                  "scroll-mask-down-[1.5rem] max-h-[560px] pr-2 -mr-2",
-                )
-              : ""
-          }
+          className={cn(
+            // The sticky lap headers bleed 4 px past each side; clip them
+            // rather than scroll the list sideways.
+            "overflow-x-hidden",
+            pagedEvents.length > 8 &&
+              cn(
+                EVENT_VIEWPORT_HEIGHT,
+                "scroll-mask-down-[1.5rem] max-h-[560px] pr-2 -mr-2",
+              ),
+          )}
         >
           <div className="space-y-5 pb-0.5">
             {groups.map((group) => (
@@ -675,7 +677,8 @@ function RaceControlEventRow({
               {traceHref && (
                 <LapTraceLink
                   href={traceHref}
-                  title="Review in Lap telemetry"
+                  // Named per event, so a list of links tells them apart.
+                  title={`Review in Lap telemetry: ${formatRaceControlEvent(event)}`}
                 />
               )}
             </HStack>
