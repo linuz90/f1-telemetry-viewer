@@ -130,6 +130,22 @@ test("a car with no lap times still leaves the other car's lap", () => {
   assert.deepEqual(later?.laps, [{ driverIndex: 1, lapNumber: 3 }]);
 });
 
+test("a car whose own history was cut short is left out, not guessed", () => {
+  // Car 5's lap 2 is a sector fragment, so its history ends after lap 1 and
+  // its lap at the leader's lap 5 cannot be told.
+  const cutShort = driver(5, [62_000, 32_000, 62_000, 62_000, 62_000], 2);
+  for (const involved of [
+    [5, 1],
+    [1, 5],
+  ]) {
+    const incident = raceIncident(
+      session([cutShort]),
+      event({ "involved-drivers": involved, "lap-number": 5 }),
+    );
+    assert.deepEqual(incident?.laps, [{ driverIndex: 1, lapNumber: 5 }]);
+  }
+});
+
 test("another driver's partial lap does not shift the race clock", () => {
   // Car 5 counted a 20 s sector fragment as lap 1: summed naively, it would
   // start lap 3 at 80 s and pull the leader's lap 3 window early.

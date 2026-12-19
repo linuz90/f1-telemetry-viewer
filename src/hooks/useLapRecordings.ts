@@ -200,15 +200,17 @@ export function lapTelemetryHref(
 /**
  * Links that open a race-control incident in the Lap Telemetry section: both
  * cars' laps at the spot it happened, or the one recorded start to finish.
- * The focused driver's lap is A when they are involved. `sessionSlugs` names
- * the saves whose recording the incidents may use.
+ * The focused driver's lap is A when they are involved. Only this save's own
+ * recording counts: a save dedupe hid can be another start of the race, whose
+ * car indexes and lap numbers would match wrongly.
  */
 export function useIncidentTraceLinks(
   session: TelemetrySession,
-  sessionSlugs: readonly string[],
+  sessionSlug: string,
   focusedDriverIndex: number | undefined,
 ): ((event: RaceControlEvent) => string | undefined) | undefined {
-  const manifest = useSessionRecordingManifest(sessionSlugs);
+  const ownSave = useMemo(() => [sessionSlug], [sessionSlug]);
+  const manifest = useSessionRecordingManifest(ownSave);
   return useMemo(() => {
     if (!manifest) return undefined;
     // The laps the section can select: `manifestCandidates()`'s rule.

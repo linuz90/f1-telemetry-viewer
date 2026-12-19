@@ -121,7 +121,9 @@ interface InferContext {
  * put it there while the leader drove the message's lap: between the first
  * car starting that lap and the first starting the next. A car still
  * finishing the lap before while the leader has crossed the line is the
- * common case, about one incident in six.
+ * common case, about one incident in six. A lap whose passage lands more than
+ * half a lap from that moment is not the car's: its history was cut short,
+ * so it is left out rather than guessed.
  */
 function inferLap(
   times: readonly number[],
@@ -149,8 +151,10 @@ function inferLap(
   // the later lap wins.
   for (let lap = leaderLap; lap >= 1; lap--) {
     const atMs = passMs(times, lap, fraction);
-    if (atMs === undefined) continue;
+    const duration = lapDurationMs(times, lap);
+    if (atMs === undefined || duration === undefined) continue;
     const miss = missMs(atMs);
+    if (miss > duration / 2) continue;
     if (!best || miss < best.missMs) best = { lap, missMs: miss };
   }
   return best?.lap ?? null;
@@ -178,16 +182,24 @@ function lapStartMs(times: readonly number[], lap: number): number | undefined {
 }
 
 /**
- * When a car passed `fraction` of the way round this lap. A lap still running
- * when the save ended, or the car stopped, borrows the lap before's time.
+ * A lap's time; a lap still running when the save ended, or the car stopped,
+ * borrows the lap before's.
  */
+function lapDurationMs(
+  times: readonly number[],
+  lap: number,
+): number | undefined {
+  return times[lap - 1] ?? times[lap - 2];
+}
+
+/** When a car passed `fraction` of the way round this lap. */
 function passMs(
   times: readonly number[],
   lap: number,
   fraction: number,
 ): number | undefined {
   const start = lapStartMs(times, lap);
-  const duration = times[lap - 1] ?? times[lap - 2];
+  const duration = lapDurationMs(times, lap);
   return start === undefined || duration === undefined
     ? undefined
     : start + fraction * duration;
