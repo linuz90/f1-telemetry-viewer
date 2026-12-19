@@ -1,6 +1,7 @@
 import type { DriverData } from "../types/telemetry";
 import { sectorTimeMs } from "../utils/format";
 import { isCompleteValidLap } from "../utils/stats/laps";
+import { driverBestLapTimeMs } from "../utils/stats/drivers";
 import { getLapCompoundMap } from "../utils/stats/tyres";
 
 /**
@@ -54,14 +55,24 @@ export function buildQualiDriverCard(
   you: DriverData | undefined,
 ): QualiDriverCard {
   const laps = driver["session-history"]?.["lap-history-data"] ?? [];
-  const best = bestValidLap(driver);
-  const mine = you && you.index !== driver.index ? bestValidLap(you) : null;
+  // The classified time is the result, as in the Results table; a history
+  // lap only lends its sectors when it is that same lap.
+  const official = (d: DriverData) => driverBestLapTimeMs(d) || null;
+  const lap = bestValidLap(driver);
+  const bestMs = official(driver) ?? lap?.ms ?? null;
+  const best =
+    lap && bestMs != null && Math.abs(lap.ms - bestMs) < 1 ? lap : null;
+  const isOther = !!you && you.index !== driver.index;
+  const myLap = isOther ? bestValidLap(you) : null;
+  const myMs = isOther ? (official(you) ?? myLap?.ms ?? null) : null;
+  const mine =
+    myLap && myMs != null && Math.abs(myLap.ms - myMs) < 1 ? myLap : null;
   const sectors =
     best && best.sectors.every((ms) => ms > 0) ? best.sectors : null;
   const mySectors =
     mine && mine.sectors.every((ms) => ms > 0) ? mine.sectors : null;
   return {
-    bestMs: best?.ms ?? null,
+    bestMs,
     sectors,
     bestLapNumber: best?.lapNumber ?? null,
     compound: best
@@ -69,7 +80,7 @@ export function buildQualiDriverCard(
       : null,
     lapsRun: laps.filter((lap) => lap["lap-time-in-ms"] > 0).length,
     validLaps: laps.filter(isCompleteValidLap).length,
-    deltaMs: best && mine ? best.ms - mine.ms : null,
+    deltaMs: bestMs != null && myMs != null ? bestMs - myMs : null,
     sectorDeltasMs:
       sectors && mySectors
         ? [

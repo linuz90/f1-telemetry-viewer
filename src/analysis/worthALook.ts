@@ -374,7 +374,7 @@ export function buildRaceWorthALook({
       id: "field-strategy",
       tone: "note",
       claim: fieldStory.claim,
-      evidence: fieldStory.evidence,
+      evidence: fieldStory.evidence || undefined,
       target: "results",
       targetLabel: "Results",
       weight: FIELD_STORY_WEIGHT,

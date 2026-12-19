@@ -503,6 +503,24 @@ export function buildFallbackRaceRows({
   });
 }
 
+/** A lapped or unclassified car's total is over a shorter distance, so only
+ *  same-lap finishers get a time gap. */
+export function formatFallbackRaceGap(
+  driver: DriverData,
+  leader: DriverData | undefined,
+): string {
+  const fc = driver["final-classification"]!;
+  const status = fc["result-status"];
+  if (status && !/FINISHED/i.test(status)) return status;
+  if (fc.position === 1 || !leader) return "Leader";
+  const lfc = leader["final-classification"]!;
+  const down = lfc["num-laps"] - fc["num-laps"];
+  if (down > 0) return `+${down} lap${down === 1 ? "" : "s"}`;
+  const total = (c: typeof fc) =>
+    c["total-race-time"] + (c["penalties-time"] ?? 0);
+  return `+${(total(fc) - total(lfc)).toFixed(3)}s`;
+}
+
 export function formatRaceGap(entry: TyreStintHistoryV2Entry): string {
   const gap = entry["delta-to-leader"];
   const status = entry["result-status"];

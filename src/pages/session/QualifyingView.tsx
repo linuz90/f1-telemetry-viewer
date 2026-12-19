@@ -297,6 +297,11 @@ export function QualifyingView({
 
   return shell(
     <>
+      {tab === "overview" && !summary && (
+        <p className="text-sm text-tone-500">
+          No valid lap in this session. Every lap is on the Laps tab.
+        </p>
+      )}
       {tab === "overview" && summary && (
         <>
           <section className={cn(heroCardClass, "overflow-hidden")}>
@@ -446,8 +451,8 @@ export function QualifyingView({
             <QualifyingTable
               session={session}
               focusedDriverIndex={focused.index}
-              onDriverSelect={(name) => openDriver(name)}
-              selectedDriverName={drawerDriver?.["driver-name"]}
+              onDriverSelect={openDriver}
+              selectedDriverIndex={drawerDriver?.index}
             />
           </Panel>
           {drawerDriver && (
@@ -462,12 +467,17 @@ export function QualifyingView({
                   : null
               }
               onClose={() => openDriver(null)}
-              onOpenSession={() =>
-                openSession(
-                  drawerDriver,
-                  drawerDriver["is-player"] ? "keep" : "first",
-                )
-              }
+              onOpenSession={() => {
+                // A spectator save has no "you": the driver picker moves.
+                if (!player) {
+                  setFocusedIndex(drawerDriver.index);
+                  openSession(undefined, "first");
+                } else
+                  openSession(
+                    drawerDriver,
+                    drawerDriver["is-player"] ? "keep" : "first",
+                  );
+              }}
             />
           )}
         </div>
@@ -479,6 +489,8 @@ export function QualifyingView({
             sessionSlug: slug,
             duplicateSlugs: summaryMeta?.duplicateSlugs,
             focusedDriverIndex: focused.index,
+            // Their laps read against yours first, as everywhere else.
+            rivalDriverIndex: viewingOther ? player?.index : undefined,
           }}
         />
       )}

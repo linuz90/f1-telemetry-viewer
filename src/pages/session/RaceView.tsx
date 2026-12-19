@@ -23,7 +23,10 @@ import {
   buildPenaltiesByDriver,
   buildRaceDriverStats,
 } from "../../analysis/resultsAnalysis";
-import { buildFieldStrategyStory } from "../../analysis/fieldStrategy";
+import {
+  buildFieldStrategyStory,
+  isRestrictedTelemetry,
+} from "../../analysis/fieldStrategy";
 import {
   buildStartReactionModel,
   type StartReactionRating,
@@ -309,6 +312,12 @@ export function RaceView({
   }
 
   const { story, pace, headline, series, bands, events, start } = model;
+  // A Restricted rival's wear and damage aren't real data (docs/ui.md).
+  const focusedRestricted = isRestrictedTelemetry(focused);
+  const compareWear =
+    compare && compareSeries && !isRestrictedTelemetry(compare)
+      ? compareSeries
+      : null;
   const reaction = start && (
     <span
       title={`${start.label}: ${start.detail}`}
@@ -781,7 +790,9 @@ export function RaceView({
               own only.
             </p>
           </Panel>
-          <DamageTimeline perLapInfo={focused["per-lap-info"] ?? []} />
+          {!focusedRestricted && (
+            <DamageTimeline perLapInfo={focused["per-lap-info"] ?? []} />
+          )}
           <Panel title="Every lap">
             <LapTable
               driver={focused}
@@ -794,7 +805,15 @@ export function RaceView({
         </>
       )}
 
-      {tab === "tyres" && (
+      {tab === "tyres" && focusedRestricted && (
+        <Panel title="Tyres">
+          <p className="text-sm text-tone-400">
+            {focusName} raced with Restricted telemetry, so their tyres and wear
+            aren't in the save.
+          </p>
+        </Panel>
+      )}
+      {tab === "tyres" && !focusedRestricted && (
         <>
           <Panel
             title="Tyre wear"
@@ -808,8 +827,8 @@ export function RaceView({
                   kind: "wear",
                   height: 170,
                   wear: series.wear,
-                  compare: compareSeries?.wear,
-                  compareStints: compareSeries?.stints,
+                  compare: compareWear?.wear,
+                  compareStints: compareWear?.stints,
                 },
               ]}
               bands={bands}
@@ -827,12 +846,12 @@ export function RaceView({
                         },
                       ]
                     : []),
-                  ...(compare && compareSeries?.wear[lap - 1] != null
+                  ...(compare && compareWear?.wear[lap - 1] != null
                     ? [
                         {
                           tone: "compare" as const,
-                          value: `${Math.round(compareSeries.wear[lap - 1]!)}%`,
-                          label: `${compareName} · ${compareSeries.compoundByLap.get(lap) ?? ""}`,
+                          value: `${Math.round(compareWear.wear[lap - 1]!)}%`,
+                          label: `${compareName} · ${compareWear.compoundByLap.get(lap) ?? ""}`,
                         },
                       ]
                     : []),
@@ -1179,8 +1198,8 @@ export function RaceView({
                 focusedDriverIndex={focusedDriverIndex}
                 raceControlEvents={raceControl}
                 bands={bands}
-                onDriverSelect={(name) => openDriver(name)}
-                selectedDriverName={panelDriver?.["driver-name"]}
+                onDriverSelect={openDriver}
+                selectedDriverIndex={panelDriver?.index}
               />
             </Panel>
             {raceControl.length > 0 && (
@@ -1214,12 +1233,18 @@ export function RaceView({
               }
               compareLabel={viewingOther ? focusName : "you"}
               onClose={() => openDriver(null)}
-              onOpenRace={() =>
-                openRace(
-                  panelDriver,
-                  panelDriver["is-player"] ? "keep" : "first",
-                )
-              }
+              onOpenRace={() => {
+                // A spectator save has no "you" to come back to: the
+                // driver picker's focus moves instead.
+                if (isSpectator) {
+                  setFocusedIndex(panelDriver.index);
+                  openRace(undefined, "first");
+                } else
+                  openRace(
+                    panelDriver,
+                    panelDriver["is-player"] ? "keep" : "first",
+                  );
+              }}
               onCompare={() => {
                 setCompareIndex(panelDriver.index);
                 closeDrawerOnTab("laps");

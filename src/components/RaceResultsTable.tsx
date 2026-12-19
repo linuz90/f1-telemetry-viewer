@@ -4,6 +4,7 @@ import {
   buildPenaltiesByDriver,
   buildRaceDriverStats,
   buildRaceResultHighlights,
+  formatFallbackRaceGap,
   formatRaceGap,
   listRacePaceCompounds,
   resolveRaceResultDriverIndex,
@@ -23,6 +24,7 @@ import type {
   DriverData,
   RaceControlEvent,
   TelemetrySession,
+  TyreStint,
 } from "../types/telemetry";
 import { getCompoundColor, getTeamColor, getTeamName } from "../utils/colors";
 import { msToLapTime } from "../utils/format";
@@ -57,8 +59,8 @@ interface RaceResultsTableProps {
   /** Safety-car laps, washed behind every strategy strip. */
   bands?: readonly LapChartBand[];
   /** Row click: open that driver's drawer. */
-  onDriverSelect?: (name: string) => void;
-  selectedDriverName?: string | null;
+  onDriverSelect?: (driver: DriverData) => void;
+  selectedDriverIndex?: number;
 }
 
 type ResultsView = "strategy" | "pace" | "speed";
@@ -94,6 +96,8 @@ interface ResultRow {
   gap: string;
   status: string;
   driver?: DriverData;
+  /** The exporter's own stints for this row, for saves whose drivers lack them. */
+  v2Stints?: TyreStint[];
 }
 
 function SortIcon({
@@ -178,21 +182,6 @@ function SessionPeakValue({
   );
 }
 
-/** A lapped or unclassified car's total is over a shorter distance, so only
- *  same-lap finishers get a time gap. */
-function fallbackGap(driver: DriverData, leader: DriverData | undefined) {
-  const fc = driver["final-classification"]!;
-  const status = fc["result-status"];
-  if (status && !/FINISHED/i.test(status)) return status;
-  if (fc.position === 1 || !leader) return "Leader";
-  const lfc = leader["final-classification"]!;
-  const down = lfc["num-laps"] - fc["num-laps"];
-  if (down > 0) return `+${down} lap${down === 1 ? "" : "s"}`;
-  const total = (c: typeof fc) =>
-    c["total-race-time"] + (c["penalties-time"] ?? 0);
-  return `+${(total(fc) - total(lfc)).toFixed(3)}s`;
-}
-
 function shortStatus(status: string): string | undefined {
   if (/DISQUALIFIED|DSQ/i.test(status)) return "DSQ";
   if (/RETIRED|DID_NOT_FINISH|DNF/i.test(status)) return "DNF";
@@ -211,7 +200,7 @@ export function RaceResultsTable({
   raceControlEvents = [],
   bands = [],
   onDriverSelect,
-  selectedDriverName,
+  selectedDriverIndex,
 }: RaceResultsTableProps) {
   const [view, setView] = useState<ResultsView>("strategy");
   const [sortKey, setSortKey] = useState<SortKey>("pos");
@@ -276,6 +265,7 @@ export function RaceResultsTable({
           gap: formatRaceGap(entry),
           status: entry["result-status"] ?? "",
           driver: drivers.find((d) => d.index === index),
+          v2Stints: entry["tyre-stint-history"],
         };
       });
     }
@@ -293,7 +283,7 @@ export function RaceResultsTable({
       name: d["driver-name"],
       team: d.team,
       grid: d["final-classification"]!["grid-position"],
-      gap: fallbackGap(d, leader),
+      gap: formatFallbackRaceGap(d, leader),
       status: d["final-classification"]!["result-status"] ?? "",
       driver: d,
     }));
@@ -547,12 +537,22 @@ export function RaceResultsTable({
               const driver = row.driver;
               const isFocused = driver?.index === focusedDriverIndex;
               const stats = driver ? driverStats.get(driver.index) : undefined;
-              const race = driver ? races.get(driver.index) : undefined;
+              const ownRace = driver ? races.get(driver.index) : undefined;
+              const race =
+                driver && ownRace?.stints.length === 0 && row.v2Stints?.length
+                  ? buildDriverRace(session, {
+                      ...driver,
+                      "tyre-set-history": row.v2Stints,
+                    })
+                  : ownRace;
               const bestLap = stats?.bestLap ?? 0;
               const racePace = stats?.racePace ?? 0;
-              const ers = stats?.ers ?? 0;
-              const ersHarv = stats?.ersHarv ?? 0;
-              const ersHarvestPct = stats?.ersHarvestPct ?? null;
+              // Restricted telemetry zeroes or garbles a rival's ERS.
+              const ers = race?.restricted ? 0 : (stats?.ers ?? 0);
+              const ersHarv = race?.restricted ? 0 : (stats?.ersHarv ?? 0);
+              const ersHarvestPct = race?.restricted
+                ? null
+                : (stats?.ersHarvestPct ?? null);
               const isBestLap =
                 bestLap > 0 && Math.abs(bestLap - highlights.bestLapMs) < 1;
               const isBestPace =
@@ -562,8 +562,8 @@ export function RaceResultsTable({
               const penalties = penaltiesByDriver.get(row.name) ?? [];
               const gridGain = row.grid > 0 ? row.grid - row.position : null;
               const wear = race ? wearPerLapOn(race, compound) : null;
-              const clickable = !!onDriverSelect && !isFocused;
-              const selectDriver = () => onDriverSelect?.(row.name);
+              const clickable = !!onDriverSelect && !!driver && !isFocused;
+              const selectDriver = () => driver && onDriverSelect?.(driver);
 
               return (
                 <tr
@@ -573,7 +573,9 @@ export function RaceResultsTable({
                     tableRowClass,
                     isFocused && tableRowFocusedClass,
                     clickable && "cursor-pointer hover:bg-tone-800/50",
-                    selectedDriverName === row.name && "bg-tone-800/60",
+                    driver != null &&
+                      selectedDriverIndex === driver.index &&
+                      "bg-tone-800/60",
                   )}
                 >
                   <td className={tableCellClass({ className: "tabular-nums" })}>

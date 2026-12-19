@@ -6,7 +6,11 @@ import type {
 } from "../types/telemetry";
 import { COMPOUND_COLORS } from "../constants/colors";
 import { buildDriverLapSeries } from "./lapChartModel";
-import { detectDamageFaults, type DamageFault } from "./damageAnalysis";
+import {
+  DAMAGE_SERIES_FIELDS,
+  detectDamageFaults,
+  type DamageFault,
+} from "./damageAnalysis";
 import {
   getCompletedStints,
   getDriverStints,
@@ -55,6 +59,8 @@ export interface FieldStint {
   endWheels: WheelWear | null;
   /** Green-flag worst-wheel wear per lap; null under 3 green laps. */
   wearPerLap: number | null;
+  /** Green-flag laps behind `wearPerLap`, its weight when stints combine. */
+  greenLaps: number;
   /** Mean of the stint's Race Pace laps; null under 2 of them. */
   paceMs: number | null;
   /** Ended in the pits rather than at the flag or a retirement. */
@@ -89,48 +95,11 @@ export interface DriverRace {
   faults: DamageFault[];
 }
 
-const BODY_PARTS: {
-  label: string;
-  value: (damage: PerLapInfo["car-damage-data"]) => number;
-  min: number;
-}[] = [
-  {
-    label: "Front wing",
-    // Left and right are the same wing's two sides; the worse one is the wing.
-    value: (d) =>
-      Math.max(
-        d["front-left-wing-damage"] ?? 0,
-        d["front-right-wing-damage"] ?? 0,
-      ),
-    min: DAMAGE_HIT_MIN,
-  },
-  {
-    label: "Rear wing",
-    value: (d) => d["rear-wing-damage"] ?? 0,
-    min: DAMAGE_HIT_MIN,
-  },
-  { label: "Floor", value: (d) => d["floor-damage"] ?? 0, min: DAMAGE_HIT_MIN },
-  {
-    label: "Diffuser",
-    value: (d) => d["diffuser-damage"] ?? 0,
-    min: DAMAGE_HIT_MIN,
-  },
-  {
-    label: "Sidepod",
-    value: (d) => d["sidepod-damage"] ?? 0,
-    min: DAMAGE_HIT_MIN,
-  },
-  {
-    label: "Engine",
-    value: (d) => d["engine-damage"] ?? 0,
-    min: POWER_UNIT_HIT_MIN,
-  },
-  {
-    label: "Gearbox",
-    value: (d) => d["gear-box-damage"] ?? 0,
-    min: POWER_UNIT_HIT_MIN,
-  },
-];
+/** Hit threshold per damage field; body parts use DAMAGE_HIT_MIN. */
+const HIT_MIN_BY_FIELD: Record<string, number> = {
+  engine: POWER_UNIT_HIT_MIN,
+  gearbox: POWER_UNIT_HIT_MIN,
+};
 
 export function isRestrictedTelemetry(driver: DriverData): boolean {
   return driver["telemetry-settings"] === "Restricted";
@@ -160,13 +129,16 @@ export function buildDriverRace(
   const restricted = isRestrictedTelemetry(driver);
   const laps = driver["session-history"]?.["lap-history-data"] ?? [];
   const series = buildDriverLapSeries(driver, session);
-  const stints = getCompletedStints(getDriverStints(driver));
+  const allStints = getDriverStints(driver);
+  // The strip drops a final one-lap set (a retirement on the out-lap), but
+  // the stop that fitted it still happened.
+  const stints = getCompletedStints(allStints);
   const neutralised = getNeutralisedLaps(driver["per-lap-info"]);
   const status = driver["final-classification"]?.["result-status"] ?? "";
   const lastLap = Math.max(
     driver["final-classification"]?.["num-laps"] ?? 0,
     laps.filter((lap) => lap["lap-time-in-ms"] > 0).length,
-    stints.at(-1)?.["end-lap"] ?? 0,
+    allStints.at(-1)?.["end-lap"] ?? 0,
   );
 
   const fieldStints: FieldStint[] = stints.map((stint, i) => {
@@ -196,50 +168,60 @@ export function buildDriverRace(
           ? null
           : life.wearPerLap,
       paceMs: series.stints[i]?.averageMs ?? null,
-      pitted: i < stints.length - 1,
+      greenLaps: life.greenLaps,
+      pitted: i < allStints.length - 1,
     };
   });
 
-  const { hits, repairs } = restricted
-    ? { hits: [], repairs: [] }
-    : findDamage(driver["per-lap-info"] ?? []);
+  const snapshots = restricted
+    ? []
+    : damageSnapshots(driver["per-lap-info"] ?? []);
+  const { hits, repairs } = findDamage(snapshots);
 
   return {
     index: driver.index,
     restricted,
     stints: fieldStints,
-    pitLaps: fieldStints.filter((s) => s.pitted).map((s) => s.to),
+    pitLaps: allStints
+      .slice(0, -1)
+      .map((s) => s["end-lap"])
+      .filter((lap) => lap > 0 && lap <= lastLap),
     lastLap,
     retired: RETIRED_STATUS.test(status),
     hits,
     repairs,
-    faults: restricted ? [] : detectDamageFaults(driver["per-lap-info"] ?? []),
+    faults: detectDamageFaults(snapshots),
   };
 }
 
-function findDamage(perLap: readonly PerLapInfo[]): {
+/** Laps with a damage snapshot, in order: older exports skip some. */
+function damageSnapshots(perLap: readonly PerLapInfo[]): PerLapInfo[] {
+  return perLap
+    .filter((lap) => lap["car-damage-data"])
+    .sort((a, b) => a["lap-number"] - b["lap-number"]);
+}
+
+function findDamage(snapshots: readonly PerLapInfo[]): {
   hits: DamageHit[];
   repairs: DamageRepair[];
 } {
   const hits: DamageHit[] = [];
   const repairs: DamageRepair[] = [];
-  const ordered = [...perLap]
-    .filter((lap) => lap["car-damage-data"])
-    .sort((a, b) => a["lap-number"] - b["lap-number"]);
-  for (const part of BODY_PARTS) {
+  for (const field of DAMAGE_SERIES_FIELDS) {
+    const min = HIT_MIN_BY_FIELD[field.key] ?? DAMAGE_HIT_MIN;
     let previous = 0;
-    for (const lap of ordered) {
-      const value = part.value(lap["car-damage-data"]);
+    for (const lap of snapshots) {
+      const value = field.getValue(lap);
       const lapNumber = Math.max(1, lap["lap-number"]);
-      if (value - previous >= part.min) {
+      if (value - previous >= min) {
         hits.push({
           lap: lapNumber,
-          part: part.label,
+          part: field.label,
           from: previous,
           to: value,
         });
       } else if (previous - value >= REPAIR_MIN_DROP) {
-        repairs.push({ lap: lapNumber, part: part.label });
+        repairs.push({ lap: lapNumber, part: field.label });
       }
       previous = value;
     }
@@ -301,24 +283,19 @@ export function compoundAverages(
     const paces = stints
       .map((s) => s.paceMs)
       .filter((ms): ms is number => ms != null);
-    const wears = stints
-      .map((s) => s.wearPerLap)
-      .filter((w): w is number => w != null);
     result.set(compound, {
       // Each stint pace already needed its own sample; any one is enough here.
       paceMs: paces.length
         ? paces.reduce((a, b) => a + b, 0) / paces.length
         : null,
-      wearPerLap: wears.length
-        ? wears.reduce((a, b) => a + b, 0) / wears.length
-        : null,
+      wearPerLap: wearPerLapOn(race, compound),
     });
   }
   return result;
 }
 
 /** Green-flag wear per lap over the driver's stints on `compound` (every
- *  stint when null), weighted by stint length. */
+ *  stint when null), weighted by green laps like `avgWearRate()`. */
 export function wearPerLapOn(
   race: DriverRace,
   compound: string | null,
@@ -328,23 +305,21 @@ export function wearPerLapOn(
   for (const stint of race.stints) {
     if (stint.wearPerLap == null) continue;
     if (compound && stint.compound !== compound) continue;
-    wear += stint.wearPerLap * stint.laps;
-    laps += stint.laps;
+    wear += stint.wearPerLap * stint.greenLaps;
+    laps += stint.greenLaps;
   }
   return laps > 0 ? wear / laps : null;
 }
 
 // --- Field story --------------------------------------------------------------
 
-/** Share of finishers on one stop count before it is "the field's" strategy. */
-export const FIELD_NORM_MIN_SHARE = 0.5;
 /** Finishers needed before a field norm means anything. */
 export const FIELD_NORM_MIN_FINISHERS = 4;
 
 const STOP_WORDS = ["no-stop", "one-stop", "two-stop", "three-stop"];
 const STOP_COUNT_WORDS = ["no times", "once", "twice", "three times"];
 
-export function stopWord(stops: number): string {
+function stopWord(stops: number): string {
   return STOP_WORDS[stops] ?? `${stops}-stop`;
 }
 
@@ -352,7 +327,8 @@ function stopCountWord(stops: number): string {
   return STOP_COUNT_WORDS[stops] ?? `${stops} times`;
 }
 
-/** "Medium to lap 13, then Hard" for a story's evidence line. */
+/** "Medium to lap 13, then Hard" for a story's evidence line; empty when
+ *  the save names no compounds (Restricted telemetry). */
 export function describeStrategy(race: DriverRace): string {
   const named = race.stints.filter((s) => s.compound);
   if (named.length === 0) return "";
@@ -364,21 +340,15 @@ export function describeStrategy(race: DriverRace): string {
 }
 
 export interface FieldStrategyStory {
-  winnerIndex: number;
-  winnerName: string;
-  winnerGrid: number;
-  winnerStops: number;
-  normStops: number;
-  normCount: number;
-  finishers: number;
   claim: string;
   evidence: string;
 }
 
 /**
  * The winner beat the field on a different stop count than most finishers.
- * Explicit rule: finished drivers with readable stints, a majority stop
- * count, and a winner off it. Anything else is no story.
+ * Explicit rule: classified finishers with stints (Restricted ones too:
+ * their stops are readable), a strict majority on one stop count, and a
+ * winner off it. Anything else is no story.
  */
 export function buildFieldStrategyStory(
   session: TelemetrySession,
@@ -390,7 +360,7 @@ export function buildFieldStrategyStory(
   });
   const races = finishers
     .map((d) => ({ driver: d, race: buildDriverRace(session, d) }))
-    .filter(({ race }) => !race.restricted && race.stints.length > 0);
+    .filter(({ race }) => race.stints.length > 0);
   if (races.length < FIELD_NORM_MIN_FINISHERS) return null;
 
   const counts = new Map<number, number>();
@@ -399,7 +369,7 @@ export function buildFieldStrategyStory(
     counts.set(stops, (counts.get(stops) ?? 0) + 1);
   }
   const [normStops, normCount] = [...counts].sort((a, b) => b[1] - a[1])[0];
-  if (normCount / races.length < FIELD_NORM_MIN_SHARE) return null;
+  if (normCount * 2 <= races.length) return null;
 
   const winner = races.find(
     ({ driver }) => driver["final-classification"]?.position === 1,
@@ -409,32 +379,22 @@ export function buildFieldStrategyStory(
   if (winnerStops === normStops) return null;
 
   const isYou = focused?.index === winner.driver.index;
-  const name = winner.driver["driver-name"];
+  const name = isYou ? "You" : winner.driver["driver-name"];
   const grid = winner.driver["final-classification"]?.["grid-position"] ?? 0;
   const from = grid > 1 ? ` from P${grid}` : "";
-  const claim = isYou
-    ? `You won${from} on a ${stopWord(winnerStops)}, while ${normCount} of ${races.length} finishers stopped ${stopCountWord(normStops)}.`
-    : `${name} won${from} on a ${stopWord(winnerStops)}, while ${normCount} of ${races.length} finishers stopped ${stopCountWord(normStops)}.`;
   const ownRace =
     focused && !isYou
       ? races.find(({ driver }) => driver.index === focused.index)?.race
       : undefined;
-  const evidence = [
-    `${isYou ? "You" : name}: ${describeStrategy(winner.race)}.`,
-    ownRace ? `You: ${describeStrategy(ownRace)}.` : null,
-  ]
-    .filter(Boolean)
-    .join(" ");
-
+  const winnerPlan = describeStrategy(winner.race);
+  const ownPlan = ownRace ? describeStrategy(ownRace) : "";
   return {
-    winnerIndex: winner.driver.index,
-    winnerName: name,
-    winnerGrid: grid,
-    winnerStops,
-    normStops,
-    normCount,
-    finishers: races.length,
-    claim,
-    evidence,
+    claim: `${name} won${from} on a ${stopWord(winnerStops)}, while ${normCount} of ${races.length} finishers stopped ${stopCountWord(normStops)}.`,
+    evidence: [
+      winnerPlan ? `${name}: ${winnerPlan}.` : null,
+      ownPlan ? `You: ${ownPlan}.` : null,
+    ]
+      .filter(Boolean)
+      .join(" "),
   };
 }

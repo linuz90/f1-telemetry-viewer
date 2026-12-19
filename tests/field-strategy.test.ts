@@ -198,3 +198,51 @@ test("a winner off the field's stop count is a story; one on it is not", () => {
   const sameStops = [driver(1, twoStop(), 1), ...field.slice(1)];
   assert.equal(buildFieldStrategyStory(race(sameStops), field[1]), null);
 });
+
+test("a tie on stop counts is no field story", () => {
+  const oneStop = [stint(1, 10), stint(11, 20, "Hard")];
+  // A two-stopper first, so a "first count wins" tie-break would pick two
+  // stops as the field's and call the one-stop winner a story.
+  const field = [
+    driver(0, twoStop(), 2),
+    driver(1, oneStop, 1),
+    driver(2, oneStop, 3),
+    driver(3, twoStop(), 4),
+  ];
+  assert.equal(buildFieldStrategyStory(race(field), field[0]), null);
+});
+
+test("a lap without a damage snapshot is skipped, not a crash", () => {
+  const laps = perLap({ 6: 40 });
+  delete (laps[2] as Partial<PerLapInfo>)["car-damage-data"];
+  const hit = driver(1, twoStop(), 2, { "per-lap-info": laps });
+  const result = buildDriverRace(race([hit]), hit);
+  assert.deepEqual(
+    result.hits.map((h) => h.lap),
+    [6],
+  );
+});
+
+test("a stop right before retiring still counts", () => {
+  // Pitted at the end of lap 18, retired on the out-lap: the one-lap set
+  // leaves the strip, the stop stays.
+  const retired = driver(
+    1,
+    [stint(1, 9), stint(10, 18, "Hard"), stint(19, 19, "Soft")],
+    9,
+    {
+      "final-classification": {
+        position: 9,
+        "grid-position": 9,
+        "result-status": "RETIRED",
+        "total-race-time": 0,
+        "penalties-time": 0,
+        "num-laps": 18,
+      },
+    } as Partial<DriverData>,
+  );
+  const result = buildDriverRace(race([retired]), retired);
+  assert.deepEqual(result.pitLaps, [9, 18]);
+  assert.equal(result.stints.length, 2);
+  assert.equal(result.retired, true);
+});

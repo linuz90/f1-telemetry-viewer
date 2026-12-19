@@ -1,6 +1,7 @@
 import { useSearchParams } from "react-router-dom";
 import type { DriverData } from "../types/telemetry";
 import { SESSION_TAB_QUERY_PARAM } from "../constants/routes";
+import { LAPS_QUERY_PARAM } from "../analysis/lapTelemetrySelection";
 import { driverNameKey } from "../utils/stats/drivers";
 
 /** `?driver=`: the drawer open beside a Results table (also ⌘K's target). */
@@ -11,40 +12,57 @@ const VIEW_AS_PARAM = "as";
 /**
  * A session page's driver state in the URL, so it survives reloads and tab
  * switches and can be linked: whose drawer is open and whose session the
- * page is about. Names are normalised so links from older summaries match.
+ * page is about. A driver is named by their normalised name, so links from
+ * older summaries and ⌘K match; hidden online names can repeat ("Ferrari"
+ * twice), so a repeated name also carries the car index (`ferrari~7`).
  */
 export function useDriverParams(drivers: readonly DriverData[]) {
   const [params, setParams] = useSearchParams();
+  const toParam = (driver: DriverData) => {
+    const key = driverNameKey(driver["driver-name"]);
+    const namesakes = drivers.filter(
+      (d) => driverNameKey(d["driver-name"]) === key,
+    );
+    return namesakes.length > 1 ? `${key}~${driver.index}` : key;
+  };
   const find = (value: string | null) => {
-    const key = value ? driverNameKey(value) : null;
-    return key
-      ? drivers.find((d) => driverNameKey(d["driver-name"]) === key)
-      : undefined;
+    if (!value) return undefined;
+    const [name, index] = value.split("~");
+    const key = driverNameKey(name);
+    const matches = drivers.filter(
+      (d) => driverNameKey(d["driver-name"]) === key,
+    );
+    return (
+      matches.find((d) => index != null && String(d.index) === index) ??
+      matches[0]
+    );
   };
   const player = drivers.find((d) => d["is-player"]);
   const asDriver = find(params.get(VIEW_AS_PARAM));
   const viewingOther =
     !!asDriver && !!player && asDriver.index !== player.index;
 
-  const openDriver = (name: string | null) => {
+  const openDriver = (driver: DriverData | null) => {
     const next = new URLSearchParams(params);
-    if (name) next.set(DRAWER_PARAM, driverNameKey(name));
+    if (driver) next.set(DRAWER_PARAM, toParam(driver));
     else next.delete(DRAWER_PARAM);
     setParams(next, { replace: true });
   };
 
   /** Re-centre the page on a driver (or back on you). Opening someone from
    *  the drawer lands on their Overview; switching drivers or coming back
-   *  keeps the tab you were comparing on. */
+   *  keeps the tab you were comparing on. A lap selection belongs to the
+   *  driver it was made for, so it goes. */
   const openSession = (
     driver: DriverData | undefined,
     tab: "first" | "keep" = "keep",
   ) => {
     const next = new URLSearchParams(params);
     next.delete(DRAWER_PARAM);
+    next.delete(LAPS_QUERY_PARAM);
     if (tab === "first") next.delete(SESSION_TAB_QUERY_PARAM);
     if (driver && !driver["is-player"])
-      next.set(VIEW_AS_PARAM, driverNameKey(driver["driver-name"]));
+      next.set(VIEW_AS_PARAM, toParam(driver));
     else next.delete(VIEW_AS_PARAM);
     setParams(next);
     window.scrollTo({ top: 0 });

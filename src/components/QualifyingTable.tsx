@@ -1,5 +1,5 @@
 import { buildQualifyingTableModel } from "../analysis/resultsAnalysis";
-import type { TelemetrySession } from "../types/telemetry";
+import type { DriverData, TelemetrySession } from "../types/telemetry";
 import { usePlayerOnly } from "../hooks/usePlayerOnly";
 import { msToLapTime, msToSectorTime } from "../utils/format";
 import { getTeamColor, getTeamName } from "../utils/colors";
@@ -21,8 +21,8 @@ interface QualifyingTableProps {
   session: TelemetrySession;
   focusedDriverIndex: number;
   /** Row click: open that driver's drawer. */
-  onDriverSelect?: (name: string) => void;
-  selectedDriverName?: string | null;
+  onDriverSelect?: (driver: DriverData) => void;
+  selectedDriverIndex?: number;
 }
 
 /**
@@ -32,7 +32,7 @@ export function QualifyingTable({
   session,
   focusedDriverIndex,
   onDriverSelect,
-  selectedDriverName,
+  selectedDriverIndex,
 }: QualifyingTableProps) {
   const [focusedOnly, toggleFocusedOnly] = usePlayerOnly();
   const model = buildQualifyingTableModel({
@@ -87,12 +87,15 @@ export function QualifyingTable({
               return (
                 <tr
                   key={row.driver.index}
-                  onClick={clickable ? () => onDriverSelect?.(name) : undefined}
+                  onClick={
+                    clickable ? () => onDriverSelect?.(row.driver) : undefined
+                  }
                   className={cn(
                     tableRowClass,
                     isFocused && tableRowFocusedClass,
                     clickable && "cursor-pointer hover:bg-tone-800/50",
-                    selectedDriverName === name && "bg-tone-800/60",
+                    selectedDriverIndex === row.driver.index &&
+                      "bg-tone-800/60",
                   )}
                 >
                   <td className={tableCellClass()}>{row.position}</td>
@@ -107,7 +110,7 @@ export function QualifyingTable({
                         className="text-left focus:outline-none focus-visible:underline"
                         onClick={(event) => {
                           event.stopPropagation();
-                          onDriverSelect?.(name);
+                          onDriverSelect?.(row.driver);
                         }}
                       >
                         {row.driver["is-player"] ? "You" : name}
