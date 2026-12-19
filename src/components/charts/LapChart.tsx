@@ -60,6 +60,9 @@ export interface WearPanel {
   wear: (number | null)[];
   /** The compared stint's wear on the same laps, drawn in the compare tone. */
   compare?: (number | null)[];
+  /** The compared driver's own stints, so their line breaks at their stops
+   *  rather than yours. Defaults to the chart's stints. */
+  compareStints?: { from: number; to: number }[];
 }
 
 /** A running gap to a compared stint, index lap - 1 (ms; negative = ahead).
@@ -158,6 +161,7 @@ export function LapChart({
   pits = [],
   stints: allStints = [],
   events = [],
+  eventsLabel = "you",
   tooltip,
   compact = false,
   className,
@@ -172,6 +176,8 @@ export function LapChart({
   pits?: number[];
   stints?: LapChartStint[];
   events?: { lap: number; kind: "contact" | "warning" }[];
+  /** Whose contacts and warnings the events lane shows. */
+  eventsLabel?: string;
   tooltip?: (
     lap: number,
   ) => { title: string; rows: LapChartTooltipRow[] } | null;
@@ -667,7 +673,9 @@ export function LapChart({
         ? stints
         : [{ from: firstLap, to: laps, compound: "" }];
       // The compared stint first, so your line draws over it.
-      for (const stint of panel.compare ? wearStints : []) {
+      for (const stint of panel.compare
+        ? (panel.compareStints ?? wearStints)
+        : []) {
         const pts: string[] = [];
         for (let lap = stint.from; lap <= stint.to; lap++) {
           const v = panel.compare![lap - 1];
@@ -885,7 +893,7 @@ export function LapChart({
           textAnchor="end"
           className="fill-tone-500 text-[10px]"
         >
-          you
+          {eventsLabel}
         </text>,
       );
     }

@@ -1,3 +1,4 @@
+import type { FieldStrategyStory } from "./fieldStrategy";
 import type {
   DriverData,
   LapHistoryEntry,
@@ -95,6 +96,8 @@ export const GAP_TURN_MIN_S = 0.5;
 export const GAP_TURN_MIN_SHARE = 0.3;
 
 const PLACES_WEIGHT = 1000;
+/** Rank of the field-strategy story among time items (seconds). */
+const FIELD_STORY_WEIGHT = 1;
 
 // --- Shared helpers ---------------------------------------------------------
 
@@ -200,6 +203,7 @@ export function buildRaceWorthALook({
   pace,
   pbs,
   stintHistory = [],
+  fieldStory = null,
 }: {
   session: TelemetrySession;
   driver: DriverData;
@@ -209,6 +213,8 @@ export function buildRaceWorthALook({
   pbs: TrackPBs | null;
   /** Each race stint against the latest earlier stint on its tyre here. */
   stintHistory?: LabelledStintComparison[];
+  /** The winner beat the field on a different stop count. */
+  fieldStory?: FieldStrategyStory | null;
 }): WorthItem[] {
   const items: WorthItem[] = [];
   const drivers = session["classification-data"] ?? [];
@@ -358,6 +364,20 @@ export function buildRaceWorthALook({
       target: "tyres",
       targetLabel: "Tyres",
       weight: Math.abs(delta) / 10,
+    });
+  }
+
+  // The field's story, not yours: it ranks like a one-second time item, so
+  // your own places and big time losses still lead the list.
+  if (fieldStory) {
+    items.push({
+      id: "field-strategy",
+      tone: "note",
+      claim: fieldStory.claim,
+      evidence: fieldStory.evidence,
+      target: "results",
+      targetLabel: "Results",
+      weight: FIELD_STORY_WEIGHT,
     });
   }
 

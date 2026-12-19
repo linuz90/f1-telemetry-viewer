@@ -323,6 +323,9 @@ export interface DriverData {
   "tyre-set-history": TyreStint[];
   "per-lap-info": PerLapInfo[];
   "car-setup"?: CarSetup | null;
+  /** "Public" or "Restricted". A Restricted rival's compounds, wear and
+   *  damage come through as Unknown or unreliable values. */
+  "telemetry-settings"?: string;
   "race-control"?: RaceControlEvent[];
   "warning-penalty-history"?: WarningPenaltyEntry[];
 }

@@ -35,7 +35,6 @@ import {
 } from "../utils/stats/racePace";
 import { paceFadeSPerLap } from "../utils/stats/pace";
 import {
-  getCompletedStints,
   getDriverStints,
   getLapCompoundMap,
   getNeutralisedLaps,
@@ -512,15 +511,6 @@ export function formatRaceGap(entry: TyreStintHistoryV2Entry): string {
   if (gap == null || gap === 0 || gap === "") return "Leader";
   if (typeof gap === "number") return `+${(gap / 1000).toFixed(3)}s`;
   return String(gap);
-}
-
-export function formatRaceStrategy(stints: readonly TyreStint[]): string {
-  const completed = getCompletedStints([...stints]);
-  return completed.length > 0
-    ? completed
-        .map((stint) => stint["tyre-set-data"]["visual-tyre-compound"][0])
-        .join("-")
-    : "–";
 }
 
 function driverBestLap(driver: DriverData): LapHistoryEntry | null {
