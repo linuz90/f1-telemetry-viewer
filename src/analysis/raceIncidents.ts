@@ -3,6 +3,7 @@ import type {
   RaceControlEvent,
   TelemetrySession,
 } from "../types/telemetry";
+import { hasCompleteLapTiming } from "../utils/stats/laps";
 
 /**
  * Race-control incidents worth reviewing in Lap telemetry: two cars in one
@@ -18,8 +19,11 @@ export interface IncidentLap {
 }
 
 export interface RaceIncident {
-  /** Both cars' own laps, the focused driver first when involved. */
-  laps: [IncidentLap, IncidentLap];
+  /**
+   * The cars' own laps where they could be told, the focused driver first
+   * when involved. A car whose lap cannot be told is left out.
+   */
+  laps: IncidentLap[];
   /** Lap distance of the first involved car when the message fired. */
   distanceM: number;
 }
@@ -37,14 +41,14 @@ export function raceIncident(
   if (involved?.length !== 2 || typeof distanceM !== "number") return null;
   if (!Number.isFinite(distanceM)) return null;
 
-  const ownLaps =
-    recordedCarLaps(event) ?? lapsFromTiming(session, event, distanceM);
-  if (!ownLaps) return null;
-  const laps: [IncidentLap, IncidentLap] = [
-    { driverIndex: involved[0], lapNumber: ownLaps[0] },
-    { driverIndex: involved[1], lapNumber: ownLaps[1] },
-  ];
-  if (laps[1].driverIndex === focusedDriverIndex) laps.reverse();
+  const ownLaps = carLaps(session, event, distanceM);
+  const laps = involved.flatMap((driverIndex, i) => {
+    const lapNumber = ownLaps[i];
+    return lapNumber === null ? [] : [{ driverIndex, lapNumber }];
+  });
+  if (laps.length === 0) return null;
+  if (laps.length === 2 && laps[1].driverIndex === focusedDriverIndex)
+    laps.reverse();
   return { laps, distanceM };
 }
 
@@ -53,24 +57,114 @@ function isLapNumber(value: unknown): value is number {
 }
 
 /**
- * Each car's own lap, as Pits n' Giggles stores it from its incident viewer
- * branch on (`car-laps`, in `involved-drivers` order). `lap-number` alone is
- * the leader's lap, not the cars'.
+ * Each involved car's own lap, or null where it cannot be told. Pits n'
+ * Giggles' incident viewer branch stores them (`car-laps`, null for an
+ * unknown car); `lap-number` is the leader's lap, not the cars'. A lap it
+ * leaves out comes from the lap history: see `inferLap()`.
  */
-function recordedCarLaps(event: RaceControlEvent): [number, number] | null {
-  const carLaps = event["car-laps"];
-  if (!Array.isArray(carLaps) || carLaps.length !== 2) return null;
-  const [first, second] = carLaps;
-  return isLapNumber(first) && isLapNumber(second) ? [first, second] : null;
+function carLaps(
+  session: TelemetrySession,
+  event: RaceControlEvent,
+  distanceM: number,
+): (number | null)[] {
+  const stored = event["car-laps"];
+  const laps = event["involved-drivers"].map((_, i) => {
+    const lap = Array.isArray(stored) ? stored[i] : undefined;
+    return isLapNumber(lap) ? lap : null;
+  });
+  if (laps.every((lap) => lap !== null)) return laps;
+
+  const leaderLap = event["lap-number"];
+  if (!isLapNumber(leaderLap)) return laps;
+  // Nobody can be behind the leader's first lap.
+  if (leaderLap === 1) return laps.map((lap) => lap ?? 1);
+  const trackLengthM = session["session-info"]?.["track-length"];
+  if (!(trackLengthM > 0)) return laps;
+
+  const drivers = session["classification-data"] ?? [];
+  const times = event["involved-drivers"].map((index) =>
+    timedLaps(drivers.find((driver) => driver.index === index)),
+  );
+  const fraction = Math.min(1, Math.max(0, distanceM / trackLengthM));
+  const context: InferContext = {
+    leaderLap,
+    fraction,
+    allTimes: drivers.map(timedLaps),
+  };
+  // A car whose lap is known pins the moment the other car is matched to.
+  let anchorMs = laps
+    .map((lap, i) =>
+      lap === null ? undefined : passMs(times[i], lap, fraction),
+    )
+    .find((ms) => ms !== undefined);
+  return laps.map((lap, i) => {
+    if (lap !== null) return lap;
+    const inferred = inferLap(times[i], context, anchorMs);
+    if (inferred !== null && anchorMs === undefined)
+      anchorMs = passMs(times[i], inferred, fraction);
+    return inferred;
+  });
 }
 
-/** Completed lap times in ms, up to the first lap without one. */
-function completedLapTimes(driver: DriverData | undefined): number[] {
+interface InferContext {
+  leaderLap: number;
+  /** How far round the lap the incident was, 0 to 1. */
+  fraction: number;
+  allTimes: number[][];
+}
+
+/**
+ * A car's own lap from race time, summed from lap times (flashbacks and
+ * pauses drop out, unlike the wall clock). With a moment pinned by the other
+ * car, it is the lap that put this car at the spot closest to that moment,
+ * whole laps apart for a car being lapped. Without one, it is the lap that
+ * put it there while the leader drove the message's lap: between the first
+ * car starting that lap and the first starting the next. A car still
+ * finishing the lap before while the leader has crossed the line is the
+ * common case, about one incident in six.
+ */
+function inferLap(
+  times: readonly number[],
+  { leaderLap, fraction, allTimes }: InferContext,
+  anchorMs: number | undefined,
+): number | null {
+  const firstStartMs = (lap: number) => {
+    const starts = allTimes
+      .map((driverTimes) => lapStartMs(driverTimes, lap))
+      .filter((start): start is number => start !== undefined);
+    return starts.length > 0 ? Math.min(...starts) : undefined;
+  };
+  const windowStart = firstStartMs(leaderLap) ?? 0;
+  const windowEnd = firstStartMs(leaderLap + 1);
+  const missMs = (atMs: number) =>
+    anchorMs !== undefined
+      ? Math.abs(atMs - anchorMs)
+      : atMs < windowStart
+        ? windowStart - atMs
+        : windowEnd !== undefined && atMs >= windowEnd
+          ? atMs - windowEnd
+          : 0;
+  let best: { lap: number; missMs: number } | undefined;
+  // From the leader's lap down: no car is ahead of the leader, and on a tie
+  // the later lap wins.
+  for (let lap = leaderLap; lap >= 1; lap--) {
+    const atMs = passMs(times, lap, fraction);
+    if (atMs === undefined) continue;
+    const miss = missMs(atMs);
+    if (!best || miss < best.missMs) best = { lap, missMs: miss };
+  }
+  return best?.lap ?? null;
+}
+
+/**
+ * Lap times in ms up to the first lap without full timing: a partial sector
+ * fragment counted as a lap would shift every later lap's start.
+ */
+function timedLaps(driver: DriverData | undefined): number[] {
   const times: number[] = [];
   for (const lap of driver?.["session-history"]?.["lap-history-data"] ?? []) {
-    const ms = lap["lap-time-in-ms"];
-    if (!(ms > 0)) break;
-    times.push(ms);
+    if (!hasCompleteLapTiming(lap)) break;
+    times.push(lap["lap-time-in-ms"]);
   }
   return times;
 }
@@ -97,64 +191,4 @@ function passMs(
   return start === undefined || duration === undefined
     ? undefined
     : start + fraction * duration;
-}
-
-/**
- * Each car's own lap for saves without `car-laps`. The message carries the
- * leader's lap, so the incident happened while the leader drove it: between
- * the first car starting that lap and the first starting the next, in race
- * time summed from lap times (flashbacks and pauses drop out, unlike the wall
- * clock). The first car's lap is the one that put it at the spot inside that
- * window; the second car's, the one that put it there at the closest time,
- * whole laps apart for a car being lapped. A car still on the lap before
- * while the leader has already crossed the line is the common case, about one
- * incident in six.
- */
-function lapsFromTiming(
-  session: TelemetrySession,
-  event: RaceControlEvent,
-  distanceM: number,
-): [number, number] | null {
-  const leaderLap = event["lap-number"];
-  const trackLengthM = session["session-info"]?.["track-length"];
-  if (!isLapNumber(leaderLap) || !(trackLengthM > 0)) return null;
-  const drivers = session["classification-data"] ?? [];
-  const timesOf = (index: number) =>
-    completedLapTimes(drivers.find((driver) => driver.index === index));
-  const allTimes = drivers.map((driver) => completedLapTimes(driver));
-  const firstStartMs = (lap: number) => {
-    const starts = allTimes
-      .map((times) => lapStartMs(times, lap))
-      .filter((start): start is number => start !== undefined);
-    return starts.length > 0 ? Math.min(...starts) : undefined;
-  };
-  const windowStart = firstStartMs(leaderLap) ?? 0;
-  const windowEnd = firstStartMs(leaderLap + 1);
-  const fraction = Math.min(1, Math.max(0, distanceM / trackLengthM));
-  const [firstIndex, secondIndex] = event["involved-drivers"];
-
-  const firstTimes = timesOf(firstIndex);
-  let first: { lap: number; atMs: number; missMs: number } | undefined;
-  for (let lap = leaderLap; lap >= 1; lap--) {
-    const atMs = passMs(firstTimes, lap, fraction);
-    if (atMs === undefined) continue;
-    const missMs =
-      atMs < windowStart
-        ? windowStart - atMs
-        : windowEnd !== undefined && atMs >= windowEnd
-          ? atMs - windowEnd
-          : 0;
-    if (!first || missMs < first.missMs) first = { lap, atMs, missMs };
-  }
-  if (!first) return null;
-
-  const secondTimes = timesOf(secondIndex);
-  let second: { lap: number; offMs: number } | undefined;
-  for (let lap = 1; lap <= leaderLap + 1; lap++) {
-    const atMs = passMs(secondTimes, lap, fraction);
-    if (atMs === undefined) continue;
-    const offMs = Math.abs(atMs - first.atMs);
-    if (!second || offMs < second.offMs) second = { lap, offMs };
-  }
-  return second ? [first.lap, second.lap] : null;
 }

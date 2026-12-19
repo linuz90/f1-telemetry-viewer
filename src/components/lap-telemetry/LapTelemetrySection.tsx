@@ -605,8 +605,12 @@ export function LapTelemetrySection({ scope }: { scope: LapTelemetryScope }) {
     } else if (existing < 0) {
       next[pickerSlot] = candidate;
     }
-    // Re-adding a selected lap changes nothing; writing it would mark solo.
-    if (existing < 0 || pickerSlot < selected.length) {
+    // Re-adding a selected lap changes nothing; writing it would mark solo
+    // and drop a linked spot.
+    if (
+      existing !== pickerSlot &&
+      (existing < 0 || pickerSlot < selected.length)
+    ) {
       writeSelection(next.slice(0, MAX_SELECTED_LAPS));
     }
     setPickerSlot(null);

@@ -200,7 +200,8 @@ export function lapTelemetryHref(
 /**
  * Links that open a race-control incident in the Lap Telemetry section: both
  * cars' laps at the spot it happened, or the one recorded start to finish.
- * The focused driver's lap is A when they are involved.
+ * The focused driver's lap is A when they are involved. `sessionSlugs` names
+ * the saves whose recording the incidents may use.
  */
 export function useIncidentTraceLinks(
   session: TelemetrySession,

@@ -9,17 +9,38 @@ import type {
 
 const TRACK_LENGTH_M = 4000;
 
-function driver(index: number, lapTimesMs: number[]): DriverData {
+/** A lap whose sectors add up to its time; `fragment` times only sector 1. */
+function lap(ms: number, fragment = false) {
+  const s1 = Math.round(ms * 0.3);
+  const s2 = Math.round(ms * 0.4);
+  return {
+    "lap-time-in-ms": ms,
+    "sector-1-time-in-ms": s1,
+    "sector-2-time-in-ms": fragment ? 0 : s2,
+    "sector-3-time-in-ms": fragment ? 0 : ms - s1 - s2,
+  };
+}
+
+function driver(
+  index: number,
+  lapTimesMs: number[],
+  fragmentLap?: number,
+): DriverData {
   return {
     index,
     "session-history": {
-      "lap-history-data": lapTimesMs.map((ms) => ({ "lap-time-in-ms": ms })),
+      "lap-history-data": lapTimesMs.map((ms, i) =>
+        lap(ms, i + 1 === fragmentLap),
+      ),
     },
   } as unknown as DriverData;
 }
 
-/** Leader (0) laps in 60 s, cars 1 and 2 in 62 s, car 3 is lapped at 90 s. */
-function session(): TelemetrySession {
+/**
+ * Leader (0) laps in 60 s, cars 1 and 2 in 62 s, car 3 is lapped at 90 s and
+ * car 4 retired before finishing a lap.
+ */
+function session(extra: DriverData[] = []): TelemetrySession {
   return {
     "session-info": { "track-length": TRACK_LENGTH_M },
     "classification-data": [
@@ -27,6 +48,8 @@ function session(): TelemetrySession {
       driver(1, [62_000, 62_000, 62_000, 62_000]),
       driver(2, [62_000, 62_000, 62_000, 62_000]),
       driver(3, [90_000, 90_000, 90_000]),
+      driver(4, []),
+      ...extra,
     ],
   } as unknown as TelemetrySession;
 }
@@ -72,6 +95,47 @@ test("each car's recorded lap wins over the timing match", () => {
   const incident = raceIncident(
     session(),
     event({ "lap-distance": 3900, "car-laps": [3, 3] }),
+  );
+  assert.deepEqual(
+    incident?.laps.map((lap) => lap.lapNumber),
+    [3, 3],
+  );
+});
+
+test("a car missing from the recorded laps is matched to the one that is there", () => {
+  const incident = raceIncident(
+    session(),
+    event({ "lap-distance": 3900, "car-laps": [3, null] }),
+  );
+  assert.deepEqual(
+    incident?.laps.map((lap) => lap.lapNumber),
+    [3, 3],
+  );
+});
+
+test("a car with no lap times still leaves the other car's lap", () => {
+  const firstLap = raceIncident(
+    session(),
+    event({
+      "involved-drivers": [4, 1],
+      "lap-number": 1,
+      "lap-distance": 1000,
+    }),
+  );
+  assert.deepEqual(firstLap?.laps, [
+    { driverIndex: 4, lapNumber: 1 },
+    { driverIndex: 1, lapNumber: 1 },
+  ]);
+  const later = raceIncident(session(), event({ "involved-drivers": [4, 1] }));
+  assert.deepEqual(later?.laps, [{ driverIndex: 1, lapNumber: 3 }]);
+});
+
+test("another driver's partial lap does not shift the race clock", () => {
+  // Car 5 counted a 20 s sector fragment as lap 1: summed naively, it would
+  // start lap 3 at 80 s and pull the leader's lap 3 window early.
+  const incident = raceIncident(
+    session([driver(5, [20_000, 60_000, 60_000], 1)]),
+    event({ "lap-distance": 2400 }),
   );
   assert.deepEqual(
     incident?.laps.map((lap) => lap.lapNumber),

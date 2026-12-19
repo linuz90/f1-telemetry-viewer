@@ -7,7 +7,6 @@ import { useScopedSessions } from "../../hooks/useSessionLog";
 import { useTrackHistory } from "../../hooks/useTrackHistory";
 import { useStintComparison } from "../../hooks/useStintComparison";
 import { useIncidentTraceLinks } from "../../hooks/useLapRecordings";
-import { sessionSaveSlugs } from "../../utils/deduplicateSessions";
 import { buildRaceStory, buildRaceHeadline } from "../../analysis/raceStory";
 import {
   buildRacePaceRank,
@@ -229,11 +228,14 @@ export function RaceView({
     [session, speedAnalysis],
   );
   const raceControl = useMemo(() => getRaceControlEvents(session), [session]);
-  const saveSlugs = useMemo(
-    () => (summary ? sessionSaveSlugs(summary) : [slug]),
-    [summary, slug],
+  // This save's own recording only: a save dedupe hid can be another start
+  // of the race, whose car indexes and lap numbers would match wrongly.
+  const ownSaveSlugs = useMemo(() => [slug], [slug]);
+  const incidentHref = useIncidentTraceLinks(
+    session,
+    ownSaveSlugs,
+    focusedIndex,
   );
-  const incidentHref = useIncidentTraceLinks(session, saveSlugs, focusedIndex);
 
   // A driver panel opened from Results or a ⌘K driver search (?driver=).
   // Normalised again so links built from older summaries still match.
