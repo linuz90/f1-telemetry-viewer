@@ -8,9 +8,11 @@ import { COMPOUND_COLORS } from "../constants/colors";
 import { buildDriverLapSeries } from "./lapChartModel";
 import {
   DAMAGE_SERIES_FIELDS,
+  damageSnapshots,
   detectDamageFaults,
   type DamageFault,
 } from "./damageAnalysis";
+import { isRestrictedTelemetry } from "../utils/stats/drivers";
 import {
   getCompletedStints,
   getDriverStints,
@@ -101,10 +103,6 @@ const HIT_MIN_BY_FIELD: Record<string, number> = {
   gearbox: POWER_UNIT_HIT_MIN,
 };
 
-export function isRestrictedTelemetry(driver: DriverData): boolean {
-  return driver["telemetry-settings"] === "Restricted";
-}
-
 /** A compound the app can name and colour; "Unknown" and blanks are not. */
 function knownCompound(compound: string | undefined): string | null {
   return compound && compound in COMPOUND_COLORS ? compound : null;
@@ -127,6 +125,14 @@ export function buildDriverRace(
   driver: DriverData,
 ): DriverRace {
   const restricted = isRestrictedTelemetry(driver);
+  // Older saves keep some drivers' stints only in the exporter's v2 results.
+  const v2Stints =
+    getDriverStints(driver).length === 0
+      ? session["tyre-stint-history-v2"]?.find(
+          (e) => e.index === driver.index,
+        )?.["tyre-stint-history"]
+      : undefined;
+  if (v2Stints?.length) driver = { ...driver, "tyre-set-history": v2Stints };
   const laps = driver["session-history"]?.["lap-history-data"] ?? [];
   const series = buildDriverLapSeries(driver, session);
   const allStints = getDriverStints(driver);
@@ -192,13 +198,6 @@ export function buildDriverRace(
     repairs,
     faults: detectDamageFaults(snapshots),
   };
-}
-
-/** Laps with a damage snapshot, in order: older exports skip some. */
-function damageSnapshots(perLap: readonly PerLapInfo[]): PerLapInfo[] {
-  return perLap
-    .filter((lap) => lap["car-damage-data"])
-    .sort((a, b) => a["lap-number"] - b["lap-number"]);
 }
 
 function findDamage(snapshots: readonly PerLapInfo[]): {
@@ -358,24 +357,30 @@ export function buildFieldStrategyStory(
     const fc = d["final-classification"];
     return fc && fc.position > 0 && !RETIRED_STATUS.test(fc["result-status"]);
   });
-  const races = finishers
-    .map((d) => ({ driver: d, race: buildDriverRace(session, d) }))
-    .filter(({ race }) => race.stints.length > 0);
+  const races = finishers.map((d) => {
+    const race = buildDriverRace(session, d);
+    // Without stints, the classification's own stop count stands in.
+    const stops =
+      race.stints.length > 0
+        ? race.pitLaps.length
+        : (d["final-classification"]?.["num-pit-stops"] ?? null);
+    return { driver: d, race, stops };
+  });
   if (races.length < FIELD_NORM_MIN_FINISHERS) return null;
 
   const counts = new Map<number, number>();
-  for (const { race } of races) {
-    const stops = race.pitLaps.length;
-    counts.set(stops, (counts.get(stops) ?? 0) + 1);
+  for (const { stops } of races) {
+    if (stops != null) counts.set(stops, (counts.get(stops) ?? 0) + 1);
   }
-  const [normStops, normCount] = [...counts].sort((a, b) => b[1] - a[1])[0];
-  if (normCount * 2 <= races.length) return null;
+  const [norm] = [...counts].sort((a, b) => b[1] - a[1]);
+  if (!norm || norm[1] * 2 <= races.length) return null;
+  const [normStops, normCount] = norm;
 
   const winner = races.find(
     ({ driver }) => driver["final-classification"]?.position === 1,
   );
-  if (!winner) return null;
-  const winnerStops = winner.race.pitLaps.length;
+  if (!winner || winner.stops == null) return null;
+  const winnerStops = winner.stops;
   if (winnerStops === normStops) return null;
 
   const isYou = focused?.index === winner.driver.index;

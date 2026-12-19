@@ -67,10 +67,26 @@ export function findStintResult(
   session: TelemetrySession,
   driver: DriverData,
 ): TyreStintHistoryV2Entry | undefined {
-  return session["tyre-stint-history-v2"]?.find(
-    (entry) =>
-      entry.index === driver.index || entry.name === driver["driver-name"],
+  const entries = session["tyre-stint-history-v2"] ?? [];
+  // The car index first: hidden online names can repeat ("Ferrari" twice).
+  const byIndex = entries.find((entry) => entry.index === driver.index);
+  if (byIndex) return byIndex;
+  const byName = entries.filter(
+    (entry) => entry.index == null && entry.name === driver["driver-name"],
   );
+  return byName.length === 1 ? byName[0] : undefined;
+}
+
+/**
+ * A rival who races with Restricted telemetry: the game sends their car
+ * status and damage as Unknown or made-up values, so compounds, wear,
+ * damage and ERS are not real. Exporters name the setting in either place.
+ */
+export function isRestrictedTelemetry(driver: DriverData): boolean {
+  const setting =
+    driver["telemetry-settings"] ??
+    driver["participant-data"]?.["telemetry-setting"];
+  return setting?.trim().toLowerCase() === "restricted";
 }
 
 export function findPlayer(session: TelemetrySession): DriverData | undefined {

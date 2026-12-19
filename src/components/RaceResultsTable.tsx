@@ -24,7 +24,6 @@ import type {
   DriverData,
   RaceControlEvent,
   TelemetrySession,
-  TyreStint,
 } from "../types/telemetry";
 import { getCompoundColor, getTeamColor, getTeamName } from "../utils/colors";
 import { msToLapTime } from "../utils/format";
@@ -96,8 +95,6 @@ interface ResultRow {
   gap: string;
   status: string;
   driver?: DriverData;
-  /** The exporter's own stints for this row, for saves whose drivers lack them. */
-  v2Stints?: TyreStint[];
 }
 
 function SortIcon({
@@ -257,7 +254,7 @@ export function RaceResultsTable({
       }).map((entry) => {
         const index = resolveRaceResultDriverIndex(entry, drivers);
         return {
-          key: `${entry.name}-${entry.team}`,
+          key: index != null ? String(index) : `${entry.name}-${entry.team}`,
           position: entry.position,
           name: entry.name,
           team: entry.team,
@@ -265,7 +262,6 @@ export function RaceResultsTable({
           gap: formatRaceGap(entry),
           status: entry["result-status"] ?? "",
           driver: drivers.find((d) => d.index === index),
-          v2Stints: entry["tyre-stint-history"],
         };
       });
     }
@@ -537,22 +533,12 @@ export function RaceResultsTable({
               const driver = row.driver;
               const isFocused = driver?.index === focusedDriverIndex;
               const stats = driver ? driverStats.get(driver.index) : undefined;
-              const ownRace = driver ? races.get(driver.index) : undefined;
-              const race =
-                driver && ownRace?.stints.length === 0 && row.v2Stints?.length
-                  ? buildDriverRace(session, {
-                      ...driver,
-                      "tyre-set-history": row.v2Stints,
-                    })
-                  : ownRace;
+              const race = driver ? races.get(driver.index) : undefined;
               const bestLap = stats?.bestLap ?? 0;
               const racePace = stats?.racePace ?? 0;
-              // Restricted telemetry zeroes or garbles a rival's ERS.
-              const ers = race?.restricted ? 0 : (stats?.ers ?? 0);
-              const ersHarv = race?.restricted ? 0 : (stats?.ersHarv ?? 0);
-              const ersHarvestPct = race?.restricted
-                ? null
-                : (stats?.ersHarvestPct ?? null);
+              const ers = stats?.ers ?? 0;
+              const ersHarv = stats?.ersHarv ?? 0;
+              const ersHarvestPct = stats?.ersHarvestPct ?? null;
               const isBestLap =
                 bestLap > 0 && Math.abs(bestLap - highlights.bestLapMs) < 1;
               const isBestPace =

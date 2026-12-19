@@ -20,13 +20,10 @@ import {
   buildSafetyCarBands,
 } from "../../analysis/lapChartModel";
 import {
-  buildPenaltiesByDriver,
   buildRaceDriverStats,
+  penaltiesForDriver,
 } from "../../analysis/resultsAnalysis";
-import {
-  buildFieldStrategyStory,
-  isRestrictedTelemetry,
-} from "../../analysis/fieldStrategy";
+import { buildFieldStrategyStory } from "../../analysis/fieldStrategy";
 import {
   buildStartReactionModel,
   type StartReactionRating,
@@ -40,6 +37,7 @@ import {
   driverBestLapTimeMs,
   findFocusedDriver,
   findRaceWinner,
+  isRestrictedTelemetry,
 } from "../../utils/stats/drivers";
 import { ordinal } from "../../utils/stats/core";
 import {
@@ -267,11 +265,6 @@ export function RaceView({
   );
   const raceControl = useMemo(() => getRaceControlEvents(session), [session]);
   const incidentHref = useIncidentTraceLinks(session, slug, focusedDriverIndex);
-
-  const penaltiesByDriver = useMemo(
-    () => buildPenaltiesByDriver(raceControl),
-    [raceControl],
-  );
 
   const quali = summary
     ? scoped.find(
@@ -535,7 +528,11 @@ export function RaceView({
           <SessionDriverSelect
             session={session}
             focusedDriverIndex={focusedIndex}
-            onFocusedDriverChange={setFocusedIndex}
+            onFocusedDriverChange={(index) => {
+              // Drop the drawer and lap picks made for the previous driver.
+              setFocusedIndex(index);
+              openRace(undefined);
+            }}
             size="sm"
             width="compact"
           />
@@ -1228,9 +1225,7 @@ export function RaceView({
               you={player}
               stats={driverStats}
               bands={bands}
-              penalties={
-                penaltiesByDriver.get(panelDriver["driver-name"]) ?? []
-              }
+              penalties={penaltiesForDriver(raceControl, panelDriver, drivers)}
               compareLabel={viewingOther ? focusName : "you"}
               onClose={() => openDriver(null)}
               onOpenRace={() => {

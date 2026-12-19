@@ -63,9 +63,15 @@ export function DriverPanel({
   const scoped = useScopedSessions();
   const isYou = !!you && driver.index === you.index;
   const key = driverNameKey(driver["driver-name"]);
-  const meetings = isYou
-    ? []
-    : scoped.filter((s) => s.rivals?.some((r) => r.key === key));
+  // History across sessions is by name, so a name two cars share here
+  // (hidden online names) has none.
+  const namesake = (session["classification-data"] ?? []).some(
+    (d) => d.index !== driver.index && driverNameKey(d["driver-name"]) === key,
+  );
+  const meetings =
+    isYou || namesake
+      ? []
+      : scoped.filter((s) => s.rivals?.some((r) => r.key === key));
   const paced = meetings
     .map(
       (s) => s.rivals!.find((r) => r.key === key)!.compoundMatchedPaceDeltaMs,

@@ -15,6 +15,7 @@ import {
 import {
   driverBestLapTimeMs,
   findFocusedDriver,
+  isRestrictedTelemetry,
 } from "../../utils/stats/drivers";
 import { isCompleteValidLap } from "../../utils/stats/laps";
 import { msToLapTime, sectorTimeMs } from "../../utils/format";
@@ -172,7 +173,11 @@ export function QualifyingView({
           <SessionDriverSelect
             session={session}
             focusedDriverIndex={focusedIndex}
-            onFocusedDriverChange={setFocusedIndex}
+            onFocusedDriverChange={(index) => {
+              // Drop the drawer and lap picks made for the previous driver.
+              setFocusedIndex(index);
+              openSession(undefined);
+            }}
             size="sm"
             width="compact"
           />
@@ -432,10 +437,17 @@ export function QualifyingView({
         <Panel>
           <SectorComparison
             laps={focused["session-history"]["lap-history-data"]}
+            // A Restricted rival's tyres and ERS aren't real data.
             stints={
-              focused["session-history"]["tyre-stints-history-data"] ?? []
+              isRestrictedTelemetry(focused)
+                ? []
+                : (focused["session-history"]["tyre-stints-history-data"] ?? [])
             }
-            perLapInfo={focused["per-lap-info"] ?? []}
+            perLapInfo={
+              isRestrictedTelemetry(focused)
+                ? []
+                : (focused["per-lap-info"] ?? [])
+            }
             lapTraceHref={lapTraceHref}
             title={
               viewingOther ? `${focused["driver-name"]}'s laps` : undefined

@@ -8,6 +8,9 @@ import { driverNameKey } from "../utils/stats/drivers";
 const DRAWER_PARAM = "driver";
 /** `?as=`: the whole session page re-centred on another driver. */
 const VIEW_AS_PARAM = "as";
+/** Picks that describe one driver's laps or stints (`useStintComparison`'s
+ *  `stint` and `vs`), which mean nothing once the page is about someone else. */
+const DRIVER_SCOPED_PARAMS = [LAPS_QUERY_PARAM, "stint", "vs"];
 
 /**
  * A session page's driver state in the URL, so it survives reloads and tab
@@ -18,24 +21,23 @@ const VIEW_AS_PARAM = "as";
  */
 export function useDriverParams(drivers: readonly DriverData[]) {
   const [params, setParams] = useSearchParams();
-  const toParam = (driver: DriverData) => {
-    const key = driverNameKey(driver["driver-name"]);
-    const namesakes = drivers.filter(
-      (d) => driverNameKey(d["driver-name"]) === key,
-    );
-    return namesakes.length > 1 ? `${key}~${driver.index}` : key;
-  };
+  const byKey = (key: string) =>
+    drivers.filter((d) => driverNameKey(d["driver-name"]) === key);
   const find = (value: string | null) => {
     if (!value) return undefined;
-    const [name, index] = value.split("~");
-    const key = driverNameKey(name);
-    const matches = drivers.filter(
-      (d) => driverNameKey(d["driver-name"]) === key,
+    // A name with "~" in it is still a name; only a trailing car index on a
+    // repeated name picks one namesake, and a stale index picks none.
+    const exact = byKey(driverNameKey(value));
+    if (exact.length === 1) return exact[0];
+    const indexed = /^(.*)~(\d+)$/.exec(value);
+    if (!indexed) return exact[0];
+    return byKey(driverNameKey(indexed[1])).find(
+      (d) => String(d.index) === indexed[2],
     );
-    return (
-      matches.find((d) => index != null && String(d.index) === index) ??
-      matches[0]
-    );
+  };
+  const toParam = (driver: DriverData) => {
+    const key = driverNameKey(driver["driver-name"]);
+    return byKey(key).length > 1 ? `${key}~${driver.index}` : key;
   };
   const player = drivers.find((d) => d["is-player"]);
   const asDriver = find(params.get(VIEW_AS_PARAM));
@@ -59,7 +61,7 @@ export function useDriverParams(drivers: readonly DriverData[]) {
   ) => {
     const next = new URLSearchParams(params);
     next.delete(DRAWER_PARAM);
-    next.delete(LAPS_QUERY_PARAM);
+    for (const param of DRIVER_SCOPED_PARAMS) next.delete(param);
     if (tab === "first") next.delete(SESSION_TAB_QUERY_PARAM);
     if (driver && !driver["is-player"])
       next.set(VIEW_AS_PARAM, toParam(driver));

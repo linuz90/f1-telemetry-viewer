@@ -99,9 +99,19 @@ export function detectDamageFaults(
   return faults;
 }
 
-export function buildDamageAnalysis(
+/** Laps with a damage snapshot, in lap order: older exports skip some. */
+export function damageSnapshots(
   perLapInfo: readonly PerLapInfo[],
+): PerLapInfo[] {
+  return perLapInfo
+    .filter((lap) => lap["car-damage-data"])
+    .sort((a, b) => a["lap-number"] - b["lap-number"]);
+}
+
+export function buildDamageAnalysis(
+  allLaps: readonly PerLapInfo[],
 ): DamageAnalysis {
+  const perLapInfo = damageSnapshots(allLaps);
   const data = perLapInfo.map((lap) => {
     const entry: Record<string, number> = { lap: lap["lap-number"] };
     for (const field of DAMAGE_SERIES_FIELDS) {

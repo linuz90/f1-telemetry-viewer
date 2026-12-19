@@ -14,6 +14,7 @@ import {
 } from "../utils/stats/energy";
 import {
   driverBestLapTimeMs,
+  isRestrictedTelemetry,
   sessionDriverBestLapTimeMs,
 } from "../utils/stats/drivers";
 import {
@@ -225,6 +226,7 @@ export function buildRaceDriverStats(
       : driverBestLapTimeMs(driver);
     const racePaceEstimate = paceEstimates.get(driver.index)!;
     const speedProfile = speedAnalysis.profiles.get(driver.index);
+    const restricted = isRestrictedTelemetry(driver);
 
     // Race pace uses eligible racing laps, not all valid laps, because pit
     // transitions and neutralized laps are valid telemetry but poor pace samples.
@@ -244,9 +246,10 @@ export function buildRaceDriverStats(
       speedTrapKmh: speedProfile?.speedTrap?.kmh ?? null,
       speedTrapQuality: speedProfile?.speedTrap?.quality ?? null,
       speedTrapRank: speedProfile?.speedTrap?.rank ?? null,
-      ers: avgErsDeployMj(driver),
-      ersHarv: avgErsHarvestMj(driver),
-      ersHarvestPct: avgErsHarvestUtilization(driver),
+      // Restricted telemetry garbles ERS: no figure, so it never ranks.
+      ers: restricted ? 0 : avgErsDeployMj(driver),
+      ersHarv: restricted ? 0 : avgErsHarvestMj(driver),
+      ersHarvestPct: restricted ? null : avgErsHarvestUtilization(driver),
     });
   }
   return map;
@@ -350,6 +353,25 @@ function compareSpeedStats(
   if (bucketDelta !== 0) return bucketDelta;
   const comparison = (valueB ?? 0) - (valueA ?? 0);
   return sortDir === "desc" ? -comparison : comparison;
+}
+
+/** One driver's penalties: by car index when the event names one, by name
+ *  only when no one else in the session shares it. */
+export function penaltiesForDriver(
+  raceControlEvents: readonly RaceControlEvent[],
+  driver: DriverData,
+  drivers: readonly DriverData[],
+): RaceControlEvent[] {
+  const uniqueName =
+    drivers.filter((d) => d["driver-name"] === driver["driver-name"]).length ===
+    1;
+  return raceControlEvents.filter((event) => {
+    if (event["message-type"] !== "PENALTY") return false;
+    const index = event["vehicle-index"];
+    if (typeof index === "number" && index !== 255)
+      return index === driver.index;
+    return uniqueName && event["driver-info"]?.name === driver["driver-name"];
+  });
 }
 
 export function buildPenaltiesByDriver(

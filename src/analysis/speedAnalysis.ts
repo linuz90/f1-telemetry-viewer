@@ -1,3 +1,4 @@
+import { isRestrictedTelemetry } from "../utils/stats/drivers";
 import type { DriverData, TelemetrySession } from "../types/telemetry";
 import { isRaceSession } from "../utils/sessionTypes";
 import { median } from "../utils/stats/core";
@@ -8,7 +9,6 @@ import type { CompoundMatchedPaceComparison } from "../utils/stats/matchedPace";
 import {
   buildProfileState,
   buildProfiles,
-  isRestricted,
   nearestRankPercentile,
   perLapMap,
   type ProfileBuildState,
@@ -200,7 +200,8 @@ function comparablePairs(
   const focusedRows = perLapMap(focused.driver);
   const rivalRows = perLapMap(rival.driver);
   const requireTyreMatch =
-    !isRestricted(focused.driver) && !isRestricted(rival.driver);
+    !isRestrictedTelemetry(focused.driver) &&
+    !isRestrictedTelemetry(rival.driver);
   const pairs: ComparablePair[] = [];
   let excludedForTyres = 0;
 
@@ -333,7 +334,8 @@ export function buildDriverSpeedComparison(
         }
       : null;
   const reasons: AeroTendencyReason[] = [];
-  const restricted = isRestricted(focusedDriver) || isRestricted(rivalDriver);
+  const restricted =
+    isRestrictedTelemetry(focusedDriver) || isRestrictedTelemetry(rivalDriver);
   const equalCars = equalCarPerformance(session);
   const dry = fullyDry(session);
   const partial = isPartialRace(session, [focusedDriver, rivalDriver]);

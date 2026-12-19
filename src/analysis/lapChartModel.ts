@@ -7,6 +7,7 @@ import {
   isCompleteValidLap,
 } from "../utils/stats/laps";
 import { meanPaceMs } from "../utils/stats/racePace";
+import { isRestrictedTelemetry } from "../utils/stats/drivers";
 import {
   getCompletedStints,
   getDriverStints,
@@ -57,6 +58,7 @@ export function buildDriverLapSeries(
     ]),
   );
   const isRace = /^race/i.test(session["session-info"]["session-type"]);
+  const restricted = isRestrictedTelemetry(driver);
 
   const lapsMs: (number | null)[] = [];
   const excluded = new Map<number, string>();
@@ -94,9 +96,11 @@ export function buildDriverLapSeries(
     for (let lap = stint["start-lap"]; lap <= stint["end-lap"]; lap++) {
       compoundByLap.set(lap, compound);
     }
-    for (const point of getStintWearCurve(stint)) {
-      wear[point.lapNumber - 1] = point.worstWear;
-    }
+    // A Restricted rival's wear isn't real data; their laps and stints are.
+    if (!restricted)
+      for (const point of getStintWearCurve(stint)) {
+        wear[point.lapNumber - 1] = point.worstWear;
+      }
     const stintCounted = [...counted].filter(
       (lap) => lap >= stint["start-lap"] && lap <= stint["end-lap"],
     );
