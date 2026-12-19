@@ -19,6 +19,7 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import { ActionEmptyState } from "../components/ActionEmptyState";
+import { DemoPreviewState } from "../components/DemoPreviewState";
 import { cardClass, heroCardClass, wellClass } from "../components/ui/surfaces";
 import { pageClass } from "../components/ui/page";
 import { Breadcrumb, PageHeader } from "../components/ui/PageHeader";
@@ -459,6 +460,26 @@ export function TrackProgressPage() {
             }}
           />
         </div>
+      );
+    }
+
+    // The demo lists synthetic online races at most circuits so the dashboard
+    // looks lived in; they have no detail to build a track page from.
+    if (
+      mode === "demo" &&
+      playerTrackSessions.length > 0 &&
+      playerTrackSessions.every((s) => s.isSynthetic)
+    ) {
+      return (
+        <DemoPreviewState
+          title={`Demo track — ${displayTrackName} detail not available`}
+          backTo={
+            activeFormulaKey
+              ? tracksPath(activeFormulaKey)
+              : backToDashboardPath
+          }
+          backLabel={activeFormulaKey ? "Back to tracks" : "Back to dashboard"}
+        />
       );
     }
 

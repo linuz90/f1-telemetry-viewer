@@ -6,12 +6,12 @@ import { sessionKind } from "../analysis/sessionKind";
 import { dashboardPath, sessionPath } from "../utils/routes";
 import { getFormulaComparisonKey } from "../utils/sessionTypes";
 import { ActionEmptyState } from "../components/ActionEmptyState";
+import { DemoPreviewState } from "../components/DemoPreviewState";
 import { RaceView } from "./session/RaceView";
 import { QualifyingView } from "./session/QualifyingView";
 import { LongRunView } from "./session/LongRunView";
 import { TimeTrialView } from "./session/TimeTrialView";
 import { Button, buttonVariants } from "../components/ui/Button";
-import { HStack } from "../components/ui/Stack";
 import { LoadingRegion, Skeleton } from "../components/ui/Skeleton";
 import { pageClass } from "../components/ui/page";
 
@@ -41,30 +41,11 @@ export function SessionPage() {
 
     if (isDemoPreview) {
       return (
-        <div className="flex items-center justify-center h-full px-6">
-          <ActionEmptyState
-            icon={Upload}
-            className="max-w-md"
-            title="Demo session — detail not available"
-            message="You're previewing the dashboard with sample data. Upload your own Pits n' Giggles telemetry to explore real per-lap charts, stints, sector breakdowns, and race-by-race comparisons."
-            actions={
-              <HStack className="gap-2">
-                <Button
-                  variant="primary"
-                  onClick={() => setShowUploadModal(true)}
-                >
-                  Upload telemetry
-                </Button>
-                <Link
-                  to={backToDashboardPath}
-                  className={buttonVariants({ variant: "secondary" })}
-                >
-                  Back to sessions
-                </Link>
-              </HStack>
-            }
-          />
-        </div>
+        <DemoPreviewState
+          title="Demo session — detail not available"
+          backTo={backToDashboardPath}
+          backLabel="Back to sessions"
+        />
       );
     }
 
