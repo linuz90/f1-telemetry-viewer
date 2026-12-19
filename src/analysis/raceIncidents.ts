@@ -82,26 +82,27 @@ function carLaps(
   if (!(trackLengthM > 0)) return laps;
 
   const drivers = session["classification-data"] ?? [];
-  const times = event["involved-drivers"].map((index) =>
+  const histories = event["involved-drivers"].map((index) =>
     timedLaps(drivers.find((driver) => driver.index === index)),
   );
   const fraction = Math.min(1, Math.max(0, distanceM / trackLengthM));
   const context: InferContext = {
     leaderLap,
     fraction,
-    allTimes: drivers.map(timedLaps),
+    allTimes: drivers.map((driver) => timedLaps(driver).times),
   };
-  // A car whose lap is known pins the moment the other car is matched to.
+  // A car whose lap is known pins the moment the other car is matched to,
+  // from a completed lap only: a borrowed lap time is too rough to pin it.
   let anchorMs = laps
     .map((lap, i) =>
-      lap === null ? undefined : passMs(times[i], lap, fraction),
+      lap === null ? undefined : passMs(histories[i], lap, fraction, false),
     )
     .find((ms) => ms !== undefined);
   return laps.map((lap, i) => {
     if (lap !== null) return lap;
-    const inferred = inferLap(times[i], context, anchorMs);
+    const inferred = inferLap(histories[i], context, anchorMs);
     if (inferred !== null && anchorMs === undefined)
-      anchorMs = passMs(times[i], inferred, fraction);
+      anchorMs = passMs(histories[i], inferred, fraction, false);
     return inferred;
   });
 }
@@ -126,7 +127,7 @@ interface InferContext {
  * so it is left out rather than guessed.
  */
 function inferLap(
-  times: readonly number[],
+  history: LapHistory,
   { leaderLap, fraction, allTimes }: InferContext,
   anchorMs: number | undefined,
 ): number | null {
@@ -150,8 +151,8 @@ function inferLap(
   // From the leader's lap down: no car is ahead of the leader, and on a tie
   // the later lap wins.
   for (let lap = leaderLap; lap >= 1; lap--) {
-    const atMs = passMs(times, lap, fraction);
-    const duration = lapDurationMs(times, lap);
+    const atMs = passMs(history, lap, fraction, true);
+    const duration = lapDurationMs(history, lap, true);
     if (atMs === undefined || duration === undefined) continue;
     const miss = missMs(atMs);
     if (miss > duration / 2) continue;
@@ -160,17 +161,26 @@ function inferLap(
   return best?.lap ?? null;
 }
 
-/**
- * Lap times in ms up to the first lap without full timing: a partial sector
- * fragment counted as a lap would shift every later lap's start.
- */
-function timedLaps(driver: DriverData | undefined): number[] {
-  const times: number[] = [];
-  for (const lap of driver?.["session-history"]?.["lap-history-data"] ?? []) {
-    if (!hasCompleteLapTiming(lap)) break;
-    times.push(lap["lap-time-in-ms"]);
+interface LapHistory {
+  /**
+   * Lap times in ms up to the first lap without full timing: a partial
+   * sector fragment counted as a lap would shift every later lap's start.
+   */
+  times: number[];
+  /** A later lap has full timing, so the history stops at a fragment, not at the car's last lap. */
+  cutShort: boolean;
+}
+
+function timedLaps(driver: DriverData | undefined): LapHistory {
+  const laps = driver?.["session-history"]?.["lap-history-data"] ?? [];
+  const end = laps.findIndex((lap) => !hasCompleteLapTiming(lap));
+  if (end < 0) {
+    return { times: laps.map((lap) => lap["lap-time-in-ms"]), cutShort: false };
   }
-  return times;
+  return {
+    times: laps.slice(0, end).map((lap) => lap["lap-time-in-ms"]),
+    cutShort: laps.slice(end + 1).some(hasCompleteLapTiming),
+  };
 }
 
 /** Race time (ms of driving, from the start) at which a car began this lap. */
@@ -182,24 +192,28 @@ function lapStartMs(times: readonly number[], lap: number): number | undefined {
 }
 
 /**
- * A lap's time; a lap still running when the save ended, or the car stopped,
- * borrows the lap before's.
+ * A lap's time. With `borrow`, the lap a car was still driving when the save
+ * ended, or it stopped, takes the lap before's; a history cut short by a
+ * fragment knows nothing past it.
  */
 function lapDurationMs(
-  times: readonly number[],
+  history: LapHistory,
   lap: number,
+  borrow: boolean,
 ): number | undefined {
-  return times[lap - 1] ?? times[lap - 2];
+  const { times, cutShort } = history;
+  return times[lap - 1] ?? (borrow && !cutShort ? times[lap - 2] : undefined);
 }
 
 /** When a car passed `fraction` of the way round this lap. */
 function passMs(
-  times: readonly number[],
+  history: LapHistory,
   lap: number,
   fraction: number,
+  borrow: boolean,
 ): number | undefined {
-  const start = lapStartMs(times, lap);
-  const duration = lapDurationMs(times, lap);
+  const start = lapStartMs(history.times, lap);
+  const duration = lapDurationMs(history, lap, borrow);
   return start === undefined || duration === undefined
     ? undefined
     : start + fraction * duration;

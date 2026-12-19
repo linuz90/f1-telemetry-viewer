@@ -146,6 +146,53 @@ test("a car whose own history was cut short is left out, not guessed", () => {
   }
 });
 
+test("a car that never finished the lap does not pin the other car", () => {
+  // A safety-car lap 2, then car 6 stops on lap 3 while car 7 finishes it.
+  const race = {
+    "session-info": { "track-length": TRACK_LENGTH_M },
+    "classification-data": [
+      driver(6, [80_000, 130_000]),
+      driver(7, [81_000, 130_000, 72_000]),
+    ],
+  } as unknown as TelemetrySession;
+  for (const involved of [
+    [6, 7],
+    [7, 6],
+  ]) {
+    const incident = raceIncident(
+      race,
+      event({ "involved-drivers": involved, "lap-distance": 2800 }),
+    );
+    // Car 6's lap 3 is never recorded complete, so its link drops it later.
+    assert.deepEqual(
+      incident?.laps.find((lap) => lap.driverIndex === 7)?.lapNumber,
+      3,
+    );
+  }
+});
+
+test("a partial lap just before the incident leaves that car out", () => {
+  // Car 8's lap 2 is a fragment: its lap 3 cannot be told, and borrowing a
+  // lap time would put it on lap 2 just before the leader's lap 3.
+  const race = {
+    "session-info": { "track-length": TRACK_LENGTH_M },
+    "classification-data": [
+      driver(8, [80_000, 32_000, 72_000], 2),
+      driver(9, [81_000, 72_000, 72_000]),
+    ],
+  } as unknown as TelemetrySession;
+  for (const involved of [
+    [8, 9],
+    [9, 8],
+  ]) {
+    const incident = raceIncident(
+      race,
+      event({ "involved-drivers": involved, "lap-distance": 3200 }),
+    );
+    assert.deepEqual(incident?.laps, [{ driverIndex: 9, lapNumber: 3 }]);
+  }
+});
+
 test("another driver's partial lap does not shift the race clock", () => {
   // Car 5 counted a 20 s sector fragment as lap 1: summed naively, it would
   // start lap 3 at 80 s and pull the leader's lap 3 window early.
