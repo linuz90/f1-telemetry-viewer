@@ -4,11 +4,15 @@ import { useLapImports } from "../context/LapImportsContext";
 import { SESSION_TAB_QUERY_PARAM } from "../constants/routes";
 import { useTelemetry } from "../context/TelemetryContext";
 import {
+  LAP_FOCUS_QUERY_PARAM,
   LAP_TELEMETRY_ANCHOR,
   lapRefKey,
   LAPS_QUERY_PARAM,
+  serializeLapRefs,
   type LapRef,
 } from "../analysis/lapTelemetrySelection";
+import { raceIncident } from "../analysis/raceIncidents";
+import type { RaceControlEvent, TelemetrySession } from "../types/telemetry";
 import {
   lapRecordingListQueryOptions,
   lapRecordingManifestQueryOptions,
@@ -118,16 +122,13 @@ export function useLapTraces(refs: readonly LapRef[]): LapTraceState[] {
 }
 
 /**
- * Finds a session's recorded lap by its lap time in ms: the viewer's lap
- * ordinals skip untimed laps, so lap numbers do not line up with the
- * recording's. `"player"` reads the recording's own player slot, for a
- * session whose JSON is not loaded. `sessionSlugs` takes a session's saves
- * (`sessionSaveSlugs()`), since dedupe can leave its recording on a hidden one.
+ * The manifest of a session's recording with complete laps. `sessionSlugs`
+ * takes a session's saves (`sessionSaveSlugs()`), since dedupe can leave its
+ * recording on a hidden one.
  */
-export function useRecordedLapFinder(
+function useSessionRecordingManifest(
   sessionSlugs: readonly string[],
-  driverIndex: number | "player" | undefined,
-): ((lapTimeMs: number) => LapRef | undefined) | undefined {
+): LapRecordingManifest | undefined {
   const { mode, lapRecordingStore } = useTelemetry();
   const { recordings } = useLapRecordingList();
   const recording = recordings.find(
@@ -136,7 +137,6 @@ export function useRecordedLapFinder(
       sessionSlugs.includes(entry.sessionSlug) &&
       entry.completeLapCount > 0,
   );
-  const index = driverIndex === "player" ? recording?.playerIndex : driverIndex;
   const { data: manifest } = useQuery({
     ...lapRecordingManifestQueryOptions(
       mode,
@@ -145,6 +145,21 @@ export function useRecordedLapFinder(
     ),
     enabled: !!recording,
   });
+  return recording ? manifest : undefined;
+}
+
+/**
+ * Finds a session's recorded lap by its lap time in ms: the viewer's lap
+ * ordinals skip untimed laps, so lap numbers do not line up with the
+ * recording's. `"player"` reads the recording's own player slot, for a
+ * session whose JSON is not loaded.
+ */
+export function useRecordedLapFinder(
+  sessionSlugs: readonly string[],
+  driverIndex: number | "player" | undefined,
+): ((lapTimeMs: number) => LapRef | undefined) | undefined {
+  const manifest = useSessionRecordingManifest(sessionSlugs);
+  const index = driverIndex === "player" ? manifest?.playerIndex : driverIndex;
   return useMemo(() => {
     const driver = manifest?.drivers.find((entry) => entry.index === index);
     if (!manifest || !driver) return undefined;
@@ -167,9 +182,53 @@ export function useRecordedLapFinder(
   }, [index, manifest]);
 }
 
-/** The Lap Telemetry section with these laps selected, A first. */
-export function lapTelemetryHref(refs: readonly LapRef[]): string {
-  return `?${SESSION_TAB_QUERY_PARAM}=lap-telemetry&${LAPS_QUERY_PARAM}=${refs.map(lapRefKey).join(",")}#${LAP_TELEMETRY_ANCHOR}`;
+/**
+ * The Lap Telemetry section with these laps selected, A first. With a focus,
+ * the laps open at that lap distance, and a lone lap stays alone: a default
+ * comparison lap would not have been there.
+ */
+export function lapTelemetryHref(
+  refs: readonly LapRef[],
+  focusAtM?: number,
+): string {
+  if (focusAtM === undefined) {
+    return `?${SESSION_TAB_QUERY_PARAM}=lap-telemetry&${LAPS_QUERY_PARAM}=${refs.map(lapRefKey).join(",")}#${LAP_TELEMETRY_ANCHOR}`;
+  }
+  return `?${SESSION_TAB_QUERY_PARAM}=lap-telemetry&${LAPS_QUERY_PARAM}=${serializeLapRefs(refs)}&${LAP_FOCUS_QUERY_PARAM}=${Math.round(focusAtM)}#${LAP_TELEMETRY_ANCHOR}`;
+}
+
+/**
+ * Links that open a race-control incident in the Lap Telemetry section: both
+ * cars' laps at the spot it happened, or the one recorded start to finish.
+ * The focused driver's lap is A when they are involved.
+ */
+export function useIncidentTraceLinks(
+  session: TelemetrySession,
+  sessionSlugs: readonly string[],
+  focusedDriverIndex: number | undefined,
+): ((event: RaceControlEvent) => string | undefined) | undefined {
+  const manifest = useSessionRecordingManifest(sessionSlugs);
+  return useMemo(() => {
+    if (!manifest) return undefined;
+    // The laps the section can select: `manifestCandidates()`'s rule.
+    const recorded = new Set(
+      manifest.drivers.flatMap((driver) =>
+        driver.laps
+          .filter((lap) => lap.complete && lap.lapTime)
+          .map((lap) => `${driver.index}~${lap.lapNumber}`),
+      ),
+    );
+    return (event: RaceControlEvent) => {
+      const incident = raceIncident(session, event, focusedDriverIndex);
+      if (!incident) return undefined;
+      const refs = incident.laps
+        .filter((lap) => recorded.has(`${lap.driverIndex}~${lap.lapNumber}`))
+        .map((lap) => ({ recordingSlug: manifest.id, ...lap }));
+      return refs.length > 0
+        ? lapTelemetryHref(refs, incident.distanceM)
+        : undefined;
+    };
+  }, [focusedDriverIndex, manifest, session]);
 }
 
 /** Links that open a lap in the Lap Telemetry section, matched to lap-table

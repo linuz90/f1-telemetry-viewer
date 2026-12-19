@@ -17,6 +17,7 @@ import {
   familyOf,
   isInFamily,
   isSoloSelection,
+  LAP_FOCUS_QUERY_PARAM,
   LAP_TELEMETRY_ANCHOR,
   lapAnalyzerUrl,
   lapRefKey,
@@ -24,6 +25,7 @@ import {
   manifestCandidates,
   MAX_SELECTED_LAPS,
   mergeCandidates,
+  parseLapFocus,
   parseLapRefs,
   resolvePresets,
   sameLapRef,
@@ -301,6 +303,13 @@ export function LapTelemetrySection({ scope }: { scope: LapTelemetryScope }) {
   const selectionKey = selected
     .map((candidate) => lapRefKey(candidate.ref))
     .join(",");
+  // A linked spot (an incident) holds only for the exact laps it came with.
+  const focusAtM = parseLapFocus(searchParams.get(LAP_FOCUS_QUERY_PARAM));
+  const focusMatches =
+    urlRefs.length > 0 &&
+    selected.length === urlRefs.length &&
+    selected.every((candidate, i) => sameLapRef(candidate.ref, urlRefs[i]));
+  const incidentAtM = focusMatches ? focusAtM : undefined;
 
   // Selected laps' manifests carry track length, sectors and weather.
   const { manifests: selectedManifests, failed: failedSelectedManifests } =
@@ -457,6 +466,7 @@ export function LapTelemetrySection({ scope }: { scope: LapTelemetryScope }) {
     // hash keeps an entry-point link from scrolling again on every change.
     const params = new URLSearchParams(location.search);
     params.delete(LAPS_QUERY_PARAM);
+    params.delete(LAP_FOCUS_QUERY_PARAM);
     const rest = params.toString();
     const laps = `${LAPS_QUERY_PARAM}=${serializeLapRefs(next.map((candidate) => candidate.ref))}`;
     navigate(
@@ -679,9 +689,11 @@ export function LapTelemetrySection({ scope }: { scope: LapTelemetryScope }) {
 
       {preparedLaps && (
         <LapComparisonView
-          key={selectionKey}
+          // A new spot on the same laps opens afresh, zoom and all.
+          key={`${selectionKey}@${incidentAtM ?? ""}`}
           slots={slots}
           laps={preparedLaps}
+          incidentAtM={incidentAtM}
           sectorStarts={sectorStarts}
           track={family?.track}
           chips={chipsInView ? chips : undefined}

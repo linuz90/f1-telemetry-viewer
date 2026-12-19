@@ -41,6 +41,13 @@ import { useLapPlayback } from "./useLapPlayback";
  */
 const CLOSE_UP_BEFORE_APEX_M = 160;
 const CLOSE_UP_AFTER_APEX_M = 200;
+/**
+ * A linked incident opens on the run-up, where the moves that led to it
+ * are, and a little of the aftermath; a narrow band marks the spot itself.
+ */
+const INCIDENT_BEFORE_M = 300;
+const INCIDENT_AFTER_M = 150;
+const INCIDENT_MARK_M = 12;
 
 type ZoomPreset = "all" | "s1" | "s2" | "s3";
 
@@ -55,6 +62,7 @@ export function LapComparisonView({
   sectorStarts,
   track,
   chips,
+  incidentAtM,
 }: {
   slots: readonly SlotLap[];
   laps: readonly PreparedLap[];
@@ -63,10 +71,24 @@ export function LapComparisonView({
   track?: string;
   /** The section's lap chips, set here beside the gap at the line; absent with one lap. */
   chips?: ReactNode;
+  /** Lap distance of a linked race-control incident, opened zoomed on. */
+  incidentAtM?: number;
 }) {
   const [hoverStore] = useState(createHoverStore);
   const [paneVisibility, setPaneVisibility] = usePaneVisibility();
-  const [zoom, setZoom] = useState<[number, number] | null>(null);
+  const lapLengthM = laps[0].trackLengthM;
+  const incidentD =
+    incidentAtM === undefined
+      ? undefined
+      : Math.min(lapLengthM, Math.max(0, incidentAtM));
+  const [zoom, setZoom] = useState<[number, number] | null>(() =>
+    incidentD === undefined
+      ? null
+      : [
+          Math.max(0, incidentD - INCIDENT_BEFORE_M),
+          Math.min(lapLengthM, incidentD + INCIDENT_AFTER_M),
+        ],
+  );
   const [selectedTipId, setSelectedTipId] = useState<string | null>(null);
   // Hovering a row lights up its stretch on the map, and the other way round.
   const [hoveredTipId, setHoveredTipId] = useState<string | null>(null);
@@ -209,8 +231,15 @@ export function LapComparisonView({
   const hoveredTip = comparison?.tips.find((tip) => tip.id === hoveredTipId);
   const highlight = useMemo(
     () =>
-      selectedTip ? { from: selectedTip.from, to: selectedTip.to } : undefined,
-    [selectedTip],
+      selectedTip
+        ? { from: selectedTip.from, to: selectedTip.to }
+        : incidentD !== undefined
+          ? {
+              from: incidentD - INCIDENT_MARK_M,
+              to: incidentD + INCIDENT_MARK_M,
+            }
+          : undefined,
+    [selectedTip, incidentD],
   );
   // Without a hover the cursor rests on the tip in focus, else the one worth
   // most, so the readouts and the cars on the map open on a moment that
@@ -233,17 +262,25 @@ export function LapComparisonView({
   const restUnit = comparison?.units.find(
     (unit) => unit.index === restTip?.unitIndex,
   );
-  const restDistance = !restTip
-    ? null
-    : Math.min(
-        viewTo,
-        Math.max(
-          viewFrom,
-          restUnit?.kind === "corner"
-            ? restUnit.apexD
-            : (restTip.from + restTip.to) / 2,
-        ),
-      );
+  // A linked incident in view holds the cursor until a tip is picked.
+  const restOnIncident =
+    incidentD !== undefined &&
+    !selectedTip &&
+    incidentD >= viewFrom &&
+    incidentD <= viewTo;
+  const restDistance = restOnIncident
+    ? incidentD
+    : !restTip
+      ? null
+      : Math.min(
+          viewTo,
+          Math.max(
+            viewFrom,
+            restUnit?.kind === "corner"
+              ? restUnit.apexD
+              : (restTip.from + restTip.to) / 2,
+          ),
+        );
   useEffect(() => hoverStore.setRest(restDistance), [hoverStore, restDistance]);
   const comparisonSlot = slots[1];
   const comparisonName = !comparisonSlot
@@ -576,7 +613,7 @@ export function LapComparisonView({
             sectorStarts={sectorStarts}
             track={track}
             showBattery={hasBattery}
-            restLabel={restTip?.title}
+            restLabel={restOnIncident ? "Incident" : restTip?.title}
           />
         </>
       }

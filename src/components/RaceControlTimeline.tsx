@@ -33,6 +33,7 @@ import {
   raceControlEventMatchesSearch,
 } from "../utils/raceControl";
 import { EmptyState } from "./EmptyState";
+import { LapTraceLink } from "./lap-telemetry/LapTraceLink";
 import { RaceControlLapNavigator } from "./RaceControlLapNavigator";
 import { Badge } from "./ui/Badge";
 import { Button } from "./ui/Button";
@@ -49,6 +50,8 @@ import { HStack } from "./ui/Stack";
 interface RaceControlTimelineProps {
   events: RaceControlEvent[];
   focusedDriver?: DriverData;
+  /** Opens a collision or overtake in Lap telemetry, when its laps were recorded. */
+  incidentHref?: (event: RaceControlEvent) => string | undefined;
 }
 
 type ViewMode = "key" | "all";
@@ -256,6 +259,7 @@ const EVENT_STYLES: Record<string, EventStyle> = {
 export function RaceControlTimeline({
   events: allEvents,
   focusedDriver,
+  incidentHref,
 }: RaceControlTimelineProps) {
   // A message type with no EVENT_STYLES entry has no renderer here, so it is
   // dropped rather than shown as an anonymous row with raw payload fields.
@@ -551,6 +555,7 @@ export function RaceControlTimeline({
                       key={`${event.id}-${event["message-type"]}`}
                       event={event}
                       firstTimestamp={firstTimestamp}
+                      traceHref={incidentHref?.(event)}
                     />
                   ))}
                 </div>
@@ -619,9 +624,11 @@ function formatRaceControlLapLabel(
 function RaceControlEventRow({
   event,
   firstTimestamp,
+  traceHref,
 }: {
   event: RaceControlEvent;
   firstTimestamp: number | undefined;
+  traceHref?: string;
 }) {
   const style = EVENT_STYLES[event["message-type"]] ?? {
     ...DEFAULT_STYLE,
@@ -664,6 +671,12 @@ function RaceControlEventRow({
                 >
                   {location}
                 </Badge>
+              )}
+              {traceHref && (
+                <LapTraceLink
+                  href={traceHref}
+                  title="Review in Lap telemetry"
+                />
               )}
             </HStack>
           </div>

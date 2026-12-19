@@ -6,6 +6,8 @@ import { useTelemetry } from "../../context/TelemetryContext";
 import { useScopedSessions } from "../../hooks/useSessionLog";
 import { useTrackHistory } from "../../hooks/useTrackHistory";
 import { useStintComparison } from "../../hooks/useStintComparison";
+import { useIncidentTraceLinks } from "../../hooks/useLapRecordings";
+import { sessionSaveSlugs } from "../../utils/deduplicateSessions";
 import { buildRaceStory, buildRaceHeadline } from "../../analysis/raceStory";
 import {
   buildRacePaceRank,
@@ -227,6 +229,11 @@ export function RaceView({
     [session, speedAnalysis],
   );
   const raceControl = useMemo(() => getRaceControlEvents(session), [session]);
+  const saveSlugs = useMemo(
+    () => (summary ? sessionSaveSlugs(summary) : [slug]),
+    [summary, slug],
+  );
+  const incidentHref = useIncidentTraceLinks(session, saveSlugs, focusedIndex);
 
   // A driver panel opened from Results or a ⌘K driver search (?driver=).
   // Normalised again so links built from older summaries still match.
@@ -756,6 +763,7 @@ export function RaceView({
                 <RaceControlTimeline
                   events={raceControl}
                   focusedDriver={focused}
+                  incidentHref={incidentHref}
                 />
               </div>
             </details>
