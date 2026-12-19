@@ -1,16 +1,25 @@
 import { useSearchParams } from "react-router-dom";
 import type { DriverData } from "../types/telemetry";
 import { SESSION_TAB_QUERY_PARAM } from "../constants/routes";
-import { LAPS_QUERY_PARAM } from "../analysis/lapTelemetrySelection";
+import {
+  LAP_FOCUS_QUERY_PARAM,
+  LAPS_QUERY_PARAM,
+} from "../analysis/lapTelemetrySelection";
 import { driverNameKey } from "../utils/stats/drivers";
 
 /** `?driver=`: the drawer open beside a Results table (also ⌘K's target). */
 const DRAWER_PARAM = "driver";
 /** `?as=`: the whole session page re-centred on another driver. */
 const VIEW_AS_PARAM = "as";
-/** Picks that describe one driver's laps or stints (`useStintComparison`'s
- *  `stint` and `vs`), which mean nothing once the page is about someone else. */
-const DRIVER_SCOPED_PARAMS = [LAPS_QUERY_PARAM, "stint", "vs"];
+/** Picks that describe one driver's laps or stints (an incident spot, and
+ *  `useStintComparison`'s `stint` and `vs`), which mean nothing once the
+ *  page is about someone else. */
+const DRIVER_SCOPED_PARAMS = [
+  LAPS_QUERY_PARAM,
+  LAP_FOCUS_QUERY_PARAM,
+  "stint",
+  "vs",
+];
 
 /**
  * A session page's driver state in the URL, so it survives reloads and tab
