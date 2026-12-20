@@ -15,6 +15,7 @@ import { readStoredBoolean, writeStoredBoolean } from "../../utils/storage";
 import { FocusToggle } from "../ui/FocusToggle";
 import { ersModeLabel, isF126 } from "./ers";
 import { useHoverDistance, useIsResting, type HoverStore } from "./hoverStore";
+import { BATTERY_GAUGE_MJ } from "./panes";
 import { PlaybackControls } from "./PlaybackControls";
 import type { LapPlayback } from "./useLapPlayback";
 import type { SlotLap } from "./types";
@@ -25,8 +26,6 @@ const TRAIL_M = 250;
 const ERS_TREND_M = 30;
 /** Below this change (MJ over ERS_TREND_M) the battery reads as holding. */
 const ERS_TREND_MIN_MJ = 0.005;
-/** Matches the Battery pane's fixed axis. */
-const BATTERY_MAX_MJ = 4;
 /** Full steering lock (±100%) drawn as a quarter turn of the wheel. */
 const WHEEL_LOCK_DEG = 90;
 /**
@@ -323,14 +322,14 @@ function InputCard({
           {showBattery && (
             <InputBar
               label="ERS"
-              // Battery % is the store's share of BATTERY_MAX_MJ, the same as
+              // Battery % is the store's share of BATTERY_GAUGE_MJ, the same as
               // the recording's own `ers.store_energy` (J / 40,000).
               readout={
                 battery === null ? (
                   "–"
                 ) : (
                   <>
-                    {Math.round((battery / BATTERY_MAX_MJ) * 100)}%
+                    {Math.round((battery / BATTERY_GAUGE_MJ) * 100)}%
                     {/* Always laid out so the percentage never shifts. */}
                     <span
                       className={cn(
@@ -359,7 +358,7 @@ function InputCard({
               ghostValue={
                 ghost?.ersRecorded.store ? read(ghostChannels?.ersMj) : null
               }
-              max={BATTERY_MAX_MJ}
+              max={BATTERY_GAUGE_MJ}
               color={ersColor}
               title={battery === null ? undefined : `${battery.toFixed(2)} MJ`}
             />

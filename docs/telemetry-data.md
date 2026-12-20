@@ -44,7 +44,8 @@ How to read Pits n' Giggles (PnG) session JSON: identity, units, and the exporte
 
 ## ERS
 
-- F1 26 can deploy more than 4 MJ/lap, so show deployment as energy (`MJ/lap`), not battery percentage. Show battery-store values as percentages only when displaying remaining store.
+- Session and race stats show deployment as energy (`MJ/lap`), not battery percentage: F1 26 can deploy more than 4 MJ in a lap. Show battery-store values there as percentages only when displaying remaining store.
+- Lap telemetry's tips and battery ledger write every amount as a share of the battery (`ersCapacityJ()`, 4 MJ when the session doesn't say), the way the game's gauge reads, with MJ in hover titles; a lap's deployment can pass 100%.
 - Deployment: prefer `per-lap-info[].ers-stats["ers-deployed-j"]`, falling back to `car-status-data["ers-deployed-this-lap"]` on older exports.
 - Harvest utilization is `ers-harv-mguk-j / ers-harv-limit-mguk-j` (falling back to the matching car-status fields), MGU-H excluded. Keep explicit zero-harvest laps in the average, exclude pre-race, final-reset and neutralized laps, and allow slightly over 100% from packet timing.
 - Older exports without a harvest limit show raw harvested energy (`MJ/lap`) rather than an invented percentage.

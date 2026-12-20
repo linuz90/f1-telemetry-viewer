@@ -241,6 +241,11 @@ const LATE_STRETCH_SHARE = 1 / 3;
 const MJ = 1_000_000;
 /** Store size when no paired session reports `ers-max-capacity`: 4 MJ in F1 25 and F1 26. */
 const DEFAULT_ERS_CAPACITY_J = 4 * MJ;
+
+/** The battery's size for a lap, joules. */
+export function ersCapacityJ(context: Pick<LapContext, "ersMaxCapacityJ">) {
+  return context.ersMaxCapacityJ ?? DEFAULT_ERS_CAPACITY_J;
+}
 /**
  * Battery counts as empty below this. The store settles at a few kJ rather
  * than zero once deployment stops (0.00–0.01 MJ in the Melbourne traces).
@@ -685,7 +690,7 @@ export function prepareLap(
   }
 
   // 5.0.0-beta.2 records the store only as a percentage of its capacity.
-  const capacityJ = context.ersMaxCapacityJ ?? DEFAULT_ERS_CAPACITY_J;
+  const capacityJ = ersCapacityJ(context);
   const storeInJoules = recorded("ers.store_energy_j");
   const ersJ = storeInJoules
     ? channel("ers.store_energy_j")
@@ -1404,7 +1409,12 @@ export interface LapComparison {
 const fmtS = (value: number) => `${Math.abs(value).toFixed(3)} s`;
 const fmtM = (value: number) => `${Math.round(Math.abs(value))} m`;
 const fmtKmh = (value: number) => `${Math.round(Math.abs(value))} km/h`;
-const fmtMj = (joules: number) => `${(Math.abs(joules) / MJ).toFixed(2)} MJ`;
+/**
+ * Energy as a share of the battery, "18%", the way the game's own gauge reads:
+ * megajoules mean little to most drivers.
+ */
+const fmtBattery = (joules: number, voice: Voice) =>
+  `${Math.round((Math.abs(joules) / voice.batteryJ) * 100)}%`;
 
 interface Voice {
   /** Sentence-initial subject for A: "You" or the driver's name. */
@@ -1416,6 +1426,8 @@ interface Voice {
   possessive: string;
   /** Imperative advice is only written for the player's own lap. */
   advice: boolean;
+  /** A's battery size, joules, which energy is written as a share of. */
+  batteryJ: number;
 }
 
 function voiceFor(a: LapContext): Voice {
@@ -1426,6 +1438,7 @@ function voiceFor(a: LapContext): Voice {
       was: "were",
       possessive: "Your",
       advice: true,
+      batteryJ: ersCapacityJ(a),
     };
   }
   const name = titleCaseName(a.driverName);
@@ -1435,6 +1448,7 @@ function voiceFor(a: LapContext): Voice {
     was: "was",
     possessive: `${name}'s`,
     advice: false,
+    batteryJ: ersCapacityJ(a),
   };
 }
 
@@ -1708,11 +1722,11 @@ function explainBattery(facts: UnitFacts, voice: Voice): Explanation | null {
   const arrivedDiff = startA - startB;
   const arrived =
     Math.abs(arrivedDiff) >= ARRIVAL_ENERGY_DIFF_J
-      ? `${voice.subject} arrived with ${fmtMj(startA)} against ${fmtMj(startB)}`
-      : `${voice.subject} arrived with the same ${fmtMj(startA)}`;
+      ? `${voice.subject} arrived with ${fmtBattery(startA, voice)} battery against ${fmtBattery(startB, voice)}`
+      : `${voice.subject} arrived with the same ${fmtBattery(startA, voice)} battery`;
   const how =
     ranDryBy === null
-      ? `deployed ${fmtMj(deployGap)} ${lost ? "less" : "more"}`
+      ? `deployed ${fmtBattery(deployGap, voice)} ${lost ? "less" : "more"} battery`
       : late === null
         ? lost
           ? `ran dry with ${fmtM(ranDryBy)} to go where lap B never did`
@@ -1739,13 +1753,13 @@ function explainBattery(facts: UnitFacts, voice: Voice): Explanation | null {
         ? facts.earlierSaving
         : undefined;
   const cite = source
-    ? ` ${Math.abs(source.extraJ) >= 0.5 * Math.abs(arrivedDiff) ? "Most" : "The largest part"} of that came from ${source.name}, where ${voice.mid} used ${fmtMj(source.extraJ)} ${source.extraJ > 0 ? "more" : "less"}.`
+    ? ` ${Math.abs(source.extraJ) >= 0.5 * Math.abs(arrivedDiff) ? "Most" : "The largest part"} of that came from ${source.name}, where ${voice.mid} used ${fmtBattery(source.extraJ, voice)} ${source.extraJ > 0 ? "more" : "less"} battery.`
     : "";
   const energy = source && { fromUnit: source.unitIndex, alongS, where };
   const describe = `${capitalize(lostOrGained(alongS))} ${fmtS(alongS)} on battery along ${where}`;
   const summary = factLine([
     Math.abs(arrivedDiff) >= ARRIVAL_ENERGY_DIFF_J &&
-      `arrived with ${fmtMj(arrivedDiff)} ${arrivedDiff > 0 ? "more" : "less"}`,
+      `arrived with ${fmtBattery(arrivedDiff, voice)} ${arrivedDiff > 0 ? "more" : "less"} battery`,
     how,
     `up to ${fmtKmh(swing)} ${lost ? "slower" : "faster"}`,
   ]);
@@ -1832,7 +1846,7 @@ function explainRun(facts: UnitFacts, voice: Voice): Explanation {
         : "";
     const spend = `${straightLine}${
       Math.abs(facts.extraSpendJ) >= ENERGY_DIFF_J
-        ? ` ${voice.subject} used ${fmtMj(facts.extraSpendJ)} ${facts.extraSpendJ > 0 ? "more" : "less"} battery through here.`
+        ? ` ${voice.subject} used ${fmtBattery(facts.extraSpendJ, voice)} ${facts.extraSpendJ > 0 ? "more" : "less"} battery through here.`
         : ""
     }`;
     const throttleDelta =
@@ -1921,7 +1935,7 @@ function explainRun(facts: UnitFacts, voice: Voice): Explanation {
     differenceFacts.push(fact.replace("entered it", "entered"));
   }
   if (Math.abs(usedDiff) >= ENERGY_DIFF_J) {
-    const fact = `deployed ${fmtMj(usedDiff)} ${usedDiff > 0 ? "more" : "less"} battery`;
+    const fact = `deployed ${fmtBattery(usedDiff, voice)} ${usedDiff > 0 ? "more" : "less"} battery`;
     differences.push(`${voice.mid} ${fact}`);
     differenceFacts.push(fact);
   }
@@ -2269,10 +2283,10 @@ function compareContext(
     items.push({
       id: "battery",
       label: sameBattery
-        ? `Same battery (${fmtMj(startA)} → ${fmtMj(endA)})`
+        ? `Same battery (${fmtBattery(startA, voice)} → ${fmtBattery(endA, voice)})`
         : Math.abs(usedDiff) > BATTERY_SAME_J
-          ? `${voice.subject} used ${fmtMj(usedDiff)} ${usedDiff > 0 ? "more" : "less"} battery`
-          : `${voice.subject} started with ${fmtMj(startDiff)} ${startDiff > 0 ? "more" : "less"} battery`,
+          ? `${voice.subject} used ${fmtBattery(usedDiff, voice)} ${usedDiff > 0 ? "more" : "less"} battery`
+          : `${voice.subject} started with ${fmtBattery(startDiff, voice)} ${startDiff > 0 ? "more" : "less"} battery`,
       tone: sameBattery ? "same" : "differs",
     });
   }

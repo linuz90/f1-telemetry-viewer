@@ -487,7 +487,7 @@ test("running out of battery on a straight is blamed on battery, not driving", (
     );
     assert.match(
       tip.evidence,
-      /^You arrived with 0\.75 MJ against 1\.50 MJ, ran dry 4[45]\d m sooner/,
+      /^You arrived with 19% battery against 38%, ran dry 4[45]\d m sooner/,
     );
   }
 });
@@ -523,7 +523,7 @@ test("deploying less after a faster exit is still blamed on battery", () => {
   assert.equal(comparison.tips[0].category, "Battery");
   assert.match(
     comparison.tips[0].evidence,
-    /deployed 0\.60 MJ less .* despite entering 5 km\/h faster/,
+    /deployed 15% less battery .* despite entering 5 km\/h faster/,
   );
 });
 
@@ -670,7 +670,7 @@ test("battery kept by a slow exit is linked to the straight it pays back on", ()
   );
   assert.match(
     tips[1].evidence,
-    /Most of that came from the 1\.00 km corner, where you used 0\.40 MJ less\.$/,
+    /Most of that came from the 1\.00 km corner, where you used 10% less battery\.$/,
   );
 });
 
