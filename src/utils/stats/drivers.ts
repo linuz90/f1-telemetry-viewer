@@ -9,6 +9,7 @@ import {
   isTimeTrialSessionType,
 } from "../sessionTypes";
 import { getBestLapTime } from "./laps";
+import { getDriverStints } from "./tyres";
 
 export function classificationBestLapTimeMs(
   classification: FinalClassification | null | undefined,
@@ -79,6 +80,18 @@ export function findStintResult(
     (entry) => entry.index == null && entry.name === name,
   );
   return namesakes.length === 1 && byName.length === 1 ? byName[0] : undefined;
+}
+
+/** The driver with the exporter's v2 stints filled in when their own stint
+ *  history is empty (older saves), so the strip, the drawer and the lap
+ *  charts all read the same stops. */
+export function withStintFallback(
+  session: TelemetrySession,
+  driver: DriverData,
+): DriverData {
+  if (getDriverStints(driver).length > 0) return driver;
+  const v2 = findStintResult(session, driver)?.["tyre-stint-history"];
+  return v2?.length ? { ...driver, "tyre-set-history": v2 } : driver;
 }
 
 /**

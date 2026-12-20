@@ -12,12 +12,16 @@ import {
   detectDamageFaults,
   type DamageFault,
 } from "./damageAnalysis";
-import { findStintResult, isRestrictedTelemetry } from "../utils/stats/drivers";
+import {
+  isRestrictedTelemetry,
+  withStintFallback,
+} from "../utils/stats/drivers";
 import {
   getCompletedStints,
   getDriverStints,
   getNeutralisedLaps,
   getStintWearCurve,
+  getWorstWheelWear,
   stintGreenLife,
 } from "../utils/stats/tyres";
 
@@ -82,7 +86,6 @@ export interface DamageRepair {
 }
 
 export interface DriverRace {
-  index: number;
   /** Restricted telemetry: compounds, wear and damage are not trustworthy. */
   restricted: boolean;
   stints: FieldStint[];
@@ -125,12 +128,7 @@ export function buildDriverRace(
   driver: DriverData,
 ): DriverRace {
   const restricted = isRestrictedTelemetry(driver);
-  // Older saves keep some drivers' stints only in the exporter's v2 results.
-  const v2Stints =
-    getDriverStints(driver).length === 0
-      ? findStintResult(session, driver)?.["tyre-stint-history"]
-      : undefined;
-  if (v2Stints?.length) driver = { ...driver, "tyre-set-history": v2Stints };
+  driver = withStintFallback(session, driver);
   const laps = driver["session-history"]?.["lap-history-data"] ?? [];
   const series = buildDriverLapSeries(driver, session);
   const allStints = getDriverStints(driver);
@@ -152,9 +150,13 @@ export function buildDriverRace(
     );
     const curve = getStintWearCurve(stint);
     const endPoint = curve.at(-1);
+    // The snapshot the worst-wheel figure came from: a lap can carry a
+    // fresh set's 0% snapshot too (see getStintWearCurve).
     const endEntry = endPoint
       ? (stint["tyre-wear-history"] ?? []).find(
-          (e) => e["lap-number"] === endPoint.lapNumber,
+          (e) =>
+            e["lap-number"] === endPoint.lapNumber &&
+            getWorstWheelWear(e) === endPoint.worstWear,
         )
       : undefined;
     const life = stintGreenLife(stint, neutralised);
@@ -183,7 +185,6 @@ export function buildDriverRace(
   const { hits, repairs } = findDamage(snapshots);
 
   return {
-    index: driver.index,
     restricted,
     stints: fieldStints,
     pitLaps: allStints

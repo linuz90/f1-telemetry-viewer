@@ -1,6 +1,6 @@
 import type { DriverData } from "../types/telemetry";
 import { sectorTimeMs } from "../utils/format";
-import { isCompleteValidLap } from "../utils/stats/laps";
+import { hasCompleteLapTiming, isCompleteValidLap } from "../utils/stats/laps";
 import {
   driverBestLapTimeMs,
   isRestrictedTelemetry,
@@ -69,7 +69,7 @@ export function buildQualiDriverCard(
       best.lapNumber != null && !isRestrictedTelemetry(driver)
         ? (getLapCompoundMap(driver).get(best.lapNumber) ?? null)
         : null,
-    lapsRun: laps.filter((lap) => lap["lap-time-in-ms"] > 0).length,
+    lapsRun: laps.filter(hasCompleteLapTiming).length,
     validLaps: laps.filter(isCompleteValidLap).length,
     deltaMs: best.ms != null && mine?.ms != null ? best.ms - mine.ms : null,
     sectorDeltasMs:

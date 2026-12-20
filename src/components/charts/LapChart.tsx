@@ -158,6 +158,7 @@ export function LapChart({
   pits = [],
   stints: allStints = [],
   compareStints: allCompareStints,
+  comparePits = [],
   stintLabels,
   events = [],
   eventsLabel = "you",
@@ -177,6 +178,8 @@ export function LapChart({
   /** A compared driver's own stints: their strip under yours, their stops as
    *  hairlines in their colour, and their line broken at their stops. */
   compareStints?: LapChartStint[];
+  /** The compared driver's in-laps, dashed in their colour. */
+  comparePits?: number[];
   /** Names beside the two strips when both show. */
   stintLabels?: { you: string; compare: string };
   events?: { lap: number; kind: "contact" | "warning" }[];
@@ -203,9 +206,6 @@ export function LapChart({
       }));
   const stints = clip(allStints);
   const compareStints = allCompareStints ? clip(allCompareStints) : null;
-  const comparePits = (allCompareStints ?? [])
-    .slice(0, -1)
-    .map((stint) => stint.to);
   const onAxis = (lap: number) => lap >= firstLap && lap <= laps;
   const span = Math.max(1, laps - firstLap + 1);
   const L = compact ? 4 : 52;
@@ -1061,7 +1061,6 @@ export function LapChart({
   );
 }
 
-/** Legend keys that mirror the marks: a short line per series. */
 /** One driver's tyre stints under the chart, on its lap scale. With a
  *  compared driver, each strip carries its driver's name in the gutter. */
 function StintStrip({
@@ -1135,6 +1134,7 @@ function StintStrip({
   );
 }
 
+/** Legend keys that mirror the marks: a short line per series. */
 export function LapChartLegend({
   items,
 }: {

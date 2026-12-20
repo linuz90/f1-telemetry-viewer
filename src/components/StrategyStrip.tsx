@@ -5,14 +5,15 @@ import { getCompoundColor } from "../utils/colors";
 import { msToLapTime } from "../utils/format";
 import { cn } from "../utils/cn";
 import { Tooltip } from "./Tooltip";
+import { useElementWidth } from "./charts/useElementWidth";
 
-/** Share of the strip a stint needs before it carries its compound letter,
- *  and before it also carries its wear at the stop. */
-const LETTER_MIN_SHARE = 0.07;
-const WEAR_MIN_SHARE = 0.16;
-const WEAR_MIN_SHARE_PHONE = 0.3;
-/** ...and a set fitted at a stop also carries its pit lap, so it needs more. */
-const WEAR_MIN_SHARE_PHONE_AFTER_STOP = 0.45;
+/** Bar widths (px) a label needs: the compound letter, the pit lap beside
+ *  it ("23 S"), and the wear figure too. Measured, so a strip narrowed by
+ *  the drawer or a phone drops labels instead of clipping them. */
+const LETTER_MIN_PX = 14;
+const PIT_LAP_MIN_PX = 32;
+const WEAR_MIN_PX = 46;
+const WEAR_WITH_PIT_LAP_MIN_PX = 66;
 
 const pct = (laps: number, total: number) => `${(laps / total) * 100}%`;
 
@@ -54,9 +55,6 @@ export function StrategyAxis({ laps }: { laps: number }) {
   );
 }
 
-/** Below this share a phone's strip drops the pit lap and keeps the letter. */
-const PIT_LAP_MIN_SHARE_PHONE = 0.15;
-
 /** Diagonal hatch over safety-car laps, drawn on the bars so it shows on
  *  every driver's tyres. Dark stripes read on every compound colour in both
  *  themes (a light hatch vanished on Hards); labels sit above it. */
@@ -81,15 +79,20 @@ export function StrategyStrip({
   /** "DNF" after a bar that stops short. */
   endLabel?: string;
 }) {
+  const [ref, width] = useElementWidth<HTMLDivElement>(320);
   const total = Math.max(laps, race.lastLap, 1);
   const hitLaps = [...new Set(race.hits.map((h) => h.lap))];
   const lastTo = race.stints.at(-1)?.to ?? 0;
   return (
-    <div className="relative h-5 w-full min-w-36">
+    <div ref={ref} className="relative h-5 w-full min-w-36">
       {race.stints.map((stint, i) => {
         // The in-lap of the stop that fitted this set.
         const pitLap = i > 0 ? race.stints[i - 1].to : null;
-        const share = stint.laps / total;
+        const px = (width * stint.laps) / total;
+        // A Restricted set has no letter, so its pit lap needs less room.
+        const showPitLap =
+          pitLap != null &&
+          px >= (stint.compound ? PIT_LAP_MIN_PX : LETTER_MIN_PX + 8);
         const color = stint.compound
           ? getCompoundColor(stint.compound)
           : "var(--color-tone-600)";
@@ -108,15 +111,10 @@ export function StrategyStrip({
                   : color,
               }}
             >
-              {share >= LETTER_MIN_SHARE ? (
+              {px >= LETTER_MIN_PX ? (
                 <span className="relative z-10 flex items-baseline gap-0.5">
-                  {pitLap != null && (
-                    <span
-                      className={cn(
-                        "font-medium tabular-nums opacity-75",
-                        share < PIT_LAP_MIN_SHARE_PHONE && "max-sm:hidden",
-                      )}
-                    >
+                  {showPitLap && (
+                    <span className="font-medium tabular-nums opacity-75">
                       {pitLap}
                     </span>
                   )}
@@ -125,20 +123,12 @@ export function StrategyStrip({
               ) : (
                 <span />
               )}
-              {share >= WEAR_MIN_SHARE && stint.endWear != null && (
-                <span
-                  className={cn(
-                    "relative z-10 font-medium tabular-nums opacity-75",
-                    // A phone's strip is too narrow for a short stint's label.
-                    share <
-                      (pitLap != null
-                        ? WEAR_MIN_SHARE_PHONE_AFTER_STOP
-                        : WEAR_MIN_SHARE_PHONE) && "max-sm:hidden",
-                  )}
-                >
-                  {Math.round(stint.endWear)}%
-                </span>
-              )}
+              {stint.endWear != null &&
+                px >= (showPitLap ? WEAR_WITH_PIT_LAP_MIN_PX : WEAR_MIN_PX) && (
+                  <span className="relative z-10 font-medium tabular-nums opacity-75">
+                    {Math.round(stint.endWear)}%
+                  </span>
+                )}
             </div>
           </Tooltip>
         );

@@ -17,6 +17,7 @@ import {
 import {
   buildDriverEvents,
   buildDriverLapSeries,
+  buildFieldSafetyCarBands,
   buildSafetyCarBands,
 } from "../../analysis/lapChartModel";
 import {
@@ -267,6 +268,12 @@ export function RaceView({
     [session, speedAnalysis],
   );
   const raceControl = useMemo(() => getRaceControlEvents(session), [session]);
+  // The field's safety cars, not the page driver's: someone who retired
+  // early saw none of the later ones.
+  const fieldBands = useMemo(
+    () => buildFieldSafetyCarBands(session),
+    [session],
+  );
   const incidentHref = useIncidentTraceLinks(session, slug, focusedDriverIndex);
 
   const quali = summary
@@ -782,6 +789,7 @@ export function RaceView({
               pits={series.pitInLaps}
               stints={stints}
               compareStints={compareSeries?.stints}
+              comparePits={compareSeries?.pitInLaps}
               stintLabels={stintLabels}
               events={events}
               eventsLabel={viewingOther ? "them" : "you"}
@@ -836,6 +844,7 @@ export function RaceView({
               pits={series.pitInLaps}
               stints={stints}
               compareStints={compareWear?.stints}
+              comparePits={compareWear?.pitInLaps}
               stintLabels={stintLabels}
               tooltip={(lap) => ({
                 title: `Lap ${lap}`,
@@ -1200,7 +1209,7 @@ export function RaceView({
                 speedAnalysis={speedAnalysis}
                 focusedDriverIndex={focusedDriverIndex}
                 raceControlEvents={raceControl}
-                bands={bands}
+                bands={fieldBands}
                 onDriverSelect={openDriver}
                 selectedDriverIndex={panelDriver?.index}
               />
@@ -1230,7 +1239,7 @@ export function RaceView({
               driver={panelDriver}
               you={player}
               stats={driverStats}
-              bands={bands}
+              bands={fieldBands}
               penalties={penaltiesForDriver(raceControl, panelDriver, drivers)}
               compareLabel={viewingOther ? focusName : "you"}
               onClose={() => openDriver(null)}

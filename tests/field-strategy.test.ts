@@ -7,6 +7,7 @@ import type {
   TelemetrySession,
   TyreStint,
 } from "../src/types/telemetry";
+import { buildDriverLapSeries } from "../src/analysis/lapChartModel";
 import {
   buildDriverRace,
   buildFieldStrategyStory,
@@ -173,6 +174,12 @@ test("a Restricted rival keeps pit laps but no compound, wear or damage", () => 
   assert.ok(
     result.stints.every((s) => s.compound == null && s.endWear == null),
   );
+  // The lap charts mask them the same way.
+  const series = buildDriverLapSeries(rival, race([rival]));
+  assert.deepEqual(
+    [...new Set(series.stints.map((s) => s.compound))],
+    ["Unknown"],
+  );
   assert.deepEqual(result.hits, []);
 });
 
@@ -244,5 +251,10 @@ test("a stop right before retiring still counts", () => {
   const result = buildDriverRace(race([retired]), retired);
   assert.deepEqual(result.pitLaps, [9, 18]);
   assert.equal(result.stints.length, 2);
+  // The lap chart draws the same stops.
+  assert.deepEqual(
+    buildDriverLapSeries(retired, race([retired])).pitInLaps,
+    [9, 18],
+  );
   assert.equal(result.retired, true);
 });

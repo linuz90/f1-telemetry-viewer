@@ -7,7 +7,10 @@ import {
   isCompleteValidLap,
 } from "../utils/stats/laps";
 import { meanPaceMs } from "../utils/stats/racePace";
-import { isRestrictedTelemetry } from "../utils/stats/drivers";
+import {
+  isRestrictedTelemetry,
+  withStintFallback,
+} from "../utils/stats/drivers";
 import {
   getCompletedStints,
   getDriverStints,
@@ -41,16 +44,20 @@ export interface DriverLapSeries {
 }
 
 export function buildDriverLapSeries(
-  driver: DriverData,
+  rawDriver: DriverData,
   session: TelemetrySession,
 ): DriverLapSeries {
+  const driver = withStintFallback(session, rawDriver);
   const laps = driver["session-history"]["lap-history-data"];
   const counted = new Set(
     getRacePaceLapSamples(driver).map((s) => s.lapNumber),
   );
   const pitLaps = getPitLapNumbers(driver);
-  const stints = getCompletedStints(getDriverStints(driver));
-  const pitIn = new Set(stints.slice(0, -1).map((s) => s["end-lap"]));
+  const allStints = getDriverStints(driver);
+  const stints = getCompletedStints(allStints);
+  // Every stop, including one just before a retirement whose one-lap set
+  // the chart drops (as `buildDriverRace()` counts it).
+  const pitIn = new Set(allStints.slice(0, -1).map((s) => s["end-lap"]));
   const scByLap = new Map(
     (driver["per-lap-info"] ?? []).map((info) => [
       info["lap-number"],
@@ -92,7 +99,10 @@ export function buildDriverLapSeries(
   const compoundByLap = new Map<number, string>();
   const wear: (number | null)[] = laps.map(() => null);
   const chartStints = stints.map((stint) => {
-    const compound = stint["tyre-set-data"]["visual-tyre-compound"];
+    // A Restricted rival's tyres aren't real data, compact history included.
+    const compound = restricted
+      ? "Unknown"
+      : stint["tyre-set-data"]["visual-tyre-compound"];
     for (let lap = stint["start-lap"]; lap <= stint["end-lap"]; lap++) {
       compoundByLap.set(lap, compound);
     }
@@ -119,7 +129,7 @@ export function buildDriverLapSeries(
     lapsMs,
     excluded,
     stints: chartStints,
-    pitInLaps: [...pitIn].filter((lap) => lap < laps.length),
+    pitInLaps: [...pitIn].filter((lap) => lap <= laps.length),
     wear,
     compoundByLap,
   };
@@ -146,6 +156,18 @@ export function buildSafetyCarBands(driver: DriverData): LapChartBand[] {
     }
   }
   return bands;
+}
+
+/** Safety-car periods for the whole field, from the car with the longest lap
+ *  record: a driver who retired early saw none of the later ones. */
+export function buildFieldSafetyCarBands(
+  session: TelemetrySession,
+): LapChartBand[] {
+  const longest = [...(session["classification-data"] ?? [])].sort(
+    (a, b) =>
+      (b["per-lap-info"]?.length ?? 0) - (a["per-lap-info"]?.length ?? 0),
+  )[0];
+  return longest ? buildSafetyCarBands(longest) : [];
 }
 
 export interface DriverLapEvent {
