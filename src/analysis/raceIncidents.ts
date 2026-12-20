@@ -6,8 +6,8 @@ import type {
 import { hasCompleteLapTiming } from "../utils/stats/laps";
 
 /**
- * Race-control incidents worth reviewing in Lap telemetry: two cars in one
- * place, each on its own recorded lap, compared at the spot it happened.
+ * Race-control incidents worth reviewing: two cars in one place, each on its
+ * own recorded lap, at the spot and the moment it happened.
  */
 
 /** Messages that put two cars side by side at one spot on the lap. */
@@ -26,6 +26,12 @@ export interface RaceIncident {
   laps: IncidentLap[];
   /** Lap distance of the first involved car when the message fired. */
   distanceM: number;
+  /**
+   * Race time it happened, seconds from the start, estimated from a known
+   * car's lap time and how far round the lap the spot is. Undefined when no
+   * involved car's lap start is known.
+   */
+  momentS?: number;
 }
 
 export function raceIncident(
@@ -47,9 +53,56 @@ export function raceIncident(
     return lapNumber === null ? [] : [{ driverIndex, lapNumber }];
   });
   if (laps.length === 0) return null;
+  const momentS = incidentMomentS(session, laps, distanceM);
   if (laps.length === 2 && laps[1].driverIndex === focusedDriverIndex)
     laps.reverse();
-  return { laps, distanceM };
+  return { laps, distanceM, momentS };
+}
+
+/** When the first car whose lap is known passed the spot, in race seconds. */
+function incidentMomentS(
+  session: TelemetrySession,
+  laps: readonly IncidentLap[],
+  distanceM: number,
+): number | undefined {
+  const trackLengthM = session["session-info"]?.["track-length"];
+  if (!(trackLengthM > 0)) return undefined;
+  const fraction = Math.min(1, Math.max(0, distanceM / trackLengthM));
+  const drivers = session["classification-data"] ?? [];
+  for (const lap of laps) {
+    const history = timedLaps(
+      drivers.find((driver) => driver.index === lap.driverIndex),
+    );
+    const atMs = passMs(history, lap.lapNumber, fraction, true);
+    if (atMs !== undefined) return atMs / 1000;
+  }
+  return undefined;
+}
+
+/**
+ * A driver's race clock from the lap history, in seconds from the start:
+ * when each lap began, and how long it took (a lap still running when the
+ * save ended borrows the lap before's, unless a partial lap cut it short).
+ */
+export interface DriverRaceClock {
+  lapStartS(lap: number): number | undefined;
+  lapTimeS(lap: number): number | undefined;
+}
+
+export function driverRaceClock(
+  driver: DriverData | undefined,
+): DriverRaceClock {
+  const history = timedLaps(driver);
+  return {
+    lapStartS: (lap) => {
+      const ms = lapStartMs(history.times, lap);
+      return ms === undefined ? undefined : ms / 1000;
+    },
+    lapTimeS: (lap) => {
+      const ms = lapDurationMs(history, lap, true);
+      return ms === undefined ? undefined : ms / 1000;
+    },
+  };
 }
 
 function isLapNumber(value: unknown): value is number {

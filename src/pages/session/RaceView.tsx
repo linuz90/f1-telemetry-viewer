@@ -1,12 +1,20 @@
 import { useEffect, useMemo, useState } from "react";
 import { Activity, ListOrdered, Repeat, Trophy, Zap } from "lucide-react";
-import { Link, useNavigate } from "react-router-dom";
-import type { DriverData, TelemetrySession } from "../../types/telemetry";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import type {
+  DriverData,
+  RaceControlEvent,
+  TelemetrySession,
+} from "../../types/telemetry";
+import { INCIDENT_QUERY_PARAM } from "../../constants/routes";
+import { pageTabsBottom } from "../../components/ui/pageTabs";
 import { useTelemetry } from "../../context/TelemetryContext";
 import { useScopedSessions } from "../../hooks/useSessionLog";
 import { useTrackHistory } from "../../hooks/useTrackHistory";
 import { useStintComparison } from "../../hooks/useStintComparison";
 import { useIncidentTraceLinks } from "../../hooks/useLapRecordings";
+import { useCanReplayIncident } from "../../hooks/useIncidentReplay";
+import { IncidentReplay } from "../../components/race-control/IncidentReplay";
 import { useDriverParams } from "../../hooks/useDriverParams";
 import { buildRaceStory, buildRaceHeadline } from "../../analysis/raceStory";
 import {
@@ -73,7 +81,6 @@ import { Panel } from "../../components/ui/Panel";
 import { SectionHeader } from "../../components/ui/SectionHeader";
 import {
   cardClass,
-  cardSurface,
   heroCardClass,
   insetTileClass,
 } from "../../components/ui/surfaces";
@@ -111,6 +118,7 @@ const TABS = [
   { key: "overview", label: "Overview" },
   { key: "laps", label: "Laps" },
   { key: "tyres", label: "Tyres" },
+  { key: "race-control", label: "Race control" },
   { key: "lap-telemetry", label: "Lap telemetry" },
   { key: "results", label: "Results" },
   { key: "setup", label: "Setup" },
@@ -162,7 +170,11 @@ export function RaceView({
     closeDrawerOnTab,
   } = useDriverParams(drivers);
   const isSpectator = drivers.length > 0 && !player;
-  const tabs = viewingOther ? THEIR_RACE_TABS : TABS;
+  const raceControl = useMemo(() => getRaceControlEvents(session), [session]);
+  // Older saves carry no race-control messages.
+  const tabs = (viewingOther ? THEIR_RACE_TABS : TABS).filter(
+    (t) => t.key !== "race-control" || raceControl.length > 0,
+  );
   const [tab, setTab] = useSessionTab(tabs);
   const { activeFormulaKey } = useTelemetry();
   const scoped = useScopedSessions();
@@ -267,7 +279,6 @@ export function RaceView({
     () => buildRaceDriverStats(session, speedAnalysis),
     [session, speedAnalysis],
   );
-  const raceControl = useMemo(() => getRaceControlEvents(session), [session]);
   // The field's safety cars, not the page driver's: someone who retired
   // early saw none of the later ones.
   const fieldBands = useMemo(
@@ -275,6 +286,19 @@ export function RaceView({
     [session],
   );
   const incidentHref = useIncidentTraceLinks(session, slug, focusedDriverIndex);
+  const canReplay = useCanReplayIncident(session, slug);
+  // The incident replayed on the Race control tab (?incident=<message id>).
+  const [params, setParams] = useSearchParams();
+  const incidentId = Number(params.get(INCIDENT_QUERY_PARAM));
+  const replayedEvent = raceControl.find(
+    (event) => params.has(INCIDENT_QUERY_PARAM) && event.id === incidentId,
+  );
+  const selectIncident = (event: RaceControlEvent | null) => {
+    const next = new URLSearchParams(params);
+    if (event) next.set(INCIDENT_QUERY_PARAM, String(event.id));
+    else next.delete(INCIDENT_QUERY_PARAM);
+    setParams(next, { replace: true });
+  };
 
   const quali = summary
     ? scoped.find(
@@ -1186,6 +1210,47 @@ export function RaceView({
         </>
       )}
 
+      {tab === "race-control" && (
+        <div
+          className={cn(
+            "grid items-start gap-5",
+            replayedEvent && "xl:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]",
+          )}
+        >
+          {replayedEvent && (
+            // Beside the list on wide screens, kept in view while it scrolls.
+            <div
+              className="min-w-0 xl:sticky xl:order-2"
+              style={{ top: pageTabsBottom }}
+            >
+              <IncidentReplay
+                key={replayedEvent.id}
+                session={session}
+                sessionSlug={slug}
+                event={replayedEvent}
+                focusedDriverIndex={focusedDriverIndex}
+                track={trackName}
+                recording={{
+                  formula: info.formula,
+                  gameYear: session["game-year"],
+                }}
+                lapTelemetryHref={incidentHref?.(replayedEvent)}
+                onClose={() => selectIncident(null)}
+              />
+            </div>
+          )}
+          <Panel className="min-w-0 xl:order-1">
+            <RaceControlTimeline
+              events={raceControl}
+              focusedDriver={focused}
+              canReplay={canReplay}
+              selectedEventId={replayedEvent?.id}
+              onReplay={selectIncident}
+            />
+          </Panel>
+        </div>
+      )}
+
       {tab === "lap-telemetry" && (
         <LapTelemetrySection
           scope={{
@@ -1214,23 +1279,6 @@ export function RaceView({
                 selectedDriverIndex={panelDriver?.index}
               />
             </Panel>
-            {raceControl.length > 0 && (
-              <details className={cn(cardSurface, "group")}>
-                <summary className="cursor-pointer list-none px-5 py-4 text-sm font-medium text-tone-200 hover:text-tone-50">
-                  Race control, every driver
-                  <span className="ml-2 text-xs font-normal text-tone-500">
-                    {raceControl.length} events
-                  </span>
-                </summary>
-                <div className="border-t border-tone-800 p-5">
-                  <RaceControlTimeline
-                    events={raceControl}
-                    focusedDriver={focused}
-                    incidentHref={incidentHref}
-                  />
-                </div>
-              </details>
-            )}
           </div>
           {panelDriver && (
             <DriverPanel

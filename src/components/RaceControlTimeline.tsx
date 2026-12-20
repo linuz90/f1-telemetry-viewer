@@ -18,7 +18,7 @@ import {
   Zap,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { DriverData, RaceControlEvent } from "../types/telemetry";
 import { cn } from "../utils/cn";
 import { getTeamColor, getTeamName } from "../utils/colors";
@@ -33,7 +33,6 @@ import {
   raceControlEventMatchesSearch,
 } from "../utils/raceControl";
 import { EmptyState } from "./EmptyState";
-import { LapTraceLink } from "./lap-telemetry/LapTraceLink";
 import { RaceControlLapNavigator } from "./RaceControlLapNavigator";
 import { Badge } from "./ui/Badge";
 import { Button } from "./ui/Button";
@@ -50,8 +49,11 @@ import { HStack } from "./ui/Stack";
 interface RaceControlTimelineProps {
   events: RaceControlEvent[];
   focusedDriver?: DriverData;
-  /** Opens a collision or overtake in Lap telemetry, when its laps were recorded. */
-  incidentHref?: (event: RaceControlEvent) => string | undefined;
+  /** Whether a collision or overtake can be replayed: its laps were recorded. */
+  canReplay?: (event: RaceControlEvent) => boolean;
+  /** The incident being replayed, highlighted, and the lap the list opens on. */
+  selectedEventId?: number;
+  onReplay?: (event: RaceControlEvent) => void;
 }
 
 type ViewMode = "key" | "all";
@@ -259,7 +261,9 @@ const EVENT_STYLES: Record<string, EventStyle> = {
 export function RaceControlTimeline({
   events: allEvents,
   focusedDriver,
-  incidentHref,
+  canReplay,
+  selectedEventId,
+  onReplay,
 }: RaceControlTimelineProps) {
   // A message type with no EVENT_STYLES entry has no renderer here, so it is
   // dropped rather than shown as an anonymous row with raw payload fields.
@@ -271,7 +275,16 @@ export function RaceControlTimeline({
   const [focusOnly, setFocusOnly] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [messageTypeFilter, setMessageTypeFilter] = useState<string[]>([]);
-  const [lapFilter, setLapFilter] = useState(DEFAULT_LAP);
+  // A replay opened from a link lists its own lap.
+  const [lapFilter, setLapFilter] = useState(() => {
+    const selected = events.find((event) => event.id === selectedEventId);
+    const firstNumbered = events.find(
+      (event) => typeof event["lap-number"] === "number",
+    )?.timestamp;
+    return selected
+      ? getRaceControlLapKey(selected, firstNumbered)
+      : DEFAULT_LAP;
+  });
   const [visiblePageCount, setVisiblePageCount] = useState(1);
 
   const keyEventCount = useMemo(
@@ -450,7 +463,8 @@ export function RaceControlTimeline({
   const hasMoreEvents = pagedEvents.length < visibleEvents.length;
 
   return (
-    <div>
+    // Sized by its own width: beside a replay it is half the page.
+    <div className="@container">
       <SectionHeader
         size="sm"
         title="Race control"
@@ -485,10 +499,10 @@ export function RaceControlTimeline({
       <div
         className={cn(
           wellClass,
-          "mb-5 grid gap-3 p-2.5 lg:grid-cols-2 2xl:grid-cols-[minmax(16rem,1fr)_minmax(11rem,15rem)_minmax(16rem,19rem)]",
+          "mb-5 grid gap-3 p-2.5 @2xl:grid-cols-2 @5xl:grid-cols-[minmax(16rem,1fr)_minmax(11rem,15rem)_minmax(16rem,19rem)]",
         )}
       >
-        <div className="min-w-0 lg:col-span-2 2xl:col-span-1">
+        <div className="min-w-0 @2xl:col-span-2 @5xl:col-span-1">
           <span className={FILTER_CAPTION_CLASS}>Search</span>
           <Input
             type="search"
@@ -557,7 +571,12 @@ export function RaceControlTimeline({
                       key={`${event.id}-${event["message-type"]}`}
                       event={event}
                       firstTimestamp={firstTimestamp}
-                      traceHref={incidentHref?.(event)}
+                      selected={event.id === selectedEventId}
+                      onReplay={
+                        onReplay && canReplay?.(event)
+                          ? () => onReplay(event)
+                          : undefined
+                      }
                     />
                   ))}
                 </div>
@@ -626,11 +645,13 @@ function formatRaceControlLapLabel(
 function RaceControlEventRow({
   event,
   firstTimestamp,
-  traceHref,
+  selected,
+  onReplay,
 }: {
   event: RaceControlEvent;
   firstTimestamp: number | undefined;
-  traceHref?: string;
+  selected: boolean;
+  onReplay?: () => void;
 }) {
   const style = EVENT_STYLES[event["message-type"]] ?? {
     ...DEFAULT_STYLE,
@@ -641,9 +662,31 @@ function RaceControlEventRow({
   const location = formatRaceControlLocation(event);
   const driverInfos = getRaceControlDriverInfos(event);
   const primaryDriver = driverInfos[0];
+  // A replay opened from a link shows its row: the list's own scroll box
+  // moves, not the page, which keeps the replay in view.
+  const rowRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const row = rowRef.current;
+    if (!selected || !row) return;
+    let box = row.parentElement;
+    while (box && getComputedStyle(box).overflowY !== "auto")
+      box = box.parentElement;
+    if (!box) return;
+    const rowTop =
+      row.getBoundingClientRect().top - box.getBoundingClientRect().top;
+    box.scrollTop += rowTop - box.clientHeight / 3;
+    // Only on mount: a row picked from the list is already in view.
+  }, []);
 
   return (
-    <div className={cn(wellClass, "rounded-md px-3 py-2.5")}>
+    <div
+      ref={rowRef}
+      className={cn(
+        wellClass,
+        "rounded-md px-3 py-2.5",
+        selected && "ring-1 ring-tone-500",
+      )}
+    >
       <HStack align="start" className="gap-3">
         <HStack
           as="span"
@@ -674,12 +717,27 @@ function RaceControlEventRow({
                   {location}
                 </Badge>
               )}
-              {traceHref && (
-                <LapTraceLink
-                  href={traceHref}
-                  // Named per event, so a list of links tells them apart.
-                  title={`Review in Lap telemetry: ${formatRaceControlEvent(event)}`}
-                />
+              {onReplay && (
+                <button
+                  type="button"
+                  onClick={onReplay}
+                  aria-pressed={selected}
+                  // Named per event, so a list of buttons tells them apart.
+                  aria-label={`Replay: ${formatRaceControlEvent(event)}`}
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-2xs font-medium transition-colors",
+                    selected
+                      ? "bg-tone-100 text-tone-900"
+                      : "bg-tone-800 text-tone-200 hover:bg-tone-700 hover:text-tone-50",
+                  )}
+                >
+                  <Play
+                    className="size-2.5"
+                    fill="currentColor"
+                    strokeWidth={0}
+                  />
+                  Replay
+                </button>
               )}
             </HStack>
           </div>

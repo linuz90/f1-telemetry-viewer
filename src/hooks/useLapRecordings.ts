@@ -126,7 +126,7 @@ export function useLapTraces(refs: readonly LapRef[]): LapTraceState[] {
  * takes a session's saves (`sessionSaveSlugs()`), since dedupe can leave its
  * recording on a hidden one.
  */
-function useSessionRecordingManifest(
+export function useSessionRecordingManifest(
   sessionSlugs: readonly string[],
 ): LapRecordingManifest | undefined {
   const { mode, lapRecordingStore } = useTelemetry();

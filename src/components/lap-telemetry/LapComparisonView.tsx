@@ -43,11 +43,26 @@ const CLOSE_UP_BEFORE_APEX_M = 160;
 const CLOSE_UP_AFTER_APEX_M = 200;
 /**
  * A linked incident opens on the run-up, where the moves that led to it
- * are, and a little of the aftermath; a narrow band marks the spot itself.
+ * are: from the turn before the incident's own, at least the shorter reach
+ * back and at most the longer one, so a long straight stays in proportion.
+ * Then a little of the aftermath; a narrow band marks the spot itself.
  */
-const INCIDENT_BEFORE_M = 300;
+const INCIDENT_MIN_RUNUP_M = 300;
+const INCIDENT_MAX_RUNUP_M = 800;
 const INCIDENT_AFTER_M = 150;
 const INCIDENT_MARK_M = 12;
+
+/** Where an incident's run-up starts: the last turn at least the shorter reach back. */
+function incidentRunUpStart(
+  incidentM: number,
+  corners: readonly { distanceM: number }[],
+): number {
+  const turnBefore = corners
+    .map((corner) => corner.distanceM)
+    .filter((d) => d <= incidentM - INCIDENT_MIN_RUNUP_M)
+    .reduce((last, d) => Math.max(last, d), Number.NEGATIVE_INFINITY);
+  return Math.max(0, incidentM - INCIDENT_MAX_RUNUP_M, turnBefore);
+}
 
 type ZoomPreset = "all" | "s1" | "s2" | "s3";
 
@@ -63,6 +78,7 @@ export function LapComparisonView({
   track,
   chips,
   incidentAtM,
+  hideGap = false,
 }: {
   slots: readonly SlotLap[];
   laps: readonly PreparedLap[];
@@ -73,6 +89,11 @@ export function LapComparisonView({
   chips?: ReactNode;
   /** Lap distance of a linked race-control incident, opened zoomed on. */
   incidentAtM?: number;
+  /**
+   * Leave out the time gap, for an incident between a car and the one
+   * lapping it: their laps began a lap apart, so the gap between them is not.
+   */
+  hideGap?: boolean;
 }) {
   const [hoverStore] = useState(createHoverStore);
   const [paneVisibility, setPaneVisibility] = usePaneVisibility();
@@ -85,7 +106,10 @@ export function LapComparisonView({
     incidentD === undefined
       ? null
       : [
-          Math.max(0, incidentD - INCIDENT_BEFORE_M),
+          incidentRunUpStart(
+            incidentD,
+            track ? getTrackCorners(track, lapLengthM) : [],
+          ),
           Math.min(lapLengthM, incidentD + INCIDENT_AFTER_M),
         ],
   );
@@ -116,7 +140,12 @@ export function LapComparisonView({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [zoom]);
 
-  const series = useMemo(() => buildLapSeries(laps), [laps]);
+  const fullSeries = useMemo(() => buildLapSeries(laps), [laps]);
+  // Every gap shown (pane, readout, the map's time layer) reads `series.gaps`.
+  const series = useMemo(
+    () => (hideGap ? { ...fullSeries, gaps: [] } : fullSeries),
+    [fullSeries, hideGap],
+  );
   const comparison = useMemo(
     () =>
       laps.length >= 2
@@ -292,10 +321,10 @@ export function LapComparisonView({
         : "you";
   const sectorDeltasS = useMemo(
     () =>
-      sectorStarts && series.laps.length >= 2
+      sectorStarts && series.laps.length >= 2 && !hideGap
         ? sectorGaps(series, sectorStarts)[0]?.deltasS
         : undefined,
-    [series, sectorStarts],
+    [series, sectorStarts, hideGap],
   );
 
   const selectTip = (tip: LapTip | null) => {
@@ -361,8 +390,9 @@ export function LapComparisonView({
   const focus = selectedCorner ?? zoomFocus;
   // The time layer is A against B; alone, a lap whose saved layer is Time
   // shows its line instead, and the picker says so.
+  const timeLayer = !!comparison && !hideGap;
   const shownLayer: MapLayer =
-    !comparison && mapLayer === "time" ? "laps" : mapLayer;
+    !timeLayer && mapLayer === "time" ? "laps" : mapLayer;
   // The circuit's own shape, within what the Track panel holds well.
   const mapAspect = trackMap
     ? Math.min(1.6, Math.max(1.1, trackMap.bounds[2] / trackMap.bounds[3]))
@@ -530,7 +560,7 @@ export function LapComparisonView({
             onChange={setMapLayer}
             // The time layer is A against B, so one lap has nothing to show.
             options={MAP_LAYERS.filter(
-              (entry) => comparison || entry.value !== "time",
+              (entry) => timeLayer || entry.value !== "time",
             )}
           />
         </div>
@@ -586,10 +616,10 @@ export function LapComparisonView({
   return (
     <LapPanels
       summary={
-        (chips || (comparison && comparisonSlot)) && (
+        (chips || (comparison && comparisonSlot && !hideGap)) && (
           <>
             {chips && <div className="min-w-0 max-w-full">{chips}</div>}
-            {comparison && comparisonSlot && (
+            {comparison && comparisonSlot && !hideGap && (
               <LapGapHeadline
                 comparison={comparison}
                 comparisonName={comparisonName}

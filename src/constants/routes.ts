@@ -4,6 +4,8 @@ export const FORM_ROUTE_SEGMENT = "form";
 export const TRACK_TAB_QUERY_PARAM = "tab";
 /** Session pages keep their open tab in the URL too, so a tab is linkable. */
 export const SESSION_TAB_QUERY_PARAM = "tab";
+/** The race-control message a race's Race control tab replays. */
+export const INCIDENT_QUERY_PARAM = "incident";
 
 /** Track tabs that hold one session kind's history. */
 export const TRACK_SESSION_TABS = ["qualifying", "race", "time-trial"] as const;

@@ -2,6 +2,7 @@ import {
   CalendarDays,
   ChartSpline,
   CircleDot,
+  Flag,
   LayoutDashboard,
   Repeat,
   SlidersHorizontal,
@@ -63,7 +64,13 @@ export function pageTabClass(selected: boolean) {
 }
 
 /** Every tab a session or track page can show. */
-export type PageTabKey = TrackPageTab | "laps" | "tyres" | "results" | "setup";
+export type PageTabKey =
+  | TrackPageTab
+  | "laps"
+  | "tyres"
+  | "race-control"
+  | "results"
+  | "setup";
 
 /**
  * Each tab's glyph, shared so a tab reads the same on session and track
@@ -77,6 +84,7 @@ export const PAGE_TAB_ICONS: Record<PageTabKey, LucideIcon> = {
   "time-trial": TRACK_KIND_META["time-trial"].icon,
   laps: Repeat,
   tyres: CircleDot,
+  "race-control": Flag,
   "lap-telemetry": ChartSpline,
   results: Trophy,
   // One session's setup and a track's setups are the same thing, one or many.

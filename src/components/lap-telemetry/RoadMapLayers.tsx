@@ -171,7 +171,7 @@ export function StartLine({
 }
 
 /** Text that keeps its size on screen whatever the zoom, with a halo in the surface colour. */
-function MapText({
+export function MapText({
   x,
   y,
   sizePx,
@@ -625,7 +625,7 @@ const TANGENT_SPAN_M = 3;
 const MIN_TANGENT_M = 0.5;
 
 /** A real car, metres, as Pits n' Giggles' track radar draws it. */
-function carSize(recording: { formula?: string; gameYear?: number }) {
+export function carSize(recording: { formula?: string; gameYear?: number }) {
   if (isF126(recording)) return { lengthM: 5.4, widthM: 1.9 };
   if (getFormulaKey(recording.formula) === "f2")
     return { lengthM: 5.285, widthM: 1.9 };
@@ -712,7 +712,7 @@ export function Cars({
 }
 
 /** A car seen from above, nose along +x, centred on the origin. */
-function carPath(length: number, width: number): string {
+export function carPath(length: number, width: number): string {
   const back = -length / 2;
   const shoulder = length * 0.2;
   const nose = length / 2;

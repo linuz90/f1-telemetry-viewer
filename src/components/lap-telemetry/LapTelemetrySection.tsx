@@ -310,6 +310,12 @@ export function LapTelemetrySection({ scope }: { scope: LapTelemetryScope }) {
     selected.length === urlRefs.length &&
     selected.every((candidate, i) => sameLapRef(candidate.ref, urlRefs[i]));
   const incidentAtM = focusMatches ? focusAtM : undefined;
+  // A car and the one lapping it: their laps began a lap apart.
+  const lappedIncident =
+    incidentAtM !== undefined &&
+    selected.length === 2 &&
+    selected[0].ref.recordingSlug === selected[1].ref.recordingSlug &&
+    selected[0].ref.lapNumber !== selected[1].ref.lapNumber;
 
   // Selected laps' manifests carry track length, sectors and weather.
   const { manifests: selectedManifests, failed: failedSelectedManifests } =
@@ -698,6 +704,7 @@ export function LapTelemetrySection({ scope }: { scope: LapTelemetryScope }) {
           slots={slots}
           laps={preparedLaps}
           incidentAtM={incidentAtM}
+          hideGap={lappedIncident}
           sectorStarts={sectorStarts}
           track={family?.track}
           chips={chipsInView ? chips : undefined}
