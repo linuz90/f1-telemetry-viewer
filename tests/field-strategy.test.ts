@@ -252,7 +252,7 @@ test("a stop right before retiring still counts", () => {
         "lap-history-data": Array.from({ length: 18 }, () => lap()),
         "tyre-stints-history-data": [],
       },
-    } as Partial<DriverData>,
+    } as unknown as Partial<DriverData>,
   );
   const result = buildDriverRace(race([retired]), retired);
   assert.deepEqual(result.pitLaps, [9, 18]);

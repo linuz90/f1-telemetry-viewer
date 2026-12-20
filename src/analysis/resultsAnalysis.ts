@@ -156,8 +156,12 @@ function maxPositive(values: Iterable<number>): number {
 export function listRacePaceCompounds(session: TelemetrySession): string[] {
   const lapCounts = new Map<string, number>();
   for (const driver of session["classification-data"]) {
+    // A Restricted rival's tyres read "Unknown": no compound to filter by.
+    if (isRestrictedTelemetry(driver)) continue;
     const perDriver = new Map<string, number>();
-    for (const sample of getRacePaceLapSamples(driver)) {
+    for (const sample of getRacePaceLapSamples(
+      withStintFallback(session, driver),
+    )) {
       if (!sample.compound) continue;
       perDriver.set(sample.compound, (perDriver.get(sample.compound) ?? 0) + 1);
     }
