@@ -80,6 +80,19 @@ function incidentMomentS(
       if (atMs !== undefined) return atMs / 1000;
     }
   }
+  // Neither car finished a lap to time it by (a first-lap crash out): the
+  // field's fastest time for that lap stands in, and the replay finds the
+  // car's own passage near it.
+  for (const [i, lap] of laps.entries()) {
+    const startMs = lapStartMs(histories[i].times, lap.lapNumber);
+    const fieldMs = Math.min(
+      ...drivers
+        .map((driver) => timedLaps(driver).times[lap.lapNumber - 1])
+        .filter((ms): ms is number => ms !== undefined),
+    );
+    if (startMs !== undefined && Number.isFinite(fieldMs))
+      return (startMs + fraction * fieldMs) / 1000;
+  }
   return undefined;
 }
 

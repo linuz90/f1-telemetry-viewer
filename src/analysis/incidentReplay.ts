@@ -1,6 +1,5 @@
 import type { RaceControlEvent, TelemetrySession } from "../types/telemetry";
-import type { LapTrace } from "../utils/lapRecording/types";
-import { lowerBound, valueAt, type PreparedLap } from "./lapTelemetryAnalysis";
+import { lowerBound, type PreparedLap } from "./lapTelemetryAnalysis";
 import { driverRaceClock, raceIncident } from "./raceIncidents";
 
 /**
@@ -24,7 +23,7 @@ const MAX_NEARBY_CARS = 4;
  * history's estimate of the moment (pit laps put it seconds out), and so how
  * much wider than the window laps are loaded.
  */
-const MOMENT_SLACK_S = 8;
+const MOMENT_SLACK_S = 20;
 
 export interface ReplayCarPlan {
   driverIndex: number;
@@ -64,6 +63,11 @@ export function planIncidentReplay(
   const to = momentS + REPLAY_AFTER_S + MOMENT_SLACK_S;
   const drivers = session["classification-data"] ?? [];
 
+  // An involved car's own lap is kept whatever its estimated end: a borrowed
+  // lap time (a car that stopped on it) can end it before the moment.
+  const incidentLap = new Map(
+    incident.laps.map((lap) => [lap.driverIndex, lap.lapNumber]),
+  );
   const lapsInWindow = (driverIndex: number) => {
     const clock = driverRaceClock(
       drivers.find((driver) => driver.index === driverIndex),
@@ -74,7 +78,8 @@ export function planIncidentReplay(
       const start = clock.lapStartS(lap);
       if (start === undefined || start > to) break;
       const end = start + (clock.lapTimeS(lap) ?? Number.POSITIVE_INFINITY);
-      if (end >= from && recorded.has(lap)) laps.push(lap);
+      const own = incidentLap.get(driverIndex) === lap;
+      if ((end >= from || own) && recorded.has(lap)) laps.push(lap);
     }
     return laps;
   };
@@ -298,26 +303,57 @@ export function passageNear(
   return best;
 }
 
+/** How finely an overtake's pass is searched for. */
+const PASS_STEP_S = 0.05;
+/** A pass this soon after the message still counts as the one it logged. */
+const PASS_AFTER_MESSAGE_S = 1;
 /**
- * A lap without an official time (a crash or the save's end cut it short)
- * keeps its recorded clock: `prepareLap()` stretches a lap's clock to reach
- * its lap time at the line, which such a lap never got to.
+ * Two cars this close at the message are side by side: the pass is the
+ * message itself, whichever car's lap distance reads ahead.
  */
-export function withRecordedClock(
-  lap: PreparedLap,
-  trace: LapTrace,
-): PreparedLap {
-  const distance = trace.lap_distance;
-  const clock = trace.lap_time_ms;
-  if (!distance || !clock) return lap;
-  const ds: number[] = [];
-  const ts: number[] = [];
-  for (let i = 0; i < distance.length; i += 1) {
-    if (!(distance[i] > (ds.at(-1) ?? Number.NEGATIVE_INFINITY))) continue;
-    if (!Number.isFinite(clock[i])) continue;
-    ds.push(distance[i]);
-    ts.push(clock[i] / 1000);
+const SIDE_BY_SIDE_M = 10;
+
+/**
+ * When an overtake happened on the road: the last moment, up to the
+ * message, that the overtaker drew level with the other car, by their
+ * places round the lap (a lap apart counts the same, so passing a lapped
+ * car works too). The game logs an overtake when the running order
+ * changes, which can trail the move by seconds. Cars side by side at the
+ * message pass there; otherwise undefined: no pass on the road in view.
+ */
+export function passOnTrack(
+  overtaker: CarTimeline,
+  overtaken: CarTimeline,
+  messageS: number,
+): number | undefined {
+  const lapLengthM = overtaker.trackLengthM;
+  // The overtaker's lead round the lap, a fraction in (-0.5, 0.5].
+  const lead = (atS: number) => {
+    const a = carStateAt(overtaker, atS);
+    const b = carStateAt(overtaken, atS);
+    if (!a || !b) return undefined;
+    const fraction = (a.d - b.d) / lapLengthM;
+    return fraction - Math.round(fraction);
+  };
+  let previous: { atS: number; lead: number } | undefined;
+  let pass: number | undefined;
+  const end = messageS + PASS_AFTER_MESSAGE_S;
+  for (let atS = messageS - MOMENT_SLACK_S; atS <= end; atS += PASS_STEP_S) {
+    const now = lead(atS);
+    if (now === undefined) {
+      previous = undefined;
+      continue;
+    }
+    if (previous && previous.lead <= 0 && now > 0)
+      pass =
+        previous.atS +
+        ((atS - previous.atS) * -previous.lead) / (now - previous.lead);
+    previous = { atS, lead: now };
   }
-  if (ds.length < 2) return lap;
-  return { ...lap, t: Float64Array.from(lap.d, (d) => valueAt(ds, ts, d)) };
+  if (pass !== undefined) return pass;
+  const atMessage = lead(messageS);
+  return atMessage !== undefined &&
+    Math.abs(atMessage) * lapLengthM <= SIDE_BY_SIDE_M
+    ? messageS
+    : undefined;
 }

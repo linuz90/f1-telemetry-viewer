@@ -146,26 +146,6 @@ test("a car whose own history was cut short is left out, not guessed", () => {
   }
 });
 
-test("the moment comes from a completed lap before a borrowed one", () => {
-  // Car 6 stops on lap 3, so its lap time there is only borrowed; car 7
-  // finished lap 3 and passed 2800 m at 211 + 0.7 × 72 = 261.4 s.
-  const race = {
-    "session-info": { "track-length": TRACK_LENGTH_M },
-    "classification-data": [
-      driver(6, [80_000, 130_000]),
-      driver(7, [81_000, 130_000, 72_000]),
-    ],
-  } as unknown as TelemetrySession;
-  const incident = raceIncident(
-    race,
-    event({ "involved-drivers": [6, 7], "lap-distance": 2800 }),
-  );
-  assert.ok(
-    incident?.momentS !== undefined &&
-      Math.abs(incident.momentS - 261.4) < 0.01,
-  );
-});
-
 test("a car that never finished the lap does not pin the other car", () => {
   // A safety-car lap 2, then car 6 stops on lap 3 while car 7 finishes it.
   const race = {
@@ -188,7 +168,28 @@ test("a car that never finished the lap does not pin the other car", () => {
       incident?.laps.find((lap) => lap.driverIndex === 7)?.lapNumber,
       3,
     );
+    // The moment comes from car 7's completed lap, not car 6's borrowed
+    // time: 211 + 0.7 × 72 = 261.4 s.
+    assert.ok(
+      incident?.momentS !== undefined &&
+        Math.abs(incident.momentS - 261.4) < 0.01,
+    );
   }
+});
+
+test("a first-lap crash out is timed by the field's first lap", () => {
+  // Neither car finished lap 1; the leader ran it in 60 s.
+  const incident = raceIncident(
+    session([driver(5, []), driver(6, [])]),
+    event({
+      "involved-drivers": [5, 6],
+      "lap-number": 1,
+      "lap-distance": 1000,
+    }),
+  );
+  assert.ok(
+    incident?.momentS !== undefined && Math.abs(incident.momentS - 15) < 0.01,
+  );
 });
 
 test("a partial lap just before the incident leaves that car out", () => {

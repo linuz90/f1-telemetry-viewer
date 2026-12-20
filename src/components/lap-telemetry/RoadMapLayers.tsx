@@ -177,6 +177,7 @@ export function MapText({
   sizePx,
   pxPerM,
   className,
+  fill,
   children,
 }: {
   x: number;
@@ -184,6 +185,8 @@ export function MapText({
   sizePx: number;
   pxPerM: number;
   className?: string;
+  /** A colour for the text itself, over the class's. */
+  fill?: string;
   children: ReactNode;
 }) {
   const size = sizePx / (pxPerM || 1);
@@ -195,6 +198,7 @@ export function MapText({
       textAnchor="middle"
       dominantBaseline="central"
       strokeWidth={size * 0.3}
+      fill={fill}
       className={cn(
         "pointer-events-none stroke-tone-950 [paint-order:stroke] [stroke-linejoin:round]",
         className,

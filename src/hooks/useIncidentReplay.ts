@@ -1,8 +1,8 @@
 import { useMemo } from "react";
 import {
   buildCarTimeline,
-  withRecordedClock,
   passageNear,
+  passOnTrack,
   planIncidentReplay,
   REPLAY_AFTER_S,
   REPLAY_BEFORE_S,
@@ -15,7 +15,7 @@ import { driverRaceClock, raceIncident } from "../analysis/raceIncidents";
 import type { RaceControlEvent, TelemetrySession } from "../types/telemetry";
 import { isStandingStart } from "../utils/lapRecording/reader";
 import type { LapTrace } from "../utils/lapRecording/types";
-import { useLapTraces, useSessionRecordingManifest } from "./useLapRecordings";
+import { useLapTraces, useSessionRecording } from "./useLapRecordings";
 
 export interface ReplayCar extends ReplayCarPlan {
   /** Null when none of its laps in the window was recorded. */
@@ -36,6 +36,11 @@ export type IncidentReplayState =
       trackLengthM: number;
       /** The involved cars first, the focused driver leading. */
       cars: ReplayCar[];
+      /**
+       * An overtake whose cars did not swap places on the road before the
+       * message: the game changed the order without a pass in view.
+       */
+      noPassFound?: boolean;
     };
 
 /** A lap a crash or the save's end cut short has no official time: its clock's last value stands in. */
@@ -58,7 +63,9 @@ export function useIncidentReplay(
 ): IncidentReplayState {
   const ownSave = useMemo(() => [sessionSlug], [sessionSlug]);
   // Partial laps count: a car that crashed out has only part of its last lap.
-  const manifest = useSessionRecordingManifest(ownSave, { anyLaps: true });
+  const { manifest, pending } = useSessionRecording(ownSave, {
+    anyLaps: true,
+  });
   const plan = useMemo(() => {
     if (!event || !manifest) return null;
     return planIncidentReplay(session, event, focusedDriverIndex, (index) =>
@@ -83,6 +90,7 @@ export function useIncidentReplay(
   const traces = useLapTraces(refs);
 
   return useMemo((): IncidentReplayState => {
+    if (event && pending) return { status: "loading" };
     if (!event || !manifest || !plan) return { status: "none" };
     if (traces.some((entry) => entry.error)) return { status: "failed" };
     if (traces.some((entry) => !entry.trace)) return { status: "loading" };
@@ -114,19 +122,13 @@ export function useIncidentReplay(
               lapNumber,
               standingStart: isStandingStart(lap, manifest.type),
               lapTimeMs: lap.lapTime ?? lastClockMs(trace),
+              untimed: lap.lapTime === null,
               sectorEndsMs: lap.sectorEndsMs,
             },
             manifest.trackLengthM,
             manifest.sectorStartsM,
           );
-          timed.push({
-            lapNumber,
-            startS,
-            lap:
-              lap.lapTime === null
-                ? withRecordedClock(prepared, trace)
-                : prepared,
-          });
+          timed.push({ lapNumber, startS, lap: prepared });
         } catch {
           // Too few samples to place the car: it sits this lap out.
         }
@@ -134,12 +136,20 @@ export function useIncidentReplay(
       return { ...car, timeline: buildCarTimeline(timed) };
     });
     // The message's distance is its first car's, whoever the page focuses.
-    const first = cars.find(
-      (car) => car.driverIndex === event["involved-drivers"][0],
-    )?.timeline;
-    const momentS =
+    const [firstIndex, secondIndex] = event["involved-drivers"];
+    const timelineOf = (index: number) =>
+      cars.find((car) => car.driverIndex === index)?.timeline;
+    const first = timelineOf(firstIndex);
+    const second = timelineOf(secondIndex);
+    const messageS =
       (first && passageNear(first, plan.distanceM, plan.momentS)) ??
       plan.momentS;
+    // An overtake opens on the pass itself, which the message can trail.
+    const pass =
+      event["message-type"] === "OVERTAKE" && first && second
+        ? passOnTrack(first, second, messageS)
+        : undefined;
+    const momentS = pass ?? messageS;
     return {
       status: "ready",
       momentS,
@@ -148,38 +158,37 @@ export function useIncidentReplay(
       distanceM: plan.distanceM,
       trackLengthM: manifest.trackLengthM,
       cars,
+      noPassFound:
+        event["message-type"] === "OVERTAKE" &&
+        !!first &&
+        !!second &&
+        pass === undefined,
     };
-  }, [event, manifest, plan, session, traces]);
+  }, [event, manifest, pending, plan, session, traces]);
 }
 
 /**
  * Whether a race-control message can be replayed from this save's own
- * recording: a collision or overtake whose moment is known, with a lap of an
- * involved car recorded.
+ * recording: a collision or overtake whose moment is known, between cars the
+ * recording holds. Read from the recording's summary, which arrives with the
+ * list, so the Replay buttons are there as soon as the list is.
  */
 export function useCanReplayIncident(
   session: TelemetrySession,
   sessionSlug: string,
 ): ((event: RaceControlEvent) => boolean) | undefined {
   const ownSave = useMemo(() => [sessionSlug], [sessionSlug]);
-  // Partial laps count: a car that crashed out has only part of its last lap.
-  const manifest = useSessionRecordingManifest(ownSave, { anyLaps: true });
+  const { recording } = useSessionRecording(ownSave, { anyLaps: true });
   return useMemo(() => {
-    if (!manifest) return undefined;
-    const recorded = new Set(
-      manifest.drivers.flatMap((driver) =>
-        driver.laps.map((lap) => `${driver.index}~${lap.lapNumber}`),
-      ),
-    );
+    if (!recording) return undefined;
+    const recorded = new Set(recording.drivers.map((driver) => driver.index));
     return (event: RaceControlEvent) => {
       const incident = raceIncident(session, event);
       return (
         !!incident &&
         incident.momentS !== undefined &&
-        incident.laps.some((lap) =>
-          recorded.has(`${lap.driverIndex}~${lap.lapNumber}`),
-        )
+        incident.laps.some((lap) => recorded.has(lap.driverIndex))
       );
     };
-  }, [manifest, session]);
+  }, [recording, session]);
 }

@@ -182,7 +182,8 @@ function ReplayBody({
   geometry: TrackMapGeometry | null;
   recording: { formula?: string; gameYear?: number };
 }) {
-  const { momentS, fromS, toS, distanceM, trackLengthM, cars } = replay;
+  const { momentS, fromS, toS, distanceM, trackLengthM, cars, noPassFound } =
+    replay;
   const clock = useReplayClock(fromS, toS, momentS);
   const states = cars.map((car) =>
     car.timeline ? carStateAt(car.timeline, clock.atS) : null,
@@ -279,8 +280,14 @@ function ReplayBody({
         ))}
       </div>
 
-      {(noPosition || missing.length > 0) && (
+      {(noPosition || missing.length > 0 || noPassFound) && (
         <div className="space-y-1 text-xs text-tone-500">
+          {noPassFound && (
+            <p>
+              These two cars didn't swap places on the road in the 20 s before
+              this message.
+            </p>
+          )}
           {missing.map((car) => (
             <p key={car.driverIndex}>
               {driverLabel(car.name, car.isPlayer)}'s laps around this moment

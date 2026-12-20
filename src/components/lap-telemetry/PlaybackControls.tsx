@@ -41,10 +41,8 @@ export function PlaybackControls({ playback }: { playback: LapPlayback }) {
         onClick={cycleSpeed}
         aria-label={`Playback speed ${speed}×, change`}
         title="Playback speed"
-        className={cn(
-          iconButton,
-          "w-auto px-1.5 font-mono text-2xs tabular-nums",
-        )}
+        // Fixed width, so "0.25×" doesn't push what follows.
+        className={cn(iconButton, "w-11 font-mono text-2xs tabular-nums")}
       >
         {speed}×
       </button>

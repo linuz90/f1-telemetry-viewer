@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Activity, ListOrdered, Repeat, Trophy, Zap } from "lucide-react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import type {
@@ -7,7 +7,10 @@ import type {
   TelemetrySession,
 } from "../../types/telemetry";
 import { INCIDENT_QUERY_PARAM } from "../../constants/routes";
-import { pageTabsBottom } from "../../components/ui/pageTabs";
+import {
+  pageTabsBottom,
+  scrollBelowPageTabsClass,
+} from "../../components/ui/pageTabs";
 import { useTelemetry } from "../../context/TelemetryContext";
 import { useScopedSessions } from "../../hooks/useSessionLog";
 import { useTrackHistory } from "../../hooks/useTrackHistory";
@@ -299,6 +302,17 @@ export function RaceView({
     else next.delete(INCIDENT_QUERY_PARAM);
     setParams(next, { replace: true });
   };
+  // Above the list on narrow screens, a replay picked further down opens
+  // out of sight: bring it in. Beside the list it is already in view.
+  const replayRef = useRef<HTMLDivElement>(null);
+  const replayedId = replayedEvent?.id;
+  useEffect(() => {
+    const panel = replayRef.current;
+    if (replayedId === undefined || !panel) return;
+    const top = panel.getBoundingClientRect().top;
+    if (top < 0 || top > window.innerHeight / 2)
+      panel.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [replayedId]);
 
   const quali = summary
     ? scoped.find(
@@ -1220,7 +1234,11 @@ export function RaceView({
           {replayedEvent && (
             // Beside the list on wide screens, kept in view while it scrolls.
             <div
-              className="min-w-0 xl:sticky xl:order-2"
+              ref={replayRef}
+              className={cn(
+                "min-w-0 xl:sticky xl:order-2",
+                scrollBelowPageTabsClass,
+              )}
               style={{ top: pageTabsBottom }}
             >
               <IncidentReplay

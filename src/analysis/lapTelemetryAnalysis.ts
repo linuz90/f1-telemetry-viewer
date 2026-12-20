@@ -284,6 +284,12 @@ export interface LapContext {
   /** Started on the grid, as recorded; a race's lap 1 counts either way. */
   standingStart?: boolean;
   lapTimeMs: number;
+  /**
+   * No official lap time: a crash or the save's end cut the lap short. Its
+   * rebuilt clock is kept as recorded rather than stretched onto
+   * `lapTimeMs`, which then only bounds the standing-start clock.
+   */
+  untimed?: boolean;
   /** Official elapsed time at the ends of sectors 1 and 2, from the paired session JSON. */
   sectorEndsMs?: [number, number];
   compound?: string;
@@ -480,6 +486,7 @@ function lapClock(
     }
     clockDriftS = t[n - 1] - lapTimeS;
   }
+  if (context.untimed) return { t };
 
   // Stretch each stretch between anchors onto the official time.
   const ends = context.sectorEndsMs;

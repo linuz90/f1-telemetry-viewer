@@ -4,10 +4,13 @@ import {
   buildCarTimeline,
   carStateAt,
   passageNear,
+  passOnTrack,
   planIncidentReplay,
-  withRecordedClock,
 } from "../src/analysis/incidentReplay";
-import type { PreparedLap } from "../src/analysis/lapTelemetryAnalysis";
+import {
+  prepareLap,
+  type PreparedLap,
+} from "../src/analysis/lapTelemetryAnalysis";
 import type {
   DriverData,
   RaceControlEvent,
@@ -147,14 +150,80 @@ test("a spot right at the line is found across the two laps", () => {
 });
 
 test("a lap cut short keeps its recorded clock, not one stretched to the line", () => {
-  // Recorded to 2000 m at 50 m/s, so 40 s; prepareLap pins the clock to the
-  // line, squeezing those 2000 m into 20 s of a 40 s "lap".
-  const squeezed = steadyLap(5, 40);
-  const half = squeezed.d.findIndex((d) => d >= 2000);
+  // Recorded to 2000 m at 50 m/s (180 km/h), so 40 s, then the car stopped.
+  const samples = 201;
   const trace = {
-    lap_distance: Float32Array.from({ length: 201 }, (_, i) => i * 10),
-    lap_time_ms: Float32Array.from({ length: 201 }, (_, i) => i * 200),
+    lap_distance: Float32Array.from({ length: samples }, (_, i) => i * 10),
+    lap_time_ms: Float32Array.from({ length: samples }, (_, i) => i * 200),
+    speed: new Float32Array(samples).fill(180),
   };
-  const lap = withRecordedClock(squeezed, trace);
-  assert.ok(Math.abs(lap.t[half] - 40) < 0.01);
+  const lap = prepareLap(
+    trace,
+    {
+      key: "cut",
+      driverName: "Driver 1",
+      isPlayer: true,
+      sessionType: "Race",
+      lapNumber: 5,
+      lapTimeMs: 40_000,
+      untimed: true,
+    },
+    TRACK_LENGTH_M,
+  );
+  const at2000 = lap.d.findIndex((d) => d >= 2000);
+  assert.ok(Math.abs(lap.t[at2000] - 40) < 0.1);
+  const timeline = buildCarTimeline([{ lapNumber: 5, startS: 300, lap }]);
+  assert.ok(
+    timeline && Math.abs(timeline.t[timeline.t.length - 1] - 340) < 0.5,
+  );
+});
+
+test("an involved car keeps its own lap when its lap time is only borrowed", () => {
+  // Car 1 stopped on lap 3; car 2 took 200 s over it and passed 3600 m at
+  // 160 + 0.9 × 200 = 340 s, long after car 1's borrowed lap would end.
+  const race = {
+    "session-info": { "track-length": TRACK_LENGTH_M },
+    "classification-data": [
+      driver(1, [80_000, 80_000]),
+      driver(2, [80_000, 80_000, 200_000]),
+    ],
+  } as unknown as TelemetrySession;
+  const plan = planIncidentReplay(
+    race,
+    {
+      ...collision,
+      "involved-drivers": [1, 2],
+      "lap-distance": 3600,
+      "car-laps": [3, 3],
+    },
+    1,
+    allLaps,
+  );
+  assert.deepEqual(plan?.cars.find((car) => car.driverIndex === 1)?.laps, [3]);
+});
+
+test("an overtake replays around the pass on the road, not the logged message", () => {
+  // The overtaker runs 60 m/s from the line at 0 s; the other car runs
+  // 50 m/s and was 100 m ahead, so the pass is at 10 s. The game logs it at 14 s.
+  const overtaker = buildCarTimeline([
+    { lapNumber: 4, startS: 0, lap: steadyLap(4, TRACK_LENGTH_M / 60) },
+  ]);
+  const overtaken = buildCarTimeline([
+    { lapNumber: 4, startS: -2, lap: steadyLap(4, TRACK_LENGTH_M / 50) },
+  ]);
+  assert.ok(overtaker && overtaken);
+  const pass = passOnTrack(overtaker, overtaken, 14);
+  assert.ok(pass !== undefined && Math.abs(pass - 10) < 0.1);
+});
+
+test("cars side by side at an overtake's message pass there", () => {
+  // Level at 50 m/s, the overtaker a metre behind by lap distance.
+  const overtaker = buildCarTimeline([
+    { lapNumber: 4, startS: 0.02, lap: steadyLap(4, TRACK_LENGTH_M / 50) },
+  ]);
+  const overtaken = buildCarTimeline([
+    { lapNumber: 4, startS: 0, lap: steadyLap(4, TRACK_LENGTH_M / 50) },
+  ]);
+  assert.ok(overtaker && overtaken);
+  assert.equal(passOnTrack(overtaker, overtaken, 30), 30);
 });

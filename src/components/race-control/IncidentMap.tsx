@@ -51,6 +51,7 @@ function placeLabels(cars: readonly MapCar[], pxPerM: number) {
   const placed: {
     key: string;
     text: string;
+    color: string;
     involved: boolean;
     x: number;
     y: number;
@@ -71,6 +72,7 @@ function placeLabels(cars: readonly MapCar[], pxPerM: number) {
     placed.push({
       key: car.key,
       text: car.label,
+      color: car.color,
       involved: car.involved,
       x: car.x,
       y,
@@ -179,7 +181,9 @@ export function IncidentMap({
           y={label.y}
           sizePx={LABEL_SIZE_PX}
           pxPerM={pxPerM}
-          className={label.involved ? "fill-tone-100" : "fill-tone-400"}
+          // An involved car's name in its colour, so a pack still reads.
+          className={label.involved ? "font-medium" : "fill-tone-400"}
+          fill={label.involved ? label.color : undefined}
         >
           {label.text}
         </MapText>

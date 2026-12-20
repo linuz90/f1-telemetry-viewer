@@ -122,23 +122,28 @@ export function useLapTraces(refs: readonly LapRef[]): LapTraceState[] {
 }
 
 /**
- * The manifest of a session's recording with complete laps, or with any
- * recorded lap (`anyLaps`). `sessionSlugs` takes a session's saves
+ * A session's recording with complete laps, or with any recorded lap
+ * (`anyLaps`): its summary at once, its manifest once loaded, and whether
+ * either is still on the way. `sessionSlugs` takes a session's saves
  * (`sessionSaveSlugs()`), since dedupe can leave its recording on a hidden one.
  */
-export function useSessionRecordingManifest(
+export function useSessionRecording(
   sessionSlugs: readonly string[],
   { anyLaps = false }: { anyLaps?: boolean } = {},
-): LapRecordingManifest | undefined {
+): {
+  recording?: LapRecordingSummary;
+  manifest?: LapRecordingManifest;
+  pending: boolean;
+} {
   const { mode, lapRecordingStore } = useTelemetry();
-  const { recordings } = useLapRecordingList();
+  const { recordings, loading } = useLapRecordingList();
   const recording = recordings.find(
     (entry) =>
       !!entry.sessionSlug &&
       sessionSlugs.includes(entry.sessionSlug) &&
       (anyLaps || entry.completeLapCount > 0),
   );
-  const { data: manifest } = useQuery({
+  const { data: manifest, isPending } = useQuery({
     ...lapRecordingManifestQueryOptions(
       mode,
       recording?.id ?? "",
@@ -146,7 +151,19 @@ export function useSessionRecordingManifest(
     ),
     enabled: !!recording,
   });
-  return recording ? manifest : undefined;
+  return {
+    recording,
+    manifest: recording ? manifest : undefined,
+    pending: loading || (!!recording && isPending),
+  };
+}
+
+/** The manifest of a session's recording, once loaded: see `useSessionRecording`. */
+export function useSessionRecordingManifest(
+  sessionSlugs: readonly string[],
+  options?: { anyLaps?: boolean },
+): LapRecordingManifest | undefined {
+  return useSessionRecording(sessionSlugs, options).manifest;
 }
 
 /**
