@@ -4,6 +4,7 @@ import {
   buildCarTimeline,
   buildFrameTimelines,
   carStateAt,
+  coversSpan,
   passageNear,
   passOnTrack,
   planIncidentReplay,
@@ -445,4 +446,46 @@ test("a car is missing where it wasn't recorded, and after it retires", () => {
   assert.equal(carStateAt(gappy, gappy.t[100])?.d, 200);
   assert.equal(carStateAt(retired, 0)?.d, 150);
   assert.equal(carStateAt(retired, 1), null);
+  assert.equal(coversSpan(gappy, -1.5, 1.5), false);
+  assert.equal(coversSpan(retired, -1.5, 0), true);
+});
+
+test("a message's frame plans each car's own lap and the ones either side", () => {
+  const byFrame = { ...collision, "car-laps": [2, 3], "frame-id": 9000 };
+  const plan = planIncidentReplay(session(), byFrame, undefined, allLaps);
+  assert.equal(plan?.frame, 9000);
+  assert.deepEqual(
+    plan?.cars.slice(0, 2).map((car) => [car.driverIndex, car.laps]),
+    [
+      [2, [1, 2, 3]],
+      [1, [2, 3, 4]],
+    ],
+  );
+  // Without one, the race time alone picks the laps, as before.
+  const timed = planIncidentReplay(session(), collision, 1, allLaps);
+  assert.equal(timed?.frame, undefined);
+  assert.deepEqual(timed?.cars[0].laps, [2, 3]);
+});
+
+test("an incident after a broken lap time is planned by its frame alone", () => {
+  // No usable first lap in any history, so no later lap has a start.
+  const broken = session();
+  for (const car of broken["classification-data"])
+    car["session-history"]["lap-history-data"][0]["sector-2-time-in-ms"] = 0;
+  const event = { ...collision, "car-laps": [3, 3] };
+  assert.equal(planIncidentReplay(broken, event, 1, allLaps), null);
+  const plan = planIncidentReplay(
+    broken,
+    { ...event, "frame-id": 9000 },
+    1,
+    allLaps,
+  );
+  assert.equal(plan?.momentS, undefined);
+  assert.deepEqual(
+    plan?.cars.map((car) => [car.driverIndex, car.laps]),
+    [
+      [1, [2, 3, 4]],
+      [2, [2, 3, 4]],
+    ],
+  );
 });

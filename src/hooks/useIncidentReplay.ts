@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import {
   buildCarTimeline,
+  buildFrameTimelines,
   coversSpan,
   PASS_SEARCH_S,
   passageNear,
@@ -9,6 +10,7 @@ import {
   REPLAY_AFTER_S,
   REPLAY_BEFORE_S,
   type CarTimeline,
+  type RawLap,
   type ReplayCarPlan,
   type TimedLap,
 } from "../analysis/incidentReplay";
@@ -17,6 +19,7 @@ import { driverRaceClock, raceIncident } from "../analysis/raceIncidents";
 import type { RaceControlEvent, TelemetrySession } from "../types/telemetry";
 import { isStandingStart } from "../utils/lapRecording/reader";
 import type { LapTrace } from "../utils/lapRecording/types";
+import { getRaceControlEvents } from "../utils/raceControl";
 import { useLapTraces, useSessionRecording } from "./useLapRecordings";
 
 export interface ReplayCar extends ReplayCarPlan {
@@ -30,7 +33,10 @@ export type IncidentReplayState =
   | { status: "failed" }
   | {
       status: "ready";
-      /** Race time of the incident, from the first car's own samples when it has them. */
+      /**
+       * When the incident happened on the cars' timelines: seconds from the
+       * message's frame, or race time in a recording without frame numbers.
+       */
       momentS: number;
       fromS: number;
       toS: number;
@@ -98,7 +104,26 @@ export function useIncidentReplay(
     if (traces.some((entry) => !entry.trace)) return { status: "loading" };
     const drivers = session["classification-data"] ?? [];
     let next = 0;
-    const cars = plan.cars.map((car): ReplayCar => {
+    const lapsOf = plan.cars.map((car) =>
+      car.laps.map(
+        (lapNumber): RawLap => ({ lapNumber, trace: traces[next++].trace! }),
+      ),
+    );
+    const byFrame =
+      plan.frame !== undefined &&
+      lapsOf.flat().every(({ trace }) => trace.frame_id)
+        ? buildFrameTimelines(lapsOf, {
+            eventFrame: plan.frame,
+            flashbackFrames: getRaceControlEvents(session).flatMap((message) =>
+              message["message-type"] === "FLASHBACK"
+                ? (message["frame-id"] ?? [])
+                : [],
+            ),
+            trackLengthM: manifest.trackLengthM,
+          })
+        : undefined;
+    const cars = plan.cars.map((car, carIndex): ReplayCar => {
+      if (byFrame) return { ...car, timeline: byFrame[carIndex] };
       const recorded = manifest.drivers.find(
         (driver) => driver.index === car.driverIndex,
       );
@@ -106,13 +131,12 @@ export function useIncidentReplay(
         drivers.find((driver) => driver.index === car.driverIndex),
       );
       const timed: TimedLap[] = [];
-      for (const lapNumber of car.laps) {
-        const trace = traces[next++]?.trace;
+      for (const { lapNumber, trace } of lapsOf[carIndex]) {
         const lap = recorded?.laps.find(
           (entry) => entry.lapNumber === lapNumber,
         );
         const startS = clock.lapStartS(lapNumber);
-        if (!trace || !lap || startS === undefined) continue;
+        if (!lap || startS === undefined) continue;
         try {
           const prepared = prepareLap(
             trace,
@@ -147,9 +171,13 @@ export function useIncidentReplay(
       cars.find((car) => car.driverIndex === index)?.timeline;
     const first = timelineOf(firstIndex);
     const second = timelineOf(secondIndex);
-    const messageS =
-      (first && passageNear(first, plan.distanceM, plan.momentS)) ??
-      plan.momentS;
+    let messageS = 0;
+    if (!byFrame) {
+      if (plan.momentS === undefined) return { status: "none" };
+      messageS =
+        (first && passageNear(first, plan.distanceM, plan.momentS)) ??
+        plan.momentS;
+    }
     // An overtake opens on the pass itself, which the message can trail.
     const pass =
       event["message-type"] === "OVERTAKE" && first && second
@@ -178,9 +206,9 @@ export function useIncidentReplay(
 
 /**
  * Whether a race-control message can be replayed from this save's own
- * recording: a collision or overtake whose moment is known, between cars the
- * recording holds. Read from the recording's summary, which arrives with the
- * list, so the Replay buttons are there as soon as the list is.
+ * recording: a collision or overtake whose moment or frame is known, between
+ * cars the recording holds. Read from the recording's summary, which arrives
+ * with the list, so the Replay buttons are there as soon as the list is.
  */
 export function useCanReplayIncident(
   session: TelemetrySession,
@@ -195,7 +223,7 @@ export function useCanReplayIncident(
       const incident = raceIncident(session, event);
       return (
         !!incident &&
-        incident.momentS !== undefined &&
+        (incident.momentS !== undefined || incident.frame !== undefined) &&
         incident.laps.some((lap) => recorded.has(lap.driverIndex))
       );
     };

@@ -27,6 +27,7 @@ How to read Pits n' Giggles (PnG) session JSON: identity, units, and the exporte
 
 - A message's `lap-number` is the leader's lap when it fired, not the involved cars'. `lap-distance`, `sector` and `segment-info` are the first involved car's.
 - Pits n' Giggles' incident viewer branch adds `car-laps`, each involved car's own lap; until a save carries it, `raceIncident()` (`src/analysis/raceIncidents.ts`) matches each car's lap from the lap history. Read it from there rather than trusting `lap-number` for a car.
+- The same branch adds `frame-id`, the game's frame number the message was logged on. It counts on through a flashback and matches the `frame_id` channel of a `.pngt` version 3 recording, so it places a message without any lap times.
 
 ## Lap timing validity
 

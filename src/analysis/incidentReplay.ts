@@ -9,11 +9,12 @@ import {
 import { driverRaceClock, raceIncident } from "./raceIncidents";
 
 /**
- * An incident replayed in race time: every car near the spot, where it was
- * and what it was doing at the same moment, across lap lines. Lap telemetry
- * lines laps up by distance, which suits comparing driving; an incident needs
- * the moment, so this lines cars up by the race clock (lap starts summed from
- * the lap history, plus each lap's own clock).
+ * An incident replayed in time: every car near the spot, where it was and
+ * what it was doing at the same moment, across lap lines. Lap telemetry lines
+ * laps up by distance, which suits comparing driving; an incident needs the
+ * moment, so this lines cars up by the game's frame numbers. Older recordings
+ * have none and use the race clock (lap starts summed from the lap history,
+ * plus each lap's own clock).
  */
 
 /** The run-up a replay opens with, where the moves that led to it are. */
@@ -42,8 +43,13 @@ export interface ReplayCarPlan {
 }
 
 export interface ReplayPlan {
-  /** Race time of the message, seconds from the start (an estimate until refined). */
-  momentS: number;
+  /**
+   * Race time of the message, seconds from the start (an estimate until
+   * refined). Undefined when only its frame is known.
+   */
+  momentS?: number;
+  /** The game's frame the message was logged on, when the save has it. */
+  frame?: number;
   distanceM: number;
   /** The involved cars first, the focused driver leading. */
   cars: ReplayCarPlan[];
@@ -62,13 +68,11 @@ export function planIncidentReplay(
 ): ReplayPlan | null {
   const incident = raceIncident(session, event, focusedDriverIndex);
   const trackLengthM = session["session-info"]?.["track-length"];
-  if (!incident || incident.momentS === undefined || !(trackLengthM > 0))
-    return null;
-  const { momentS, distanceM } = incident;
+  if (!incident || !(trackLengthM > 0)) return null;
+  const { momentS, frame, distanceM } = incident;
+  if (momentS === undefined && frame === undefined) return null;
   // An overtake can open on a pass up to the slack again before its message.
   const passSearchS = event["message-type"] === "OVERTAKE" ? MOMENT_SLACK_S : 0;
-  const from = momentS - REPLAY_BEFORE_S - MOMENT_SLACK_S - passSearchS;
-  const to = momentS + REPLAY_AFTER_S + MOMENT_SLACK_S;
   const drivers = session["classification-data"] ?? [];
 
   // An involved car's own lap is kept whatever its estimated end: a borrowed
@@ -77,19 +81,26 @@ export function planIncidentReplay(
     incident.laps.map((lap) => [lap.driverIndex, lap.lapNumber]),
   );
   const lapsInWindow = (driverIndex: number) => {
+    const recorded = new Set(recordedLaps(driverIndex));
+    const own = incidentLap.get(driverIndex);
+    const laps = new Set<number>();
+    // By frame, a car's own lap and the ones either side of it hold the window.
+    if (frame !== undefined && own !== undefined)
+      for (const lap of [own - 1, own, own + 1])
+        if (recorded.has(lap)) laps.add(lap);
+    if (momentS === undefined) return [...laps];
+    const from = momentS - REPLAY_BEFORE_S - MOMENT_SLACK_S - passSearchS;
+    const to = momentS + REPLAY_AFTER_S + MOMENT_SLACK_S;
     const clock = driverRaceClock(
       drivers.find((driver) => driver.index === driverIndex),
     );
-    const recorded = new Set(recordedLaps(driverIndex));
-    const laps: number[] = [];
     for (let lap = 1; ; lap += 1) {
       const start = clock.lapStartS(lap);
       if (start === undefined || start > to) break;
       const end = start + (clock.lapTimeS(lap) ?? Number.POSITIVE_INFINITY);
-      const own = incidentLap.get(driverIndex) === lap;
-      if ((end >= from || own) && recorded.has(lap)) laps.push(lap);
+      if ((end >= from || lap === own) && recorded.has(lap)) laps.add(lap);
     }
-    return laps;
+    return [...laps].sort((a, b) => a - b);
   };
   const carPlan = (driverIndex: number, involved: boolean): ReplayCarPlan => {
     const driver = drivers.find((entry) => entry.index === driverIndex);
@@ -108,7 +119,10 @@ export function planIncidentReplay(
     .filter((driver) => !involved.includes(driver.index))
     .map((driver) => ({
       driver,
-      offM: offFromSpotM(driver, momentS, distanceM, trackLengthM),
+      offM:
+        momentS === undefined
+          ? undefined
+          : offFromSpotM(driver, momentS, distanceM, trackLengthM),
     }))
     .filter(
       (entry): entry is { driver: (typeof drivers)[number]; offM: number } =>
@@ -121,6 +135,7 @@ export function planIncidentReplay(
 
   return {
     momentS,
+    frame,
     distanceM,
     cars: [...involved.map((index) => carPlan(index, true)), ...nearby],
   };
@@ -520,7 +535,11 @@ export function coversSpan(
   fromS: number,
   toS: number,
 ): boolean {
-  return timeline.t[0] <= fromS && timeline.t[timeline.t.length - 1] >= toS;
+  const { t, maxGapS = Number.POSITIVE_INFINITY } = timeline;
+  if (t[0] > fromS || t[t.length - 1] < toS) return false;
+  for (let i = lowerBound(t, fromS) + 1; i < t.length && t[i - 1] < toS; i += 1)
+    if (t[i] - t[i - 1] > maxGapS) return false;
+  return true;
 }
 
 /** The span before an overtake's message that `passOnTrack()` searches. */

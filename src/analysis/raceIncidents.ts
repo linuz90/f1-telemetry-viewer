@@ -32,6 +32,8 @@ export interface RaceIncident {
    * involved car's lap start is known.
    */
   momentS?: number;
+  /** The game's frame it happened on, which places it without any lap times. */
+  frame?: number;
 }
 
 export function raceIncident(
@@ -56,7 +58,7 @@ export function raceIncident(
   const momentS = incidentMomentS(session, laps, distanceM);
   if (laps.length === 2 && laps[1].driverIndex === focusedDriverIndex)
     laps.reverse();
-  return { laps, distanceM, momentS };
+  return { laps, distanceM, momentS, frame: event["frame-id"] ?? undefined };
 }
 
 /** When the first car whose lap is known passed the spot, in race seconds. */
