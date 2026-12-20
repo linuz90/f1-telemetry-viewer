@@ -457,6 +457,14 @@ function lapClock(
       const gridClock = clock[start - 1] - (travel[start] - travel[1]);
       if (gridClock >= 0 && gridClock < lapTimeS) t[1] = gridClock;
     }
+    // An untimed lap recorded from mid-lap (a save that began there) starts
+    // at its own clock, not the time to drive there from the line.
+    if (
+      context.untimed &&
+      d[1] > CLOCK_RESYNC_WINDOW_M &&
+      Number.isFinite(clock[0])
+    )
+      t[1] = clock[0];
     let last = 1;
     for (let i = 2; i < n - 1; i += 1) {
       // A repeated or missing value is filled in by distance below.

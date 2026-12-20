@@ -309,6 +309,8 @@ export function RaceView({
   useEffect(() => {
     const panel = replayRef.current;
     if (replayedId === undefined || !panel) return;
+    // Beside the list it sticks in view; only stacked above it can it hide.
+    if (getComputedStyle(panel).position === "sticky") return;
     const top = panel.getBoundingClientRect().top;
     if (top < 0 || top > window.innerHeight / 2)
       panel.scrollIntoView({ behavior: "smooth", block: "start" });

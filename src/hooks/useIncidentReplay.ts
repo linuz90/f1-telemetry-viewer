@@ -1,6 +1,8 @@
 import { useMemo } from "react";
 import {
   buildCarTimeline,
+  coversSpan,
+  PASS_SEARCH_S,
   passageNear,
   passOnTrack,
   planIncidentReplay,
@@ -135,6 +137,10 @@ export function useIncidentReplay(
       }
       return { ...car, timeline: buildCarTimeline(timed) };
     });
+    // The Replay button trusts the recording's driver list; neither car
+    // recorded around the moment means there is nothing to replay.
+    if (cars.every((car) => !car.involved || !car.timeline))
+      return { status: "none" };
     // The message's distance is its first car's, whoever the page focuses.
     const [firstIndex, secondIndex] = event["involved-drivers"];
     const timelineOf = (index: number) =>
@@ -158,11 +164,14 @@ export function useIncidentReplay(
       distanceM: plan.distanceM,
       trackLengthM: manifest.trackLengthM,
       cars,
+      // Said only when both cars were recorded over the whole search.
       noPassFound:
         event["message-type"] === "OVERTAKE" &&
+        pass === undefined &&
         !!first &&
         !!second &&
-        pass === undefined,
+        coversSpan(first, messageS - PASS_SEARCH_S, messageS) &&
+        coversSpan(second, messageS - PASS_SEARCH_S, messageS),
     };
   }, [event, manifest, pending, plan, session, traces]);
 }

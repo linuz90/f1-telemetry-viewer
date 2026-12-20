@@ -227,3 +227,85 @@ test("cars side by side at an overtake's message pass there", () => {
   assert.ok(overtaker && overtaken);
   assert.equal(passOnTrack(overtaker, overtaken, 30), 30);
 });
+
+test("an untimed lap recorded from mid-lap starts at its own clock", () => {
+  // The save began at 1500 m, 30 s into the lap, at 90 km/h.
+  const samples = 101;
+  const trace = {
+    lap_distance: Float32Array.from(
+      { length: samples },
+      (_, i) => 1500 + i * 5,
+    ),
+    lap_time_ms: Float32Array.from(
+      { length: samples },
+      (_, i) => 30_000 + i * 200,
+    ),
+    speed: new Float32Array(samples).fill(90),
+  };
+  const lap = prepareLap(
+    trace,
+    {
+      key: "mid",
+      driverName: "Driver 1",
+      isPlayer: true,
+      sessionType: "Race",
+      lapNumber: 6,
+      lapTimeMs: 50_000,
+      untimed: true,
+    },
+    TRACK_LENGTH_M,
+  );
+  assert.ok(Math.abs(lap.t[1] - 30) < 0.01);
+});
+
+test("cars half a lap apart are not a pass, a pass across the line is", () => {
+  // The car behind falls back past half a lap (1920 m behind, losing 10 m/s):
+  // its wrapped lead jumps from -0.5 to 0.5 at 8 s, and nobody passes.
+  const behind = buildCarTimeline([
+    { lapNumber: 4, startS: 0, lap: steadyLap(4, TRACK_LENGTH_M / 50) },
+  ]);
+  const ahead = buildCarTimeline([
+    {
+      lapNumber: 4,
+      startS: -1920 / 60,
+      lap: steadyLap(4, TRACK_LENGTH_M / 60),
+    },
+  ]);
+  assert.ok(behind && ahead);
+  assert.equal(passOnTrack(behind, ahead, 15), undefined);
+
+  // 50 m behind at 3950 m, 10 m/s faster: level 5 s later, past the line.
+  const overtaker = buildCarTimeline([
+    {
+      lapNumber: 4,
+      startS: -3950 / 60,
+      lap: steadyLap(4, TRACK_LENGTH_M / 60),
+    },
+    { lapNumber: 5, startS: 50 / 60, lap: steadyLap(5, TRACK_LENGTH_M / 60) },
+  ]);
+  const overtaken = buildCarTimeline([
+    {
+      lapNumber: 4,
+      startS: -4000 / 50,
+      lap: steadyLap(4, TRACK_LENGTH_M / 50),
+    },
+    { lapNumber: 5, startS: 0, lap: steadyLap(5, TRACK_LENGTH_M / 50) },
+  ]);
+  assert.ok(overtaker && overtaken);
+  const pass = passOnTrack(overtaker, overtaken, 7);
+  assert.ok(pass !== undefined && Math.abs(pass - 5) < 0.1);
+});
+
+test("an overtake's replay loads laps far enough back for its pass", () => {
+  // At 3000 m of lap 3 the moment is about 124 + 46.5 s; lap 2 ends at 124 s.
+  const at3000 = { ...collision, "lap-distance": 3000, "car-laps": [3, 3] };
+  const collisionPlan = planIncidentReplay(session(), at3000, 1, allLaps);
+  const overtakePlan = planIncidentReplay(
+    session(),
+    { ...at3000, "message-type": "OVERTAKE" },
+    1,
+    allLaps,
+  );
+  assert.equal(collisionPlan?.cars[0].laps.includes(2), false);
+  assert.equal(overtakePlan?.cars[0].laps.includes(2), true);
+});

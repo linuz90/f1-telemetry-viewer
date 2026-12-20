@@ -158,14 +158,6 @@ export function useSessionRecording(
   };
 }
 
-/** The manifest of a session's recording, once loaded: see `useSessionRecording`. */
-export function useSessionRecordingManifest(
-  sessionSlugs: readonly string[],
-  options?: { anyLaps?: boolean },
-): LapRecordingManifest | undefined {
-  return useSessionRecording(sessionSlugs, options).manifest;
-}
-
 /**
  * Finds a session's recorded lap by its lap time in ms: the viewer's lap
  * ordinals skip untimed laps, so lap numbers do not line up with the
@@ -176,7 +168,7 @@ export function useRecordedLapFinder(
   sessionSlugs: readonly string[],
   driverIndex: number | "player" | undefined,
 ): ((lapTimeMs: number) => LapRef | undefined) | undefined {
-  const manifest = useSessionRecordingManifest(sessionSlugs);
+  const { manifest } = useSessionRecording(sessionSlugs);
   const index = driverIndex === "player" ? manifest?.playerIndex : driverIndex;
   return useMemo(() => {
     const driver = manifest?.drivers.find((entry) => entry.index === index);
@@ -228,7 +220,7 @@ export function useIncidentTraceLinks(
   focusedDriverIndex: number | undefined,
 ): ((event: RaceControlEvent) => string | undefined) | undefined {
   const ownSave = useMemo(() => [sessionSlug], [sessionSlug]);
-  const manifest = useSessionRecordingManifest(ownSave);
+  const { manifest } = useSessionRecording(ownSave);
   return useMemo(() => {
     if (!manifest) return undefined;
     // The laps the section can select: `manifestCandidates()`'s rule.

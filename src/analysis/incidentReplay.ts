@@ -59,7 +59,9 @@ export function planIncidentReplay(
   if (!incident || incident.momentS === undefined || !(trackLengthM > 0))
     return null;
   const { momentS, distanceM } = incident;
-  const from = momentS - REPLAY_BEFORE_S - MOMENT_SLACK_S;
+  // An overtake can open on a pass up to the slack again before its message.
+  const passSearchS = event["message-type"] === "OVERTAKE" ? MOMENT_SLACK_S : 0;
+  const from = momentS - REPLAY_BEFORE_S - MOMENT_SLACK_S - passSearchS;
   const to = momentS + REPLAY_AFTER_S + MOMENT_SLACK_S;
   const drivers = session["classification-data"] ?? [];
 
@@ -344,7 +346,8 @@ export function passOnTrack(
       previous = undefined;
       continue;
     }
-    if (previous && previous.lead <= 0 && now > 0)
+    // Half a lap apart the wrapped lead jumps from -0.5 to 0.5: no pass.
+    if (previous && previous.lead <= 0 && now > 0 && now - previous.lead < 0.5)
       pass =
         previous.atS +
         ((atS - previous.atS) * -previous.lead) / (now - previous.lead);
@@ -357,3 +360,15 @@ export function passOnTrack(
     ? messageS
     : undefined;
 }
+
+/** Whether a timeline was recorded the whole way from one race time to another. */
+export function coversSpan(
+  timeline: CarTimeline,
+  fromS: number,
+  toS: number,
+): boolean {
+  return timeline.t[0] <= fromS && timeline.t[timeline.t.length - 1] >= toS;
+}
+
+/** The span before an overtake's message that `passOnTrack()` searches. */
+export const PASS_SEARCH_S = MOMENT_SLACK_S;

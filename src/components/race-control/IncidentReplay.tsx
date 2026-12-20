@@ -1,7 +1,7 @@
 import { ChartSpline, X } from "lucide-react";
 import { Link } from "react-router-dom";
 import type { CarState } from "../../analysis/incidentReplay";
-import { carStateAt } from "../../analysis/incidentReplay";
+import { carStateAt, PASS_SEARCH_S } from "../../analysis/incidentReplay";
 import {
   pointOnRoad,
   toMapFrame,
@@ -284,8 +284,8 @@ function ReplayBody({
         <div className="space-y-1 text-xs text-tone-500">
           {noPassFound && (
             <p>
-              These two cars didn't swap places on the road in the 20 s before
-              this message.
+              These two cars didn't swap places on the road in the{" "}
+              {PASS_SEARCH_S} s before this message.
             </p>
           )}
           {missing.map((car) => (
