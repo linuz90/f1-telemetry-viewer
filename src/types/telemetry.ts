@@ -398,6 +398,8 @@ export interface RaceControlEvent {
    * the leader's. Pits n' Giggles' incident viewer branch adds it.
    */
   "car-laps"?: (number | null)[];
+  /** The game's frame number when it was logged, as in a recording's `frame_id` channel. */
+  "frame-id"?: number | null;
   sector?: RaceControlSector | null;
   "segment-info"?: RaceControlSegmentInfo | null;
   [key: string]: unknown;
