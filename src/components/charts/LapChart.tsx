@@ -60,9 +60,6 @@ export interface WearPanel {
   wear: (number | null)[];
   /** The compared stint's wear on the same laps, drawn in the compare tone. */
   compare?: (number | null)[];
-  /** The compared driver's own stints, so their line breaks at their stops
-   *  rather than yours. Defaults to the chart's stints. */
-  compareStints?: { from: number; to: number }[];
 }
 
 /** A running gap to a compared stint, index lap - 1 (ms; negative = ahead).
@@ -160,6 +157,8 @@ export function LapChart({
   bands = [],
   pits = [],
   stints: allStints = [],
+  compareStints: allCompareStints,
+  stintLabels,
   events = [],
   eventsLabel = "you",
   tooltip,
@@ -175,6 +174,11 @@ export function LapChart({
   /** In-laps; a hairline is drawn at the end of each. */
   pits?: number[];
   stints?: LapChartStint[];
+  /** A compared driver's own stints: their strip under yours, their stops as
+   *  hairlines in their colour, and their line broken at their stops. */
+  compareStints?: LapChartStint[];
+  /** Names beside the two strips when both show. */
+  stintLabels?: { you: string; compare: string };
   events?: { lap: number; kind: "contact" | "warning" }[];
   /** Whose contacts and warnings the events lane shows. */
   eventsLabel?: string;
@@ -189,13 +193,19 @@ export function LapChart({
 
   // A stint can run into a lap the chart does not draw (an untimed final
   // lap), so clip the strip to the laps on the axis.
-  const stints = allStints
-    .filter((stint) => stint.from <= laps && stint.to >= firstLap)
-    .map((stint) => ({
-      ...stint,
-      from: Math.max(stint.from, firstLap),
-      to: Math.min(stint.to, laps),
-    }));
+  const clip = (list: LapChartStint[]) =>
+    list
+      .filter((stint) => stint.from <= laps && stint.to >= firstLap)
+      .map((stint) => ({
+        ...stint,
+        from: Math.max(stint.from, firstLap),
+        to: Math.min(stint.to, laps),
+      }));
+  const stints = clip(allStints);
+  const compareStints = allCompareStints ? clip(allCompareStints) : null;
+  const comparePits = (allCompareStints ?? [])
+    .slice(0, -1)
+    .map((stint) => stint.to);
   const onAxis = (lap: number) => lap >= firstLap && lap <= laps;
   const span = Math.max(1, laps - firstLap + 1);
   const L = compact ? 4 : 52;
@@ -340,6 +350,21 @@ export function LapChart({
             y1={top}
             y2={bottom}
             className="stroke-tone-700"
+          />,
+        );
+      }
+      for (const pit of comparePits) {
+        if (!onAxis(pit)) continue;
+        elements.push(
+          <line
+            key={`${key}-cpit-${pit}`}
+            x1={xEdge(pit)}
+            x2={xEdge(pit)}
+            y1={top}
+            y2={bottom}
+            stroke={tone.compare}
+            strokeDasharray="3 3"
+            opacity={0.45}
           />,
         );
       }
@@ -507,9 +532,11 @@ export function LapChart({
           );
         }
       }
-      const stintOf = (lap: number) =>
-        stints.findIndex((s) => lap >= s.from && lap <= s.to);
+      const stintOf = (lap: number, list: LapChartStint[]) =>
+        list.findIndex((s) => lap >= s.from && lap <= s.to);
       for (const series of panel.series) {
+        const seriesStints =
+          series.tone === "compare" && compareStints ? compareStints : stints;
         const color = tone[series.tone];
         // The compared line is a reference beside yours: lighter and thinner,
         // so your own laps stay the line the eye follows.
@@ -539,7 +566,7 @@ export function LapChart({
           if (ms == null || ms <= 0 || !onAxis(lap)) return;
           const excluded = series.excluded?.has(lap) || ms > hi;
           if (excluded) return;
-          const s = stintOf(lap);
+          const s = stintOf(lap, seriesStints);
           if (segment.length && s !== segmentStint) flush();
           segmentStint = s;
           segment.push(`${xCenter(lap).toFixed(1)},${y(ms).toFixed(1)}`);
@@ -673,9 +700,7 @@ export function LapChart({
         ? stints
         : [{ from: firstLap, to: laps, compound: "" }];
       // The compared stint first, so your line draws over it.
-      for (const stint of panel.compare
-        ? (panel.compareStints ?? wearStints)
-        : []) {
+      for (const stint of panel.compare ? (compareStints ?? wearStints) : []) {
         const pts: string[] = [];
         for (let lap = stint.from; lap <= stint.to; lap++) {
           const v = panel.compare![lap - 1];
@@ -970,35 +995,29 @@ export function LapChart({
         )}
       </svg>
       {stints.length > 0 && (
-        <div
-          className="relative mt-2 h-6"
-          style={{ marginLeft: L, marginRight: R }}
-        >
-          {stints.map((stint) => (
-            <div
-              key={stint.from}
-              className="absolute top-0 flex h-6 items-center justify-center overflow-hidden rounded-md border-2 border-tone-900 text-xs font-semibold whitespace-nowrap"
-              style={{
-                left: `${((stint.from - firstLap) / span) * 100}%`,
-                width: `${((stint.to - stint.from + 1) / span) * 100}%`,
-                backgroundColor: getCompoundColor(stint.compound),
-                color:
-                  stint.compound === "Soft" || stint.compound === "Wet"
-                    ? "#fff"
-                    : "#18181b",
-              }}
-            >
-              {!compact && (
-                <span className="truncate px-1">
-                  {plotW * ((stint.to - stint.from + 1) / span) > 70
-                    ? (stint.label ??
-                      `${stint.compound} · ${stint.to - stint.from + 1}`)
-                    : stint.compound.charAt(0)}
-                </span>
-              )}
-            </div>
-          ))}
-        </div>
+        <StintStrip
+          stints={stints}
+          firstLap={firstLap}
+          span={span}
+          plotW={plotW}
+          gutter={{ left: L, right: R }}
+          compact={compact}
+          label={compareStints?.length ? stintLabels?.you : undefined}
+          labelColor={tone.you}
+        />
+      )}
+      {compareStints && compareStints.length > 0 && !compact && (
+        <StintStrip
+          stints={compareStints}
+          firstLap={firstLap}
+          span={span}
+          plotW={plotW}
+          gutter={{ left: L, right: R }}
+          compact={compact}
+          label={stintLabels?.compare}
+          labelColor={tone.compare}
+          reference
+        />
       )}
       {tip && hover && (
         <div
@@ -1043,6 +1062,79 @@ export function LapChart({
 }
 
 /** Legend keys that mirror the marks: a short line per series. */
+/** One driver's tyre stints under the chart, on its lap scale. With a
+ *  compared driver, each strip carries its driver's name in the gutter. */
+function StintStrip({
+  stints,
+  firstLap,
+  span,
+  plotW,
+  gutter,
+  compact,
+  label,
+  labelColor,
+  reference = false,
+}: {
+  stints: LapChartStint[];
+  firstLap: number;
+  span: number;
+  plotW: number;
+  gutter: { left: number; right: number };
+  compact: boolean;
+  label?: string;
+  labelColor: string;
+  reference?: boolean;
+}) {
+  return (
+    <div
+      className={cn("relative", reference ? "mt-1 h-5" : "mt-2 h-6")}
+      style={{ marginLeft: gutter.left, marginRight: gutter.right }}
+    >
+      {label && (
+        <span
+          className="absolute top-1/2 flex -translate-y-1/2 items-center justify-end gap-1 pr-2 text-2xs text-tone-400"
+          style={{ left: -gutter.left, width: gutter.left }}
+          title={label}
+        >
+          <span
+            className="h-0.5 w-2 shrink-0 rounded-full"
+            style={{ backgroundColor: labelColor }}
+          />
+          <span className="truncate">{label}</span>
+        </span>
+      )}
+      {stints.map((stint) => (
+        <div
+          key={stint.from}
+          className={cn(
+            "absolute top-0 flex items-center justify-center overflow-hidden rounded-md border-2 border-tone-900 font-semibold whitespace-nowrap",
+            reference ? "h-5 text-[11px]" : "h-6 text-xs",
+          )}
+          style={{
+            left: `${((stint.from - firstLap) / span) * 100}%`,
+            width: `${((stint.to - stint.from + 1) / span) * 100}%`,
+            backgroundColor: getCompoundColor(stint.compound),
+            color:
+              stint.compound === "Soft" || stint.compound === "Wet"
+                ? "#fff"
+                : "#18181b",
+            opacity: reference ? 0.8 : 1,
+          }}
+        >
+          {!compact && (
+            <span className="truncate px-1">
+              {plotW * ((stint.to - stint.from + 1) / span) > 70
+                ? (stint.label ??
+                  `${stint.compound} · ${stint.to - stint.from + 1}`)
+                : stint.compound.charAt(0)}
+            </span>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function LapChartLegend({
   items,
 }: {

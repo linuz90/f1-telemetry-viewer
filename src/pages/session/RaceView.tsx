@@ -188,6 +188,9 @@ export function RaceView({
     compare && viewingOther && compare["is-player"]
       ? "You"
       : compare?.["driver-name"];
+  const stintLabels = compareName
+    ? { you: focusName, compare: compareName }
+    : undefined;
   const [expandedWorth, setExpandedWorth] = useState(false);
 
   const info = session["session-info"];
@@ -371,7 +374,7 @@ export function RaceView({
       rows.push({
         tone: "compare",
         value: msToLapTime(cms),
-        label: compareName ?? "",
+        label: `${compareName ?? ""} · ${compareSeries?.compoundByLap.get(lap) ?? ""}`,
       });
     for (const event of events.filter((e) => e.lap === lap))
       rows.push({ tone: "event", value: "•", label: event.text });
@@ -778,6 +781,8 @@ export function RaceView({
               bands={bands}
               pits={series.pitInLaps}
               stints={stints}
+              compareStints={compareSeries?.stints}
+              stintLabels={stintLabels}
               events={events}
               eventsLabel={viewingOther ? "them" : "you"}
               tooltip={tooltip}
@@ -825,12 +830,13 @@ export function RaceView({
                   height: 170,
                   wear: series.wear,
                   compare: compareWear?.wear,
-                  compareStints: compareWear?.stints,
                 },
               ]}
               bands={bands}
               pits={series.pitInLaps}
               stints={stints}
+              compareStints={compareWear?.stints}
+              stintLabels={stintLabels}
               tooltip={(lap) => ({
                 title: `Lap ${lap}`,
                 rows: [
