@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   buildCarTimeline,
+  buildFrameTimelines,
   carStateAt,
   passageNear,
   passOnTrack,
@@ -308,4 +309,140 @@ test("an overtake's replay loads laps far enough back for its pass", () => {
   );
   assert.equal(collisionPlan?.cars[0].laps.includes(2), false);
   assert.equal(overtakePlan?.cars[0].laps.includes(2), true);
+});
+
+const FRAME_MS = 20;
+
+/** A lap recorded on every frame from `from`, at the given distances. */
+function frameLap(
+  lapNumber: number,
+  from: number,
+  distances: number[],
+  timer = (i: number) => i * FRAME_MS,
+) {
+  return {
+    lapNumber,
+    trace: {
+      frame_id: Float32Array.from(distances, (_, i) => from + i),
+      lap_distance: Float32Array.from(distances),
+      lap_time_ms: Float32Array.from(distances, (_, i) => timer(i)),
+      speed: new Float32Array(distances.length).fill(180),
+    },
+  };
+}
+
+/** Distances a metre apart, one per frame. */
+const metres = (from: number, count: number) =>
+  Array.from({ length: count }, (_, i) => from + i);
+
+function frameTimelines(
+  cars: ReturnType<typeof frameLap>[][],
+  eventFrame: number,
+  flashbackFrames: number[] = [],
+) {
+  return buildFrameTimelines(cars, {
+    eventFrame,
+    flashbackFrames,
+    trackLengthM: TRACK_LENGTH_M,
+  });
+}
+
+test("cars on the same frame are at the same moment, laps apart or across the line", () => {
+  const [leader, lapped] = frameTimelines(
+    [
+      // Crosses the line into lap 5 on frame 1100.
+      [
+        frameLap(5, 1100, metres(0, 100)),
+        frameLap(4, 1000, metres(TRACK_LENGTH_M - 100, 100)),
+      ],
+      // A lap down and just short of the line.
+      [frameLap(3, 1000, metres(TRACK_LENGTH_M - 120, 120))],
+    ],
+    1110,
+  );
+  assert.ok(leader && lapped);
+  // The incident is at 0.
+  const a = carStateAt(leader, 0);
+  const b = carStateAt(lapped, 0);
+  assert.deepEqual([a?.lap, a?.d], [5, 10]);
+  assert.deepEqual([b?.lap, b?.d], [3, TRACK_LENGTH_M - 10]);
+  // Half a frame before the line, the distance runs on.
+  const line = carStateAt(leader, (-10.5 * FRAME_MS) / 1000);
+  assert.ok(line && Math.abs(line.d - (TRACK_LENGTH_M - 0.5)) < 1e-6);
+});
+
+test("a frame's length follows the lap timer through repeats, corrections and the grid", () => {
+  const second = (cars: ReturnType<typeof frameLap>[][]) => {
+    const [timeline] = frameTimelines(cars, 1000);
+    assert.ok(timeline);
+    return carStateAt(timeline, 1)?.d;
+  };
+  const d = metres(0, 200);
+  const close = (value: number | undefined) =>
+    assert.ok(value !== undefined && Math.abs(value - 50) < 0.5, String(value));
+  close(second([[frameLap(2, 1000, d)]]));
+  // Online the timer repeats a value, then moves two frames at once.
+  close(second([[frameLap(2, 1000, d, (i) => (i & ~1) * FRAME_MS)]]));
+  // The game puts another car's timer right, 5 s at once.
+  close(
+    second([
+      [frameLap(2, 1000, d, (i) => i * FRAME_MS + (i < 100 ? 0 : 5000))],
+    ]),
+  );
+  // Waiting for the lights, the timer stands at 0.
+  close(
+    second([[frameLap(1, 1000, d, (i) => Math.max(0, i - 100) * FRAME_MS)]]),
+  );
+});
+
+test("a car that stops and reverses keeps its place", () => {
+  const [timeline] = frameTimelines(
+    [
+      [
+        frameLap(2, 1000, [
+          ...metres(0, 100),
+          ...new Array<number>(100).fill(99),
+          ...metres(0, 50).map((m) => 99 - m),
+        ]),
+      ],
+    ],
+    1150,
+  );
+  assert.ok(timeline);
+  assert.equal(carStateAt(timeline, 0)?.d, 99);
+  const reversing = carStateAt(timeline, (80 * FRAME_MS) / 1000);
+  assert.ok(reversing && Math.abs(reversing.d - 69) < 1e-6);
+});
+
+test("what a flashback undid is cut out of the run-up", () => {
+  // Undone from frame 1100 until the flashback at 1699; driving goes on at 1700.
+  const car = [
+    frameLap(2, 1000, metres(0, 100)),
+    frameLap(3, 1700, metres(0, 100)),
+  ];
+  const [cut] = frameTimelines([car], 1720, [1699]);
+  assert.ok(cut);
+  // 20 frames after the flashback and 10 before it.
+  assert.equal(carStateAt(cut, (-30 * FRAME_MS) / 1000)?.lap, 2);
+  assert.ok(Math.abs(carStateAt(cut, (-30 * FRAME_MS) / 1000)!.d - 90) < 1e-6);
+  // Two flashbacks over one empty stretch cut it once.
+  const [twice] = frameTimelines([car], 1720, [1400, 1699]);
+  assert.deepEqual(twice?.t, cut.t);
+});
+
+test("a car is missing where it wasn't recorded, and after it retires", () => {
+  const [gappy, retired] = frameTimelines(
+    [
+      [frameLap(2, 1000, metres(0, 100)), frameLap(3, 1200, metres(200, 100))],
+      [frameLap(2, 1000, metres(0, 160))],
+    ],
+    1150,
+  );
+  assert.ok(gappy && retired);
+  assert.equal(carStateAt(gappy, 0), null);
+  // Both edges of the gap are samples.
+  assert.equal(carStateAt(gappy, gappy.t[99])?.d, 99);
+  assert.equal(carStateAt(gappy, gappy.t[100])?.d, 200);
+  assert.equal(carStateAt(retired, 0)?.d, 150);
+  assert.equal(carStateAt(retired, 1), null);
 });

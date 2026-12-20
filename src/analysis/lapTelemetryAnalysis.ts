@@ -376,7 +376,7 @@ export function valueAt(
 }
 
 /** Forward-fill NaNs; leading NaNs take the first finite value. */
-function fillGaps(values: Float64Array): void {
+export function fillGaps(values: Float64Array): void {
   let last = 0;
   for (const value of values) {
     if (Number.isFinite(value)) {
@@ -529,7 +529,7 @@ function lapClock(
 }
 
 /** Share of a lap's samples a channel needs a value on to count as recorded. Judgement. */
-const RECORDED_MIN_SHARE = 0.9;
+export const RECORDED_MIN_SHARE = 0.9;
 
 const SURFACE_CHANNELS = [
   "surface_type.fl",

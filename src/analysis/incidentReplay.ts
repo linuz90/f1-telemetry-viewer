@@ -1,5 +1,11 @@
 import type { RaceControlEvent, TelemetrySession } from "../types/telemetry";
-import { lowerBound, type PreparedLap } from "./lapTelemetryAnalysis";
+import type { LapTrace } from "../utils/lapRecording/types";
+import {
+  fillGaps,
+  lowerBound,
+  RECORDED_MIN_SHARE,
+  type PreparedLap,
+} from "./lapTelemetryAnalysis";
 import { driverRaceClock, raceIncident } from "./raceIncidents";
 
 /**
@@ -159,6 +165,11 @@ export interface CarTimeline {
   brake: Float64Array;
   steering: Float64Array;
   gear: Float64Array;
+  /**
+   * Samples further apart than this are a stretch nobody recorded. Unset in
+   * race time, where a gap can also be a car that stood still.
+   */
+  maxGapS?: number;
 }
 
 export interface TimedLap {
@@ -214,6 +225,143 @@ export function buildCarTimeline(
   };
 }
 
+/** A recorded lap as it is: `prepareLap` drops samples of a car that stops or reverses. */
+export interface RawLap {
+  lapNumber: number;
+  trace: LapTrace;
+}
+
+/** Longest gap between samples a car is drawn through. Judgement. */
+const MAX_FRAME_GAP_S = 0.25;
+/** A step over more frames than this is a gap, so it says nothing about how long a frame takes. */
+const MAX_STEP_FRAMES = 10;
+/** No frame takes this long: the game corrected the lap timer. */
+const MAX_FRAME_MS = 100;
+/** The frames around the incident that frame length is measured on, about the replay's own window. */
+const FRAMES_BEFORE = 900;
+const FRAMES_AFTER = 600;
+
+/**
+ * How long one game frame lasted around the incident, from the cars' lap
+ * timers. Measured from one timer change to the next: online the timer often
+ * repeats a value and then moves two frames at once, and on the grid it
+ * stands at 0.
+ */
+function msPerFrame(
+  laps: readonly RawLap[],
+  eventFrame: number,
+): number | undefined {
+  let ms = 0;
+  let count = 0;
+  for (const { trace } of laps) {
+    const { frame_id: frames, lap_time_ms: timer } = trace;
+    if (!frames || !timer) continue;
+    let last = lowerBound(frames, eventFrame - FRAMES_BEFORE);
+    const end = lowerBound(frames, eventFrame + FRAMES_AFTER);
+    for (let i = last + 1; i < end; i += 1) {
+      const stepMs = timer[i] - timer[last];
+      if (stepMs === 0) continue;
+      const step = frames[i] - frames[last];
+      last = i;
+      if (step > MAX_STEP_FRAMES) continue;
+      if (!(stepMs > 0 && stepMs <= step * MAX_FRAME_MS)) continue;
+      ms += stepMs;
+      count += step;
+    }
+  }
+  return count > 0 ? ms / count : undefined;
+}
+
+/**
+ * Each car's timeline from the game's frame numbers, in seconds from the
+ * incident's frame. Two samples with the same number are the same instant,
+ * so nothing is estimated between cars, and a car may stand still or
+ * reverse. A flashback drops what it undid while the numbers count on; that
+ * empty stretch is cut out.
+ */
+export function buildFrameTimelines(
+  cars: readonly (readonly RawLap[])[],
+  incident: {
+    eventFrame: number;
+    /** Frames of the save's `FLASHBACK` messages. */
+    flashbackFrames: readonly number[];
+    trackLengthM: number;
+  },
+): (CarTimeline | null)[] {
+  const { eventFrame, flashbackFrames, trackLengthM } = incident;
+  const allLaps = cars.flat();
+  const frameMs = msPerFrame(allLaps, eventFrame);
+  if (frameMs === undefined) return cars.map(() => null);
+
+  // The last frame kept before each flashback and the first one after it,
+  // over every car. Two flashbacks can share one empty stretch.
+  const cuts = new Map<number, number>();
+  for (const flashback of flashbackFrames) {
+    let before = Number.NEGATIVE_INFINITY;
+    let after = Number.POSITIVE_INFINITY;
+    for (const { trace } of allLaps) {
+      const frames = trace.frame_id;
+      if (!frames) continue;
+      const next = lowerBound(frames, flashback + 1);
+      if (next > 0) before = Math.max(before, frames[next - 1]);
+      if (next < frames.length) after = Math.min(after, frames[next]);
+    }
+    if (Number.isFinite(after - before)) cuts.set(before, after);
+  }
+  const played = (frame: number) => {
+    let count = frame;
+    for (const [before, after] of cuts)
+      if (frame > before) count -= Math.min(frame, after) - before - 1;
+    return count;
+  };
+  const eventAt = played(eventFrame);
+
+  return cars.map((laps) => {
+    const samples: { lapNumber: number; trace: LapTrace; index: number }[] = [];
+    for (const { lapNumber, trace } of [...laps].sort(
+      (a, b) => a.lapNumber - b.lapNumber,
+    )) {
+      const count = trace.frame_id?.length ?? 0;
+      for (let index = 0; index < count; index += 1)
+        if (Number.isFinite(trace.lap_distance?.[index]))
+          samples.push({ lapNumber, trace, index });
+    }
+    if (samples.length < 2) return null;
+    const raw = (name: string) =>
+      Float64Array.from(
+        samples,
+        ({ trace, index }) => trace[name]?.[index] ?? Number.NaN,
+      );
+    const channel = (name: string) => {
+      const values = raw(name);
+      fillGaps(values);
+      return values;
+    };
+    const recorded = (name: string) =>
+      raw(name).filter(Number.isFinite).length >=
+      samples.length * RECORDED_MIN_SHARE;
+    const hasPosition =
+      recorded("motion.position.x") && recorded("motion.position.z");
+    return {
+      trackLengthM,
+      maxGapS: MAX_FRAME_GAP_S,
+      t: raw("frame_id").map(
+        (frame) => ((played(frame) - eventAt) * frameMs) / 1000,
+      ),
+      lap: Int16Array.from(samples, ({ lapNumber }) => lapNumber),
+      d: raw("lap_distance"),
+      x: hasPosition ? channel("motion.position.x") : undefined,
+      z: hasPosition ? channel("motion.position.z") : undefined,
+      yaw: recorded("motion.yaw") ? channel("motion.yaw") : undefined,
+      speed: channel("speed"),
+      throttle: channel("throttle"),
+      brake: channel("brake"),
+      steering: channel("steering"),
+      gear: channel("gear"),
+    };
+  });
+}
+
 export interface CarState {
   lap: number;
   d: number;
@@ -227,7 +375,7 @@ export interface CarState {
   gear: number;
 }
 
-/** Where a car was at a race time; null outside what was recorded. */
+/** Where a car was at a race time; null where it was not recorded. */
 export function carStateAt(
   timeline: CarTimeline,
   atS: number,
@@ -237,6 +385,11 @@ export function carStateAt(
   if (atS < t[0] || atS > t[n - 1]) return null;
   const j = Math.max(1, lowerBound(t, atS));
   const i = j - 1;
+  if (
+    atS < t[j] &&
+    t[j] - t[i] > (timeline.maxGapS ?? Number.POSITIVE_INFINITY)
+  )
+    return null;
   const w = t[j] === t[i] ? 0 : (atS - t[i]) / (t[j] - t[i]);
   const mix = (values: Float64Array) => values[i] + (values[j] - values[i]) * w;
   // Across the line distance runs on past the lap's end into the next lap.
