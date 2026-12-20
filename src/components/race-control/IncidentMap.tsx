@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
 import type { TrackMapGeometry } from "../../analysis/trackMap";
 import { cn } from "../../utils/cn";
+import { useElementWidth } from "../charts/useElementWidth";
 import {
   carPath,
   carSize,
@@ -80,21 +80,6 @@ function placeLabels(cars: readonly MapCar[], pxPerM: number) {
   return placed;
 }
 
-function useElementWidth<T extends Element>() {
-  const ref = useRef<T>(null);
-  const [width, setWidth] = useState(0);
-  useEffect(() => {
-    const element = ref.current;
-    if (!element) return;
-    const observer = new ResizeObserver(([entry]) =>
-      setWidth(entry.contentRect.width),
-    );
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
-  return [ref, width] as const;
-}
-
 /**
  * The road around an incident, following the involved cars, with every car
  * near them at the replay head. Cars are drawn to scale, as Lap telemetry's
@@ -115,7 +100,7 @@ export function IncidentMap({
   recording: { formula?: string; gameYear?: number };
   className?: string;
 }) {
-  const [ref, widthPx] = useElementWidth<SVGSVGElement>();
+  const [ref, widthPx] = useElementWidth<SVGSVGElement>(0, 0);
   const viewWidthM =
     widthPx > 0
       ? Math.min(

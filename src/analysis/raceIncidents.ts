@@ -69,12 +69,16 @@ function incidentMomentS(
   if (!(trackLengthM > 0)) return undefined;
   const fraction = Math.min(1, Math.max(0, distanceM / trackLengthM));
   const drivers = session["classification-data"] ?? [];
-  for (const lap of laps) {
-    const history = timedLaps(
-      drivers.find((driver) => driver.index === lap.driverIndex),
-    );
-    const atMs = passMs(history, lap.lapNumber, fraction, true);
-    if (atMs !== undefined) return atMs / 1000;
+  const histories = laps.map((lap) =>
+    timedLaps(drivers.find((driver) => driver.index === lap.driverIndex)),
+  );
+  // A completed lap first: a borrowed time (a car that stopped on its lap)
+  // can be far out.
+  for (const borrow of [false, true]) {
+    for (const [i, lap] of laps.entries()) {
+      const atMs = passMs(histories[i], lap.lapNumber, fraction, borrow);
+      if (atMs !== undefined) return atMs / 1000;
+    }
   }
   return undefined;
 }

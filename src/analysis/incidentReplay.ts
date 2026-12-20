@@ -1,5 +1,6 @@
 import type { RaceControlEvent, TelemetrySession } from "../types/telemetry";
-import { lowerBound, type PreparedLap } from "./lapTelemetryAnalysis";
+import type { LapTrace } from "../utils/lapRecording/types";
+import { lowerBound, valueAt, type PreparedLap } from "./lapTelemetryAnalysis";
 import { driverRaceClock, raceIncident } from "./raceIncidents";
 
 /**
@@ -16,17 +17,18 @@ export const REPLAY_BEFORE_S = 10;
 export const REPLAY_AFTER_S = 5;
 /** Cars within this lap distance of the spot at the moment join the replay. */
 const NEARBY_M = 250;
-/** Beyond the two involved cars; the closest win. */
+/** Beyond the two involved cars, the closest: each car costs a lap trace or two to load. */
 const MAX_NEARBY_CARS = 4;
-/** Laps are picked this much wider than the window, for the moment's estimate to move. */
-const PLAN_MARGIN_S = 3;
-/** The first car's own passage of the spot replaces the estimate within this. */
-const MOMENT_SEARCH_S = 20;
+/**
+ * How far the first car's own passage of the spot may move the lap
+ * history's estimate of the moment (pit laps put it seconds out), and so how
+ * much wider than the window laps are loaded.
+ */
+const MOMENT_SLACK_S = 8;
 
 export interface ReplayCarPlan {
   driverIndex: number;
   name: string;
-  team?: string;
   isPlayer: boolean;
   /** Named in the race-control message. */
   involved: boolean;
@@ -38,7 +40,6 @@ export interface ReplayPlan {
   /** Race time of the message, seconds from the start (an estimate until refined). */
   momentS: number;
   distanceM: number;
-  trackLengthM: number;
   /** The involved cars first, the focused driver leading. */
   cars: ReplayCarPlan[];
 }
@@ -59,8 +60,8 @@ export function planIncidentReplay(
   if (!incident || incident.momentS === undefined || !(trackLengthM > 0))
     return null;
   const { momentS, distanceM } = incident;
-  const from = momentS - REPLAY_BEFORE_S - PLAN_MARGIN_S;
-  const to = momentS + REPLAY_AFTER_S + PLAN_MARGIN_S;
+  const from = momentS - REPLAY_BEFORE_S - MOMENT_SLACK_S;
+  const to = momentS + REPLAY_AFTER_S + MOMENT_SLACK_S;
   const drivers = session["classification-data"] ?? [];
 
   const lapsInWindow = (driverIndex: number) => {
@@ -82,7 +83,6 @@ export function planIncidentReplay(
     return {
       driverIndex,
       name: driver?.["driver-name"] ?? `Car ${driverIndex}`,
-      team: driver?.team,
       isPlayer: !!driver?.["is-player"],
       involved,
       laps: lapsInWindow(driverIndex),
@@ -109,7 +109,6 @@ export function planIncidentReplay(
   return {
     momentS,
     distanceM,
-    trackLengthM,
     cars: [...involved.map((index) => carPlan(index, true)), ...nearby],
   };
 }
@@ -277,20 +276,48 @@ export function passageNear(
   distanceM: number,
   estimateS: number,
 ): number | undefined {
-  const { t, d, lap } = timeline;
+  const { t, d, lap, trackLengthM } = timeline;
   let best: number | undefined;
   for (let i = 1; i < t.length; i += 1) {
-    if (lap[i] !== lap[i - 1]) continue;
-    if (!(d[i - 1] <= distanceM && distanceM <= d[i])) continue;
-    const w =
-      d[i] === d[i - 1] ? 0 : (distanceM - d[i - 1]) / (d[i] - d[i - 1]);
+    // Across the line, distance runs on past the lap's end as in `carStateAt`.
+    const crossing = lap[i] === lap[i - 1] + 1;
+    if (lap[i] !== lap[i - 1] && !crossing) continue;
+    const end = crossing ? d[i] + trackLengthM : d[i];
+    const target =
+      crossing && distanceM < d[i - 1] ? distanceM + trackLengthM : distanceM;
+    if (!(d[i - 1] <= target && target <= end)) continue;
+    const w = end === d[i - 1] ? 0 : (target - d[i - 1]) / (end - d[i - 1]);
     const at = t[i - 1] + (t[i] - t[i - 1]) * w;
     if (
-      Math.abs(at - estimateS) <= MOMENT_SEARCH_S &&
+      Math.abs(at - estimateS) <= MOMENT_SLACK_S &&
       (best === undefined ||
         Math.abs(at - estimateS) < Math.abs(best - estimateS))
     )
       best = at;
   }
   return best;
+}
+
+/**
+ * A lap without an official time (a crash or the save's end cut it short)
+ * keeps its recorded clock: `prepareLap()` stretches a lap's clock to reach
+ * its lap time at the line, which such a lap never got to.
+ */
+export function withRecordedClock(
+  lap: PreparedLap,
+  trace: LapTrace,
+): PreparedLap {
+  const distance = trace.lap_distance;
+  const clock = trace.lap_time_ms;
+  if (!distance || !clock) return lap;
+  const ds: number[] = [];
+  const ts: number[] = [];
+  for (let i = 0; i < distance.length; i += 1) {
+    if (!(distance[i] > (ds.at(-1) ?? Number.NEGATIVE_INFINITY))) continue;
+    if (!Number.isFinite(clock[i])) continue;
+    ds.push(distance[i]);
+    ts.push(clock[i] / 1000);
+  }
+  if (ds.length < 2) return lap;
+  return { ...lap, t: Float64Array.from(lap.d, (d) => valueAt(ds, ts, d)) };
 }

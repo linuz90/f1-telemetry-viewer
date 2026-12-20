@@ -146,7 +146,6 @@ export function IncidentReplay({
         </div>
       ) : replay.status === "ready" ? (
         <ReplayBody
-          key={event.id}
           replay={replay}
           geometry={geometry ?? null}
           recording={recording}

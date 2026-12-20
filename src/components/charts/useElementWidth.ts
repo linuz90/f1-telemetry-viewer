@@ -3,10 +3,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 /** Live content width of an element, so SVG charts draw at real pixels.
  *  `min` keeps a chart's scales sane while it lays out; a measure for
  *  fitting labels passes 0 to get the true width. */
-export function useElementWidth<T extends HTMLElement>(
-  fallback = 720,
-  min = 240,
-) {
+export function useElementWidth<T extends Element>(fallback = 720, min = 240) {
   const ref = useRef<T>(null);
   const [width, setWidth] = useState(fallback);
   useLayoutEffect(() => {

@@ -146,6 +146,26 @@ test("a car whose own history was cut short is left out, not guessed", () => {
   }
 });
 
+test("the moment comes from a completed lap before a borrowed one", () => {
+  // Car 6 stops on lap 3, so its lap time there is only borrowed; car 7
+  // finished lap 3 and passed 2800 m at 211 + 0.7 × 72 = 261.4 s.
+  const race = {
+    "session-info": { "track-length": TRACK_LENGTH_M },
+    "classification-data": [
+      driver(6, [80_000, 130_000]),
+      driver(7, [81_000, 130_000, 72_000]),
+    ],
+  } as unknown as TelemetrySession;
+  const incident = raceIncident(
+    race,
+    event({ "involved-drivers": [6, 7], "lap-distance": 2800 }),
+  );
+  assert.ok(
+    incident?.momentS !== undefined &&
+      Math.abs(incident.momentS - 261.4) < 0.01,
+  );
+});
+
 test("a car that never finished the lap does not pin the other car", () => {
   // A safety-car lap 2, then car 6 stops on lap 3 while car 7 finishes it.
   const race = {

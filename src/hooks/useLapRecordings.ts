@@ -122,12 +122,13 @@ export function useLapTraces(refs: readonly LapRef[]): LapTraceState[] {
 }
 
 /**
- * The manifest of a session's recording with complete laps. `sessionSlugs`
- * takes a session's saves (`sessionSaveSlugs()`), since dedupe can leave its
- * recording on a hidden one.
+ * The manifest of a session's recording with complete laps, or with any
+ * recorded lap (`anyLaps`). `sessionSlugs` takes a session's saves
+ * (`sessionSaveSlugs()`), since dedupe can leave its recording on a hidden one.
  */
 export function useSessionRecordingManifest(
   sessionSlugs: readonly string[],
+  { anyLaps = false }: { anyLaps?: boolean } = {},
 ): LapRecordingManifest | undefined {
   const { mode, lapRecordingStore } = useTelemetry();
   const { recordings } = useLapRecordingList();
@@ -135,7 +136,7 @@ export function useSessionRecordingManifest(
     (entry) =>
       !!entry.sessionSlug &&
       sessionSlugs.includes(entry.sessionSlug) &&
-      entry.completeLapCount > 0,
+      (anyLaps || entry.completeLapCount > 0),
   );
   const { data: manifest } = useQuery({
     ...lapRecordingManifestQueryOptions(

@@ -5,6 +5,7 @@ import {
   carStateAt,
   passageNear,
   planIncidentReplay,
+  withRecordedClock,
 } from "../src/analysis/incidentReplay";
 import type { PreparedLap } from "../src/analysis/lapTelemetryAnalysis";
 import type {
@@ -133,4 +134,27 @@ test("the moment comes from the car's own passage of the spot", () => {
   // 3100 m is 48.05 s into a 62 s lap.
   const at = passageNear(timeline, 3100, 109);
   assert.ok(at !== undefined && Math.abs(at - (62 + 48.05)) < 0.01);
+});
+
+test("a spot right at the line is found across the two laps", () => {
+  const timeline = buildCarTimeline([
+    { lapNumber: 2, startS: 62, lap: steadyLap(2, 62) },
+    { lapNumber: 3, startS: 124, lap: steadyLap(3, 62) },
+  ]);
+  assert.ok(timeline);
+  const at = passageNear(timeline, 0, 123);
+  assert.ok(at !== undefined && Math.abs(at - 124) < 0.01);
+});
+
+test("a lap cut short keeps its recorded clock, not one stretched to the line", () => {
+  // Recorded to 2000 m at 50 m/s, so 40 s; prepareLap pins the clock to the
+  // line, squeezing those 2000 m into 20 s of a 40 s "lap".
+  const squeezed = steadyLap(5, 40);
+  const half = squeezed.d.findIndex((d) => d >= 2000);
+  const trace = {
+    lap_distance: Float32Array.from({ length: 201 }, (_, i) => i * 10),
+    lap_time_ms: Float32Array.from({ length: 201 }, (_, i) => i * 200),
+  };
+  const lap = withRecordedClock(squeezed, trace);
+  assert.ok(Math.abs(lap.t[half] - 40) < 0.01);
 });

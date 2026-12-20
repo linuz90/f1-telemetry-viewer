@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import {
   buildCarTimeline,
+  withRecordedClock,
   passageNear,
   planIncidentReplay,
   REPLAY_AFTER_S,
@@ -56,7 +57,8 @@ export function useIncidentReplay(
   focusedDriverIndex: number | undefined,
 ): IncidentReplayState {
   const ownSave = useMemo(() => [sessionSlug], [sessionSlug]);
-  const manifest = useSessionRecordingManifest(ownSave);
+  // Partial laps count: a car that crashed out has only part of its last lap.
+  const manifest = useSessionRecordingManifest(ownSave, { anyLaps: true });
   const plan = useMemo(() => {
     if (!event || !manifest) return null;
     return planIncidentReplay(session, event, focusedDriverIndex, (index) =>
@@ -102,24 +104,28 @@ export function useIncidentReplay(
         const startS = clock.lapStartS(lapNumber);
         if (!trace || !lap || startS === undefined) continue;
         try {
+          const prepared = prepareLap(
+            trace,
+            {
+              key: `${car.driverIndex}~${lapNumber}`,
+              driverName: car.name,
+              isPlayer: car.isPlayer,
+              sessionType: manifest.type,
+              lapNumber,
+              standingStart: isStandingStart(lap, manifest.type),
+              lapTimeMs: lap.lapTime ?? lastClockMs(trace),
+              sectorEndsMs: lap.sectorEndsMs,
+            },
+            manifest.trackLengthM,
+            manifest.sectorStartsM,
+          );
           timed.push({
             lapNumber,
             startS,
-            lap: prepareLap(
-              trace,
-              {
-                key: `${car.driverIndex}~${lapNumber}`,
-                driverName: car.name,
-                isPlayer: car.isPlayer,
-                sessionType: manifest.type,
-                lapNumber,
-                standingStart: isStandingStart(lap, manifest.type),
-                lapTimeMs: lap.lapTime ?? lastClockMs(trace),
-                sectorEndsMs: lap.sectorEndsMs,
-              },
-              manifest.trackLengthM,
-              manifest.sectorStartsM,
-            ),
+            lap:
+              lap.lapTime === null
+                ? withRecordedClock(prepared, trace)
+                : prepared,
           });
         } catch {
           // Too few samples to place the car: it sits this lap out.
@@ -127,7 +133,10 @@ export function useIncidentReplay(
       }
       return { ...car, timeline: buildCarTimeline(timed) };
     });
-    const first = cars[0]?.timeline;
+    // The message's distance is its first car's, whoever the page focuses.
+    const first = cars.find(
+      (car) => car.driverIndex === event["involved-drivers"][0],
+    )?.timeline;
     const momentS =
       (first && passageNear(first, plan.distanceM, plan.momentS)) ??
       plan.momentS;
@@ -153,7 +162,8 @@ export function useCanReplayIncident(
   sessionSlug: string,
 ): ((event: RaceControlEvent) => boolean) | undefined {
   const ownSave = useMemo(() => [sessionSlug], [sessionSlug]);
-  const manifest = useSessionRecordingManifest(ownSave);
+  // Partial laps count: a car that crashed out has only part of its last lap.
+  const manifest = useSessionRecordingManifest(ownSave, { anyLaps: true });
   return useMemo(() => {
     if (!manifest) return undefined;
     const recorded = new Set(
