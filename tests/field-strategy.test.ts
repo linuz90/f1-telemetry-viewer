@@ -246,6 +246,12 @@ test("a stop right before retiring still counts", () => {
         "penalties-time": 0,
         "num-laps": 18,
       },
+      // Exactly the 18 laps run, so the lap-18 stop is the last lap.
+      "session-history": {
+        "num-laps": 18,
+        "lap-history-data": Array.from({ length: 18 }, () => lap()),
+        "tyre-stints-history-data": [],
+      },
     } as Partial<DriverData>,
   );
   const result = buildDriverRace(race([retired]), retired);

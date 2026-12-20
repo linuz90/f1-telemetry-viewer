@@ -146,7 +146,13 @@ export function buildSafetyCarBands(driver: DriverData): LapChartBand[] {
   const bands: LapChartBand[] = [];
   for (const info of driver["per-lap-info"] ?? []) {
     const status = info["max-safety-car-status"] ?? "NO_SAFETY_CAR";
-    if (status === "NO_SAFETY_CAR" || info["lap-number"] < 1) continue;
+    // The formation lap is not a safety car, though the game reports it here.
+    if (
+      status === "NO_SAFETY_CAR" ||
+      status === "FORMATION_LAP" ||
+      info["lap-number"] < 1
+    )
+      continue;
     const label = status === "VIRTUAL_SAFETY_CAR" ? "VSC" : "SC";
     const last = bands[bands.length - 1];
     if (last && last.label === label && last.to === info["lap-number"] - 1) {

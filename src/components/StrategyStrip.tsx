@@ -79,7 +79,7 @@ export function StrategyStrip({
   /** "DNF" after a bar that stops short. */
   endLabel?: string;
 }) {
-  const [ref, width] = useElementWidth<HTMLDivElement>(320);
+  const [ref, width] = useElementWidth<HTMLDivElement>(320, 0);
   const total = Math.max(laps, race.lastLap, 1);
   const hitLaps = [...new Set(race.hits.map((h) => h.lap))];
   const lastTo = race.stints.at(-1)?.to ?? 0;

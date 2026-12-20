@@ -16,6 +16,7 @@ import {
   driverBestLapTimeMs,
   isRestrictedTelemetry,
   sessionDriverBestLapTimeMs,
+  withStintFallback,
 } from "../utils/stats/drivers";
 import {
   getPitLapNumbers,
@@ -201,7 +202,10 @@ export function buildRaceDriverStats(
   speedAnalysis: SessionSpeedAnalysis = buildSessionSpeedAnalysis(session),
   compound: string | null = null,
 ): Map<number, RaceDriverStats> {
-  const drivers = session["classification-data"];
+  // The same stops as the strip and the lap chart, older saves included.
+  const drivers = session["classification-data"].map((driver) =>
+    withStintFallback(session, driver),
+  );
   const paceEstimates = new Map(
     drivers.map((driver) => [
       driver.index,
