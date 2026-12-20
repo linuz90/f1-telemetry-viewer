@@ -1,21 +1,30 @@
-import { useState, useMemo, type KeyboardEvent } from "react";
+import { useState, useMemo, type KeyboardEvent, type ReactNode } from "react";
 import {
   buildFallbackRaceRows,
-  buildPenaltiesByDriver,
   buildRaceDriverStats,
   buildRaceResultHighlights,
+  formatFallbackRaceGap,
   formatRaceGap,
-  formatRaceStrategy,
   listRacePaceCompounds,
-  raceDriverStatsForEntry,
+  penaltiesForDriver,
   resolveRaceResultDriverIndex,
   sortRaceStintHistoryRows,
   type RaceResultSortKey,
   type SortDirection,
   type RaceDriverStats,
 } from "../analysis/resultsAnalysis";
+import {
+  buildDriverRace,
+  wearPerLapOn,
+  type DriverRace,
+} from "../analysis/fieldStrategy";
+import type { LapChartBand } from "../analysis/lapChartModel";
 import type { SessionSpeedAnalysis } from "../analysis/speedAnalysis";
-import type { RaceControlEvent, TelemetrySession } from "../types/telemetry";
+import type {
+  DriverData,
+  RaceControlEvent,
+  TelemetrySession,
+} from "../types/telemetry";
 import { getCompoundColor, getTeamColor, getTeamName } from "../utils/colors";
 import { msToLapTime } from "../utils/format";
 import {
@@ -38,18 +47,34 @@ import {
   tableRowFocusedClass,
 } from "./ui/table";
 import { formatPenaltySummary } from "../utils/raceControl";
+import { StrategyAxis, StrategyStrip } from "./StrategyStrip";
 
 interface RaceResultsTableProps {
   session: TelemetrySession;
   speedAnalysis?: SessionSpeedAnalysis;
+  /** The driver the page is about: their row is highlighted. */
   focusedDriverIndex: number;
   raceControlEvents?: RaceControlEvent[];
-  /** Row click: open that driver's panel. */
-  onDriverSelect?: (name: string) => void;
-  selectedDriverName?: string | null;
+  /** Safety-car laps, washed behind every strategy strip. */
+  bands?: readonly LapChartBand[];
+  /** Row click: open that driver's drawer. */
+  onDriverSelect?: (driver: DriverData) => void;
+  selectedDriverIndex?: number;
 }
 
-const HIGH_VALUE_FIRST_SORT_KEYS = new Set<RaceResultSortKey>([
+type ResultsView = "strategy" | "pace" | "speed";
+
+const VIEW_OPTIONS = [
+  { value: "strategy" as const, label: "Strategy" },
+  { value: "pace" as const, label: "Pace" },
+  { value: "speed" as const, label: "Speed & ERS", mobileLabel: "Speed" },
+];
+
+/** Wear a lap sorts here rather than in `sortRaceStintHistoryRows()`: it
+ *  reads each driver's stints, which only this table builds. */
+type SortKey = RaceResultSortKey | "wear";
+
+const HIGH_VALUE_FIRST_SORT_KEYS = new Set<SortKey>([
   "sessionPeak",
   "speedTrap",
   "ers",
@@ -57,14 +82,29 @@ const HIGH_VALUE_FIRST_SORT_KEYS = new Set<RaceResultSortKey>([
   "ersHarvestPct",
 ]);
 
+const ALL_COMPOUNDS = "all";
+
+/** One classification row, from the exporter's v2 results or, for older
+ *  saves, from each driver's final classification. */
+interface ResultRow {
+  key: string;
+  position: number;
+  name: string;
+  team: string;
+  grid: number;
+  gap: string;
+  status: string;
+  driver?: DriverData;
+}
+
 function SortIcon({
   column,
   sortKey,
   sortDir,
   side = "right",
 }: {
-  column: RaceResultSortKey;
-  sortKey: RaceResultSortKey;
+  column: SortKey;
+  sortKey: SortKey;
   sortDir: SortDirection;
   side?: "left" | "right";
 }) {
@@ -85,8 +125,6 @@ function SortIcon({
     <ChevronUp className={cn("inline w-3 h-3", margin, "text-active")} />
   );
 }
-
-const ALL_COMPOUNDS = "all";
 
 function racePaceEvidenceLabel(
   stats: RaceDriverStats | undefined,
@@ -141,29 +179,33 @@ function SessionPeakValue({
   );
 }
 
+function shortStatus(status: string): string | undefined {
+  if (/DISQUALIFIED|DSQ/i.test(status)) return "DSQ";
+  if (/RETIRED|DID_NOT_FINISH|DNF/i.test(status)) return "DNF";
+  return undefined;
+}
+
 /**
- * Final classification table for race sessions.
- * Uses tyre-stint-history-v2 when available, falls back to classification-data.
+ * The race's classification. Strategy (the default) draws every driver's
+ * stints on one lap axis, so pit laps read straight down the column; Pace
+ * and Speed & ERS swap the right-hand columns.
  */
 export function RaceResultsTable({
   session,
   speedAnalysis,
   focusedDriverIndex,
   raceControlEvents = [],
+  bands = [],
   onDriverSelect,
-  selectedDriverName,
+  selectedDriverIndex,
 }: RaceResultsTableProps) {
-  // Speed and ERS answer a different question than the result, so they stay
-  // one switch away instead of widening every row.
-  const [showSpeed, setShowSpeed] = useState(false);
-  const [sortKey, setSortKey] = useState<RaceResultSortKey>("pos");
+  const [view, setView] = useState<ResultsView>("strategy");
+  const [sortKey, setSortKey] = useState<SortKey>("pos");
+  const tableSortKey: RaceResultSortKey = sortKey === "wear" ? "pos" : sortKey;
   const [sortDir, setSortDir] = useState<SortDirection>("asc");
   const [compoundChoice, setCompoundChoice] = useState<string>(ALL_COMPOUNDS);
   const stintHistory = session["tyre-stint-history-v2"];
   const drivers = session["classification-data"];
-
-  const focusedDriver = drivers.find((d) => d.index === focusedDriverIndex);
-  const focusedName = focusedDriver?.["driver-name"];
 
   // Mixed strategies make whole-race pace compare different tyres; picking a
   // compound recomputes Best Lap and Race Pace on that compound's laps only.
@@ -189,23 +231,79 @@ export function RaceResultsTable({
     () => buildRaceDriverStats(session, speedAnalysis, compound),
     [session, speedAnalysis, compound],
   );
-  const penaltiesByDriver = useMemo(
-    () => buildPenaltiesByDriver(raceControlEvents),
-    [raceControlEvents],
+  const races = useMemo(
+    () =>
+      new Map<number, DriverRace>(
+        drivers.map((d) => [d.index, buildDriverRace(session, d)]),
+      ),
+    [session, drivers],
   );
 
-  const sortedStintHistory = useMemo(() => {
-    if (!stintHistory?.length) return [];
-    return sortRaceStintHistoryRows({
-      entries: stintHistory,
-      sortKey,
-      sortDir,
+  const rows = useMemo<ResultRow[]>(() => {
+    if (stintHistory?.length) {
+      return sortRaceStintHistoryRows({
+        entries: stintHistory,
+        sortKey: tableSortKey,
+        sortDir,
+        drivers,
+        driverStats,
+      }).map((entry) => {
+        const index = resolveRaceResultDriverIndex(entry, drivers);
+        return {
+          key: index != null ? String(index) : `${entry.name}-${entry.team}`,
+          position: entry.position,
+          name: entry.name,
+          team: entry.team,
+          grid: entry["grid-position"],
+          gap: formatRaceGap(entry),
+          status: entry["result-status"] ?? "",
+          driver: drivers.find((d) => d.index === index),
+        };
+      });
+    }
+    const leader = drivers.find(
+      (d) => d["final-classification"]?.position === 1,
+    );
+    return buildFallbackRaceRows({
       drivers,
+      sortKey: tableSortKey,
+      sortDir,
       driverStats,
-    });
-  }, [driverStats, drivers, sortDir, sortKey, stintHistory]);
+    }).map((d) => ({
+      key: String(d.index),
+      position: d["final-classification"]!.position,
+      name: d["driver-name"],
+      team: d.team,
+      grid: d["final-classification"]!["grid-position"],
+      gap: formatFallbackRaceGap(d, leader),
+      status: d["final-classification"]!["result-status"] ?? "",
+      driver: d,
+    }));
+  }, [stintHistory, tableSortKey, sortDir, drivers, driverStats]);
 
-  function toggleSort(key: RaceResultSortKey) {
+  // Lowest wear first; drivers without a figure stay last either way.
+  const wearOf = (row: ResultRow) => {
+    const race = row.driver ? races.get(row.driver.index) : undefined;
+    return race ? wearPerLapOn(race, compound) : null;
+  };
+  const shownRows =
+    sortKey === "wear"
+      ? [...rows].sort((a, b) => {
+          const wa = wearOf(a);
+          const wb = wearOf(b);
+          if (wa == null || wb == null)
+            return wa == null && wb == null ? 0 : wa == null ? 1 : -1;
+          return sortDir === "asc" ? wa - wb : wb - wa;
+        })
+      : rows;
+
+  const laps = Math.max(
+    session["session-info"]["total-laps"] ?? 0,
+    ...[...races.values()].map((r) => r.lastLap),
+    1,
+  );
+
+  function toggleSort(key: SortKey) {
     if (sortKey === key) {
       if (sortDir === "asc") {
         setSortDir("desc");
@@ -220,7 +318,16 @@ export function RaceResultsTable({
     }
   }
 
-  function sortableHeaderProps(key: RaceResultSortKey) {
+  function changeView(next: ResultsView) {
+    setView(next);
+    // A sort on a column the new view hides would order rows by nothing visible.
+    if (sortKey !== "pos" && sortKey !== "gap") {
+      setSortKey("pos");
+      setSortDir("asc");
+    }
+  }
+
+  function sortableHeaderProps(key: SortKey) {
     const highValueFirst = HIGH_VALUE_FIRST_SORT_KEYS.has(key);
     const visuallyAscending = highValueFirst
       ? sortDir === "desc"
@@ -246,338 +353,360 @@ export function RaceResultsTable({
   const thClass = (align: "left" | "right" = "left") =>
     tableHeadCellClass({ align, sortable: true });
   const highlights = buildRaceResultHighlights(driverStats);
+  const sortable = !!stintHistory?.length;
+  // On a phone the strategy view keeps Pos, Driver and the strips on screen;
+  // grid and gap are one switch away in Pace.
+  const phoneHidden = view === "strategy" ? "max-sm:hidden" : undefined;
 
-  // Use tyre-stint-history-v2 if available (has clean per-driver race results)
-  if (stintHistory?.length) {
-    return (
-      <div>
-        <SectionHeader
-          size="sm"
-          title="Results"
-          hint={
-            onDriverSelect
-              ? "Click a driver for your history with them"
-              : undefined
-          }
-          action={
-            <div className="flex flex-wrap items-center gap-2">
-              {raceCompounds.length > 1 && (
-                <SegmentedControl
-                  ariaLabel="Pace compound"
-                  options={compoundOptions}
-                  value={compound ?? ALL_COMPOUNDS}
-                  onChange={setCompoundChoice}
-                  size="sm"
-                />
-              )}
-              <button
-                type="button"
-                aria-pressed={showSpeed}
-                onClick={() => setShowSpeed((v) => !v)}
-                className={cn(
-                  "rounded-lg px-2.5 py-1 text-xs ring-1 transition-colors",
-                  showSpeed
-                    ? "bg-tone-800 text-tone-50 ring-tone-700"
-                    : "text-tone-400 ring-tone-800 hover:text-tone-100",
-                )}
-              >
-                Speed &amp; ERS
-              </button>
-            </div>
-          }
+  const sortHeader = (
+    key: SortKey,
+    label: ReactNode,
+    tooltip?: string,
+    className?: string,
+  ) => {
+    const content = (
+      <span>
+        <SortIcon
+          column={key}
+          sortKey={sortKey}
+          sortDir={sortDir}
+          side="left"
         />
-        <ScrollArea axis="x">
-          <table className={tableClassDense}>
-            <thead className={tableHeadClass}>
-              <tr>
-                <th className={thClass()} {...sortableHeaderProps("pos")}>
-                  Pos
-                  <SortIcon column="pos" sortKey={sortKey} sortDir={sortDir} />
-                </th>
-                <th className={tableHeadCellClass()}>Driver</th>
-                <th className={tableHeadCellClass({ align: "right" })}>Grid</th>
+        {label}
+      </span>
+    );
+    return (
+      <th
+        className={cn(thClass("right"), className)}
+        {...sortableHeaderProps(key)}
+      >
+        {tooltip ? <Tooltip text={tooltip}>{content}</Tooltip> : content}
+      </th>
+    );
+  };
+
+  return (
+    <div>
+      <SectionHeader
+        size="sm"
+        hint={
+          onDriverSelect
+            ? `Click a driver to see their race${
+                view === "strategy" && bands.length > 0
+                  ? ". Hatched laps ran under the safety car."
+                  : ""
+              }`
+            : undefined
+        }
+        action={
+          <div className="flex flex-wrap items-center gap-2">
+            {view === "pace" && raceCompounds.length > 1 && (
+              <SegmentedControl
+                ariaLabel="Pace compound"
+                options={compoundOptions}
+                value={compound ?? ALL_COMPOUNDS}
+                onChange={setCompoundChoice}
+                size="sm"
+              />
+            )}
+            <SegmentedControl
+              ariaLabel="Columns"
+              options={VIEW_OPTIONS}
+              value={view}
+              onChange={changeView}
+              size="sm"
+            />
+          </div>
+        }
+      />
+      <ScrollArea axis="x">
+        <table className={tableClassDense}>
+          <thead className={tableHeadClass}>
+            <tr>
+              <th
+                className={cn(thClass(), "whitespace-nowrap")}
+                {...sortableHeaderProps("pos")}
+              >
+                Pos
+                <SortIcon column="pos" sortKey={sortKey} sortDir={sortDir} />
+              </th>
+              <th className={tableHeadCellClass()}>Driver</th>
+              <th
+                className={tableHeadCellClass({
+                  align: "right",
+                  className: phoneHidden,
+                })}
+              >
+                Grid
+              </th>
+              {sortable ? (
+                sortHeader("gap", "Gap", undefined, phoneHidden)
+              ) : (
                 <th
-                  className={thClass("right")}
-                  {...sortableHeaderProps("gap")}
+                  className={tableHeadCellClass({
+                    align: "right",
+                    className: phoneHidden,
+                  })}
                 >
-                  <SortIcon
-                    column="gap"
-                    sortKey={sortKey}
-                    sortDir={sortDir}
-                    side="left"
-                  />
                   Gap
                 </th>
+              )}
+              {view === "strategy" && (
                 <th
-                  className={thClass("right")}
-                  {...sortableHeaderProps("bestLap")}
+                  className={tableHeadCellClass({
+                    className: "w-1/2 min-w-40 sm:min-w-56",
+                  })}
                 >
-                  <SortIcon
-                    column="bestLap"
-                    sortKey={sortKey}
-                    sortDir={sortDir}
-                    side="left"
-                  />
-                  <span className="whitespace-nowrap">
-                    Best lap
-                    <CompoundScope compound={compound} />
-                  </span>
+                  <StrategyAxis laps={laps} />
                 </th>
-                <th
-                  className={thClass("right")}
-                  {...sortableHeaderProps("racePace")}
-                >
-                  <Tooltip text={RACE_PACE_TOOLTIP}>
-                    <span>
-                      <SortIcon
-                        column="racePace"
-                        sortKey={sortKey}
-                        sortDir={sortDir}
-                        side="left"
-                      />
+              )}
+              {view === "pace" && (
+                <>
+                  {sortHeader(
+                    "bestLap",
+                    <span className="whitespace-nowrap">
+                      Best lap
+                      <CompoundScope compound={compound} />
+                    </span>,
+                  )}
+                  {sortable ? (
+                    sortHeader(
+                      "racePace",
                       <span className="whitespace-nowrap">
                         Race Pace
                         <CompoundScope compound={compound} />
-                      </span>
-                    </span>
-                  </Tooltip>
-                </th>
-                {showSpeed && (
-                  <th
-                    className={thClass("right")}
-                    {...sortableHeaderProps("sessionPeak")}
-                  >
-                    <Tooltip text="Highest credible speed recorded anywhere in the session. Session-only fallback values remain visible but are not ranked.">
-                      <span>
-                        <SortIcon
-                          column="sessionPeak"
-                          sortKey={sortKey}
-                          sortDir={sortDir}
-                          side="left"
-                        />
-                        Peak (km/h)
-                      </span>
-                    </Tooltip>
-                  </th>
-                )}
-                {showSpeed && highlights.hasSpeedTrap && (
-                  <th
-                    className={thClass("right")}
-                    {...sortableHeaderProps("speedTrap")}
-                  >
-                    <Tooltip text="Best speed recorded at the circuit's fixed speed-trap point.">
-                      <span>
-                        <SortIcon
-                          column="speedTrap"
-                          sortKey={sortKey}
-                          sortDir={sortDir}
-                          side="left"
-                        />
-                        Trap (km/h)
-                      </span>
-                    </Tooltip>
-                  </th>
-                )}
-                {showSpeed && (
-                  <th
-                    className={thClass("right")}
-                    {...sortableHeaderProps("ers")}
-                  >
-                    <Tooltip text="Average ERS energy deployed per lap. Green-flag laps only; pre-race baseline and final reset snapshot excluded.">
-                      <span>
-                        <SortIcon
-                          column="ers"
-                          sortKey={sortKey}
-                          sortDir={sortDir}
-                          side="left"
-                        />
-                        ERS Dep
-                      </span>
-                    </Tooltip>
-                  </th>
-                )}
-                {showSpeed && highlights.hasErsHarv && (
-                  <th
-                    className={thClass("right")}
-                    {...sortableHeaderProps("ersHarv")}
-                  >
-                    <Tooltip text="Average ERS energy recovered per lap, MGU-K + MGU-H combined. Green-flag laps only; pre-race baseline and final reset snapshot excluded.">
-                      <span aria-label="ERS harvested energy">
-                        <SortIcon
-                          column="ersHarv"
-                          sortKey={sortKey}
-                          sortDir={sortDir}
-                          side="left"
-                        />
-                        ERS Harv
-                      </span>
-                    </Tooltip>
-                  </th>
-                )}
-                {showSpeed && highlights.hasErsHarvestPct && (
-                  <th
-                    className={thClass("right")}
-                    {...sortableHeaderProps("ersHarvestPct")}
-                  >
-                    <Tooltip text={ERS_HARVEST_UTILIZATION_TOOLTIP}>
-                      <span aria-label="ERS harvest utilization percentage">
-                        <SortIcon
-                          column="ersHarvestPct"
-                          sortKey={sortKey}
-                          sortDir={sortDir}
-                          side="left"
-                        />
-                        Harv %
-                      </span>
-                    </Tooltip>
-                  </th>
-                )}
-                <th className={tableHeadCellClass({ align: "right" })}>
-                  Tyres
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {sortedStintHistory.map((entry) => {
-                const entryDriverIndex = resolveRaceResultDriverIndex(
-                  entry,
-                  drivers,
-                );
-                const isFocused =
-                  entryDriverIndex != null
-                    ? entryDriverIndex === focusedDriverIndex
-                    : entry.name === focusedName;
-                const status = entry["result-status"];
-                const gapStr = formatRaceGap(entry);
-                const stintStr = formatRaceStrategy(
-                  entry["tyre-stint-history"] ?? [],
-                );
-
-                const stats = raceDriverStatsForEntry(
-                  entry,
-                  drivers,
-                  driverStats,
-                );
-                const bestLap = stats?.bestLap ?? 0;
-                const racePace = stats?.racePace ?? 0;
-                const sessionPeakKmh = stats?.sessionPeakKmh ?? null;
-                const speedTrapKmh = stats?.speedTrapKmh ?? null;
-                const ers = stats?.ers ?? 0;
-                const ersHarv = stats?.ersHarv ?? 0;
-                const ersHarvestPct = stats?.ersHarvestPct ?? null;
-                const isBestLap =
-                  bestLap > 0 && Math.abs(bestLap - highlights.bestLapMs) < 1;
-                const isBestPace =
-                  stats?.racePaceRankEligible === true &&
-                  racePace > 0 &&
-                  Math.abs(racePace - highlights.bestPaceMs) < 1;
-                const isBestSessionPeak = stats?.sessionPeakRank === 1;
-                const isBestSpeedTrap = stats?.speedTrapRank === 1;
-                const isBestErs =
-                  ers > 0 && Math.abs(ers - highlights.bestErs) < 0.1;
-                const isBestErsHarv =
-                  ersHarv > 0 &&
-                  Math.abs(ersHarv - highlights.bestErsHarv) < 0.1;
-                const penalties = penaltiesByDriver.get(entry.name) ?? [];
-                const grid = entry["grid-position"];
-                const gridGain = grid > 0 ? grid - entry.position : null;
-
-                return (
-                  <tr
-                    key={`${entry.name}-${entry.team}`}
-                    onClick={
-                      onDriverSelect && !isFocused
-                        ? () => onDriverSelect(entry.name)
-                        : undefined
-                    }
-                    className={cn(
-                      tableRowClass,
-                      isFocused && tableRowFocusedClass,
-                      onDriverSelect &&
-                        !isFocused &&
-                        "cursor-pointer hover:bg-tone-800/50",
-                      selectedDriverName === entry.name && "bg-tone-800/60",
+                      </span>,
+                      RACE_PACE_TOOLTIP,
+                    )
+                  ) : (
+                    <th className={tableHeadCellClass({ align: "right" })}>
+                      Race Pace
+                    </th>
+                  )}
+                  {sortHeader(
+                    "wear",
+                    <span className="whitespace-nowrap">
+                      Wear a lap
+                      <CompoundScope compound={compound} />
+                    </span>,
+                    "Worst-wheel tyre wear per green-flag lap, averaged over the stints on this tyre.",
+                  )}
+                </>
+              )}
+              {view === "speed" && (
+                <>
+                  {sortHeader(
+                    "sessionPeak",
+                    "Peak (km/h)",
+                    "Highest credible speed recorded anywhere in the session. Session-only fallback values remain visible but are not ranked.",
+                  )}
+                  {highlights.hasSpeedTrap &&
+                    sortHeader(
+                      "speedTrap",
+                      "Trap (km/h)",
+                      "Best speed recorded at the circuit's fixed speed-trap point.",
                     )}
-                  >
-                    <td className={tableCellClass()}>{entry.position}</td>
-                    <td className={tableCellClass()}>
-                      <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                        <span
-                          className="h-3 w-1 shrink-0 rounded-sm"
-                          style={{ backgroundColor: getTeamColor(entry.team) }}
-                        />
-                        <span>
-                          {isFocused &&
-                          drivers.find((d) => d.index === entryDriverIndex)?.[
-                            "is-player"
-                          ]
-                            ? "You"
-                            : entry.name}
-                        </span>
+                  {sortable &&
+                    sortHeader(
+                      "ers",
+                      "ERS Dep",
+                      "Average ERS energy deployed per lap. Green-flag laps only; pre-race baseline and final reset snapshot excluded.",
+                    )}
+                  {sortable &&
+                    highlights.hasErsHarv &&
+                    sortHeader(
+                      "ersHarv",
+                      <span aria-label="ERS harvested energy">ERS Harv</span>,
+                      "Average ERS energy recovered per lap, MGU-K + MGU-H combined. Green-flag laps only; pre-race baseline and final reset snapshot excluded.",
+                    )}
+                  {sortable &&
+                    highlights.hasErsHarvestPct &&
+                    sortHeader(
+                      "ersHarvestPct",
+                      <span aria-label="ERS harvest utilization percentage">
+                        Harv %
+                      </span>,
+                      ERS_HARVEST_UTILIZATION_TOOLTIP,
+                    )}
+                </>
+              )}
+            </tr>
+          </thead>
+          <tbody>
+            {shownRows.map((row) => {
+              const driver = row.driver;
+              const isFocused = driver?.index === focusedDriverIndex;
+              const stats = driver ? driverStats.get(driver.index) : undefined;
+              const race = driver ? races.get(driver.index) : undefined;
+              const bestLap = stats?.bestLap ?? 0;
+              const racePace = stats?.racePace ?? 0;
+              const ers = stats?.ers ?? 0;
+              const ersHarv = stats?.ersHarv ?? 0;
+              const ersHarvestPct = stats?.ersHarvestPct ?? null;
+              const isBestLap =
+                bestLap > 0 && Math.abs(bestLap - highlights.bestLapMs) < 1;
+              const isBestPace =
+                stats?.racePaceRankEligible === true &&
+                racePace > 0 &&
+                Math.abs(racePace - highlights.bestPaceMs) < 1;
+              const penalties = driver
+                ? penaltiesForDriver(raceControlEvents, driver, drivers)
+                : [];
+              const gridGain = row.grid > 0 ? row.grid - row.position : null;
+              const wear = race ? wearPerLapOn(race, compound) : null;
+              const clickable = !!onDriverSelect && !!driver && !isFocused;
+              const selectDriver = () => driver && onDriverSelect?.(driver);
+
+              return (
+                <tr
+                  key={row.key}
+                  onClick={clickable ? selectDriver : undefined}
+                  className={cn(
+                    tableRowClass,
+                    isFocused && tableRowFocusedClass,
+                    clickable && "cursor-pointer hover:bg-tone-800/50",
+                    driver != null &&
+                      selectedDriverIndex === driver.index &&
+                      "bg-tone-800/60",
+                  )}
+                >
+                  <td className={tableCellClass({ className: "tabular-nums" })}>
+                    {row.position}
+                  </td>
+                  <td className={tableCellClass()}>
+                    <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                      <span
+                        className="h-3 w-1 shrink-0 rounded-sm"
+                        style={{ backgroundColor: getTeamColor(row.team) }}
+                      />
+                      {clickable ? (
+                        <button
+                          type="button"
+                          className="text-left focus:outline-none focus-visible:underline"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            selectDriver();
+                          }}
+                        >
+                          {driver?.["is-player"] ? "You" : row.name}
+                        </button>
+                      ) : (
+                        <span>{driver?.["is-player"] ? "You" : row.name}</span>
+                      )}
+                      {view !== "strategy" && (
                         <span className="text-xs font-normal text-tone-500">
-                          {getTeamName(entry.team)}
+                          {getTeamName(row.team)}
                         </span>
+                      )}
+                      <span
+                        className={cn(
+                          "inline-flex items-center gap-1.5",
+                          phoneHidden,
+                        )}
+                      >
                         <PenaltyBadge penalties={penalties} />
-                      </span>
-                    </td>
-                    <td className={tableCellClass({ align: "right" })}>
-                      <span className="whitespace-nowrap tabular-nums">
-                        {grid > 0 ? `P${grid}` : "–"}{" "}
-                        {gridGain != null && (
-                          <span
-                            className={cn(
-                              "text-xs",
-                              gridGain > 0
-                                ? "text-ahead"
-                                : gridGain < 0
-                                  ? "text-behind"
-                                  : "text-tone-500",
-                            )}
-                          >
-                            {gridGain > 0
-                              ? `+${gridGain}`
-                              : gridGain < 0
-                                ? `−${-gridGain}`
-                                : "0"}
-                          </span>
+                        {race?.restricted && (
+                          <Tooltip text="Restricted telemetry: their tyres, wear and damage aren't in the save.">
+                            <Badge size="xs" shape="square" tone="zinc">
+                              Restricted
+                            </Badge>
+                          </Tooltip>
                         )}
                       </span>
-                    </td>
-                    <td
-                      className={cn(
-                        tableCellClass({ align: "right", mono: true }),
-                        (status === "DNF" || status === "DSQ") && "text-behind",
+                    </span>
+                  </td>
+                  <td
+                    className={tableCellClass({
+                      align: "right",
+                      className: phoneHidden,
+                    })}
+                  >
+                    <span className="whitespace-nowrap tabular-nums">
+                      {row.grid > 0 ? `P${row.grid}` : "–"}{" "}
+                      {gridGain != null && (
+                        <span
+                          className={cn(
+                            "text-xs",
+                            gridGain > 0
+                              ? "text-ahead"
+                              : gridGain < 0
+                                ? "text-behind"
+                                : "text-tone-500",
+                          )}
+                        >
+                          {gridGain > 0
+                            ? `+${gridGain}`
+                            : gridGain < 0
+                              ? `−${-gridGain}`
+                              : "0"}
+                        </span>
                       )}
-                    >
-                      {gapStr}
-                    </td>
-                    <td
-                      className={cn(
-                        tableCellClass({ align: "right", mono: true }),
-                        isBestLap && "text-best",
+                    </span>
+                  </td>
+                  <td
+                    className={cn(
+                      tableCellClass({ align: "right", mono: true }),
+                      "whitespace-nowrap",
+                      phoneHidden,
+                      shortStatus(row.status) && "text-behind",
+                    )}
+                  >
+                    {row.gap}
+                  </td>
+                  {view === "strategy" && (
+                    <td className={tableCellClass()}>
+                      {race && race.stints.length > 0 ? (
+                        <StrategyStrip
+                          race={race}
+                          laps={laps}
+                          bands={bands}
+                          endLabel={shortStatus(row.status)}
+                        />
+                      ) : (
+                        <span className="text-tone-600">–</span>
                       )}
-                    >
-                      {bestLap > 0 ? msToLapTime(bestLap) : "–"}
                     </td>
-                    <td
-                      className={cn(
-                        tableCellClass({ align: "right", mono: true }),
-                        isBestPace && "text-best",
-                        racePace > 0 &&
-                          !stats?.racePaceRankEligible &&
-                          "text-tone-500",
-                      )}
-                    >
-                      <div>{racePace > 0 ? msToLapTime(racePace) : "–"}</div>
-                      <div className="mt-0.5 whitespace-nowrap font-sans text-2xs font-normal text-tone-500">
-                        {racePaceEvidenceLabel(stats, compound)}
-                      </div>
-                    </td>
-                    {showSpeed && (
+                  )}
+                  {view === "pace" && (
+                    <>
                       <td
                         className={cn(
                           tableCellClass({ align: "right", mono: true }),
-                          isBestSessionPeak && "text-best",
+                          isBestLap && "text-best",
+                        )}
+                      >
+                        {bestLap > 0 ? msToLapTime(bestLap) : "–"}
+                      </td>
+                      <td
+                        className={cn(
+                          tableCellClass({ align: "right", mono: true }),
+                          isBestPace && "text-best",
+                          racePace > 0 &&
+                            !stats?.racePaceRankEligible &&
+                            "text-tone-500",
+                        )}
+                      >
+                        <div>{racePace > 0 ? msToLapTime(racePace) : "–"}</div>
+                        <div className="mt-0.5 whitespace-nowrap font-sans text-2xs font-normal text-tone-500">
+                          {racePaceEvidenceLabel(stats, compound)}
+                        </div>
+                      </td>
+                      <td
+                        className={tableCellClass({
+                          align: "right",
+                          mono: true,
+                        })}
+                      >
+                        {wear != null ? `${wear.toFixed(1)}%` : "–"}
+                      </td>
+                    </>
+                  )}
+                  {view === "speed" && (
+                    <>
+                      <td
+                        className={cn(
+                          tableCellClass({ align: "right", mono: true }),
+                          stats?.sessionPeakRank === 1 && "text-best",
                           stats?.sessionPeakQuality === "limited" &&
                             "text-tone-500",
                         )}
@@ -588,205 +717,60 @@ export function RaceResultsTable({
                         }
                       >
                         <SessionPeakValue
-                          kmh={sessionPeakKmh}
+                          kmh={stats?.sessionPeakKmh ?? null}
                           limited={stats?.sessionPeakQuality === "limited"}
                         />
                       </td>
-                    )}
-                    {showSpeed && highlights.hasSpeedTrap && (
-                      <td
-                        className={cn(
-                          tableCellClass({ align: "right", mono: true }),
-                          isBestSpeedTrap && "text-best",
-                        )}
-                      >
-                        {speedTrapKmh != null ? speedTrapKmh.toFixed(1) : "–"}
-                      </td>
-                    )}
-                    {showSpeed && (
-                      <td
-                        className={cn(
-                          tableCellClass({ align: "right", mono: true }),
-                          isBestErs && "text-best",
-                        )}
-                      >
-                        {ers > 0 ? ers.toFixed(1) : "–"}
-                      </td>
-                    )}
-                    {showSpeed && highlights.hasErsHarv && (
-                      <td
-                        className={cn(
-                          tableCellClass({ align: "right", mono: true }),
-                          isBestErsHarv && "text-best",
-                        )}
-                      >
-                        {ersHarv > 0 ? ersHarv.toFixed(1) : "–"}
-                      </td>
-                    )}
-                    {showSpeed && highlights.hasErsHarvestPct && (
-                      <td
-                        className={tableCellClass({
-                          align: "right",
-                          mono: true,
-                        })}
-                      >
-                        {ersHarvestPct != null
-                          ? `${(ersHarvestPct * 100).toFixed(1)}%`
-                          : "–"}
-                      </td>
-                    )}
-                    <td
-                      className={tableCellClass({
-                        align: "right",
-                        className: "text-tone-400",
-                      })}
-                    >
-                      {stintStr}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </ScrollArea>
-      </div>
-    );
-  }
-
-  // Fallback: use classification-data with final-classification
-  const fallbackSorted = buildFallbackRaceRows({
-    drivers,
-    sortKey,
-    sortDir,
-    driverStats,
-  });
-
-  return (
-    <div>
-      <SectionHeader size="sm" title="Classification" />
-      <ScrollArea axis="x">
-        <table className={tableClassDense}>
-          <thead className={tableHeadClass}>
-            <tr>
-              <th className={thClass()} {...sortableHeaderProps("pos")}>
-                Pos
-                <SortIcon column="pos" sortKey={sortKey} sortDir={sortDir} />
-              </th>
-              <th className={tableHeadCellClass()}>Driver</th>
-              <th className={tableHeadCellClass()}>Team</th>
-              <th
-                className={thClass("right")}
-                {...sortableHeaderProps("bestLap")}
-              >
-                <SortIcon
-                  column="bestLap"
-                  sortKey={sortKey}
-                  sortDir={sortDir}
-                  side="left"
-                />
-                Best lap
-              </th>
-              <th
-                className={thClass("right")}
-                {...sortableHeaderProps("sessionPeak")}
-              >
-                <Tooltip text="Highest credible speed recorded anywhere in the session. Session-only fallback values remain visible but are not ranked.">
-                  <span>
-                    <SortIcon
-                      column="sessionPeak"
-                      sortKey={sortKey}
-                      sortDir={sortDir}
-                      side="left"
-                    />
-                    Peak (km/h)
-                  </span>
-                </Tooltip>
-              </th>
-              {highlights.hasSpeedTrap && (
-                <th
-                  className={thClass("right")}
-                  {...sortableHeaderProps("speedTrap")}
-                >
-                  <Tooltip text="Best speed recorded at the circuit's fixed speed-trap point.">
-                    <span>
-                      <SortIcon
-                        column="speedTrap"
-                        sortKey={sortKey}
-                        sortDir={sortDir}
-                        side="left"
-                      />
-                      Trap (km/h)
-                    </span>
-                  </Tooltip>
-                </th>
-              )}
-            </tr>
-          </thead>
-          <tbody>
-            {fallbackSorted.map((d) => {
-              const fc = d["final-classification"]!;
-              const penalties = penaltiesByDriver.get(d["driver-name"]) ?? [];
-              const stats = driverStats.get(d.index);
-              const sessionPeakKmh = stats?.sessionPeakKmh ?? null;
-              const speedTrapKmh = stats?.speedTrapKmh ?? null;
-              return (
-                <tr
-                  key={d.index}
-                  className={cn(
-                    tableRowClass,
-                    d.index === focusedDriverIndex && tableRowFocusedClass,
-                  )}
-                >
-                  <td className={tableCellClass()}>{fc.position}</td>
-                  <td className={tableCellClass()}>
-                    <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                      <span
-                        className="h-3 w-1 shrink-0 rounded-sm"
-                        style={{ backgroundColor: getTeamColor(d.team) }}
-                      />
-                      <span>{d["driver-name"]}</span>
-                      <PenaltyBadge penalties={penalties} />
-                    </span>
-                  </td>
-                  <td
-                    className={tableCellClass({ className: "text-tone-400" })}
-                  >
-                    {getTeamName(d.team)}
-                  </td>
-                  <td
-                    className={tableCellClass({ align: "right", mono: true })}
-                  >
-                    {fc["best-lap-time-ms"]
-                      ? msToLapTime(fc["best-lap-time-ms"])
-                      : "–"}
-                  </td>
-                  <td
-                    className={cn(
-                      tableCellClass({ align: "right", mono: true }),
-                      stats?.sessionPeakRank === 1 && "text-best",
-                      stats?.sessionPeakQuality === "limited" &&
-                        "text-tone-500",
-                    )}
-                    title={
-                      stats?.sessionPeakQuality === "limited"
-                        ? "Limited: only the session-level speed was available, so this value is not ranked."
-                        : undefined
-                    }
-                  >
-                    <SessionPeakValue
-                      kmh={sessionPeakKmh}
-                      limited={stats?.sessionPeakQuality === "limited"}
-                    />
-                  </td>
-                  {highlights.hasSpeedTrap && (
-                    <td
-                      className={cn(
-                        tableCellClass({ align: "right", mono: true }),
-                        stats?.speedTrapRank === 1 && "text-best",
+                      {highlights.hasSpeedTrap && (
+                        <td
+                          className={cn(
+                            tableCellClass({ align: "right", mono: true }),
+                            stats?.speedTrapRank === 1 && "text-best",
+                          )}
+                        >
+                          {stats?.speedTrapKmh != null
+                            ? stats.speedTrapKmh.toFixed(1)
+                            : "–"}
+                        </td>
                       )}
-                    >
-                      {speedTrapKmh != null ? speedTrapKmh.toFixed(1) : "–"}
-                    </td>
+                      {sortable && (
+                        <td
+                          className={cn(
+                            tableCellClass({ align: "right", mono: true }),
+                            ers > 0 &&
+                              Math.abs(ers - highlights.bestErs) < 0.1 &&
+                              "text-best",
+                          )}
+                        >
+                          {ers > 0 ? ers.toFixed(1) : "–"}
+                        </td>
+                      )}
+                      {sortable && highlights.hasErsHarv && (
+                        <td
+                          className={cn(
+                            tableCellClass({ align: "right", mono: true }),
+                            ersHarv > 0 &&
+                              Math.abs(ersHarv - highlights.bestErsHarv) <
+                                0.1 &&
+                              "text-best",
+                          )}
+                        >
+                          {ersHarv > 0 ? ersHarv.toFixed(1) : "–"}
+                        </td>
+                      )}
+                      {sortable && highlights.hasErsHarvestPct && (
+                        <td
+                          className={tableCellClass({
+                            align: "right",
+                            mono: true,
+                          })}
+                        >
+                          {ersHarvestPct != null
+                            ? `${(ersHarvestPct * 100).toFixed(1)}%`
+                            : "–"}
+                        </td>
+                      )}
+                    </>
                   )}
                 </tr>
               );

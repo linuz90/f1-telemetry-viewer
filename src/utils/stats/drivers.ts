@@ -9,6 +9,7 @@ import {
   isTimeTrialSessionType,
 } from "../sessionTypes";
 import { getBestLapTime } from "./laps";
+import { getDriverStints } from "./tyres";
 
 export function classificationBestLapTimeMs(
   classification: FinalClassification | null | undefined,
@@ -67,10 +68,42 @@ export function findStintResult(
   session: TelemetrySession,
   driver: DriverData,
 ): TyreStintHistoryV2Entry | undefined {
-  return session["tyre-stint-history-v2"]?.find(
-    (entry) =>
-      entry.index === driver.index || entry.name === driver["driver-name"],
+  const entries = session["tyre-stint-history-v2"] ?? [];
+  // The car index first: hidden online names can repeat ("Ferrari" twice).
+  const byIndex = entries.find((entry) => entry.index === driver.index);
+  if (byIndex) return byIndex;
+  const name = driver["driver-name"];
+  const namesakes = (session["classification-data"] ?? []).filter(
+    (d) => d["driver-name"] === name,
   );
+  const byName = entries.filter(
+    (entry) => entry.index == null && entry.name === name,
+  );
+  return namesakes.length === 1 && byName.length === 1 ? byName[0] : undefined;
+}
+
+/** The driver with the exporter's v2 stints filled in when their own stint
+ *  history is empty (older saves), so the strip, the drawer and the lap
+ *  charts all read the same stops. */
+export function withStintFallback(
+  session: TelemetrySession,
+  driver: DriverData,
+): DriverData {
+  if (getDriverStints(driver).length > 0) return driver;
+  const v2 = findStintResult(session, driver)?.["tyre-stint-history"];
+  return v2?.length ? { ...driver, "tyre-set-history": v2 } : driver;
+}
+
+/**
+ * A rival who races with Restricted telemetry: the game sends their car
+ * status and damage as Unknown or made-up values, so compounds, wear,
+ * damage and ERS are not real. Exporters name the setting in either place.
+ */
+export function isRestrictedTelemetry(driver: DriverData): boolean {
+  const setting =
+    driver["telemetry-settings"] ??
+    driver["participant-data"]?.["telemetry-setting"];
+  return setting?.trim().toLowerCase() === "restricted";
 }
 
 export function findPlayer(session: TelemetrySession): DriverData | undefined {

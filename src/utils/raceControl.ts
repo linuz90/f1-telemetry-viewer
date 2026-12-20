@@ -205,6 +205,11 @@ export function formatPenaltySummary(event: RaceControlEvent): string {
   return `${formatRaceControlLap(event)}: ${formatPenaltyEvent(event)}`;
 }
 
+/** A penalty listed under its driver's own name: no name repeated. */
+export function formatOwnPenalty(event: RaceControlEvent): string {
+  return `${formatRaceControlLap(event)}: ${formatPenaltyEvent(event, false)}`;
+}
+
 export function getRaceControlDriverInfos(
   event: RaceControlEvent,
 ): RaceControlDriverInfo[] {
@@ -339,13 +344,13 @@ function formatSafetyCarEvent(event: RaceControlEvent): string {
     : label;
 }
 
-function formatPenaltyEvent(event: RaceControlEvent): string {
+function formatPenaltyEvent(event: RaceControlEvent, withName = true): string {
   const penalty = event["penalty-type"] ?? "Penalty";
   const infringement = event["infringement-type"];
   const otherDriver = event["other-driver-info"]?.name;
   const time = formatPenaltyTime(event.time);
   return [
-    `${driverName(event["driver-info"])}: ${penalty}`,
+    withName ? `${driverName(event["driver-info"])}: ${penalty}` : penalty,
     infringement ? `for ${infringement}` : null,
     otherDriver ? `with ${otherDriver}` : null,
     time,

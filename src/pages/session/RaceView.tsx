@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { Activity, ListOrdered, Repeat, Trophy, Zap } from "lucide-react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import type { DriverData, TelemetrySession } from "../../types/telemetry";
 import { useTelemetry } from "../../context/TelemetryContext";
 import { useScopedSessions } from "../../hooks/useSessionLog";
 import { useTrackHistory } from "../../hooks/useTrackHistory";
 import { useStintComparison } from "../../hooks/useStintComparison";
 import { useIncidentTraceLinks } from "../../hooks/useLapRecordings";
+import { useDriverParams } from "../../hooks/useDriverParams";
 import { buildRaceStory, buildRaceHeadline } from "../../analysis/raceStory";
 import {
   buildRacePaceRank,
@@ -16,9 +17,14 @@ import {
 import {
   buildDriverEvents,
   buildDriverLapSeries,
+  buildFieldSafetyCarBands,
   buildSafetyCarBands,
 } from "../../analysis/lapChartModel";
-import { buildRaceDriverStats } from "../../analysis/resultsAnalysis";
+import {
+  buildRaceDriverStats,
+  penaltiesForDriver,
+} from "../../analysis/resultsAnalysis";
+import { buildFieldStrategyStory } from "../../analysis/fieldStrategy";
 import {
   buildStartReactionModel,
   type StartReactionRating,
@@ -32,7 +38,7 @@ import {
   driverBestLapTimeMs,
   findFocusedDriver,
   findRaceWinner,
-  driverNameKey,
+  isRestrictedTelemetry,
 } from "../../utils/stats/drivers";
 import { ordinal } from "../../utils/stats/core";
 import {
@@ -95,6 +101,8 @@ import { DriverComparisonPicker } from "../../components/DriverComparisonPicker"
 import { SessionDriverSelect } from "../../components/SessionDriverSelect";
 import { LapTelemetrySection } from "../../components/lap-telemetry/LapTelemetrySection";
 import { DuplicateNotice } from "../../components/DuplicateNotice";
+import { Button } from "../../components/ui/Button";
+import { driverDrawerColumnClass } from "../../components/session/DriverDrawer";
 import { LapTable } from "./LapTable";
 import { DriverPanel } from "./DriverPanel";
 import { SessionSetup } from "./SessionSetup";
@@ -108,6 +116,9 @@ const TABS = [
   { key: "setup", label: "Setup" },
 ] as const;
 
+/** The game saves only your car's setup, so another driver's race has none. */
+const THEIR_RACE_TABS = TABS.filter((t) => t.key !== "setup");
+
 /** Reaction text tone: docs/telemetry-data.md reads a start over 0.5 s as severe. */
 const REACTION_TONE: Partial<Record<StartReactionRating, string>> = {
   exceptional: "text-ahead",
@@ -119,7 +130,10 @@ const REACTION_TONE: Partial<Record<StartReactionRating, string>> = {
 function defaultCompare(
   session: TelemetrySession,
   focused: DriverData | undefined,
+  player: DriverData | undefined,
 ) {
+  // Someone else's race reads against yours first.
+  if (player && focused && player.index !== focused.index) return player.index;
   const winner = findRaceWinner(session);
   if (winner && winner.index !== focused?.index) return winner.index;
   const second = session["classification-data"].find(
@@ -135,14 +149,24 @@ export function RaceView({
   session: TelemetrySession;
   slug: string;
 }) {
-  const [tab, setTab] = useSessionTab(TABS);
-  const [params, setParams] = useSearchParams();
+  const drivers = session["classification-data"] ?? [];
+  // "Open their race" (?as=) re-centres the whole page on another driver,
+  // the way it works for you, and reads them against you.
+  const {
+    player,
+    viewed,
+    viewingOther,
+    drawerDriver: panelDriver,
+    openDriver,
+    openSession: openRace,
+    closeDrawerOnTab,
+  } = useDriverParams(drivers);
+  const isSpectator = drivers.length > 0 && !player;
+  const tabs = viewingOther ? THEIR_RACE_TABS : TABS;
+  const [tab, setTab] = useSessionTab(tabs);
   const { activeFormulaKey } = useTelemetry();
   const scoped = useScopedSessions();
   const summary = scoped.find((s) => s.slug === slug);
-  const drivers = session["classification-data"] ?? [];
-  const isSpectator =
-    drivers.length > 0 && !drivers.some((d) => d["is-player"]);
   const [focusedIndex, setFocusedIndex] = useState(
     () => findFocusedDriver(session)?.index ?? 0,
   );
@@ -150,15 +174,24 @@ export function RaceView({
     () => setFocusedIndex(findFocusedDriver(session)?.index ?? 0),
     [session],
   );
-  const focused = drivers.find((d) => d.index === focusedIndex);
+  const focused = viewed ?? drivers.find((d) => d.index === focusedIndex);
+  const focusedDriverIndex = focused?.index ?? focusedIndex;
+  const focusName = viewingOther ? focused!["driver-name"] : "You";
   const [compareIndex, setCompareIndex] = useState<number | null>(() =>
-    defaultCompare(session, focused),
+    defaultCompare(session, focused, player),
   );
   useEffect(
-    () => setCompareIndex(defaultCompare(session, focused)),
-    [session, focused],
+    () => setCompareIndex(defaultCompare(session, focused, player)),
+    [session, focused, player],
   );
   const compare = drivers.find((d) => d.index === compareIndex);
+  const compareName =
+    compare && viewingOther && compare["is-player"]
+      ? "You"
+      : compare?.["driver-name"];
+  const stintLabels = compareName
+    ? { you: focusName, compare: compareName }
+    : undefined;
   const [expandedWorth, setExpandedWorth] = useState(false);
 
   const info = session["session-info"];
@@ -191,7 +224,12 @@ export function RaceView({
   }, [session, focused]);
   // The player's stints against their earlier ones here at this race length:
   // did practice pace hold up, did this race beat the last?
-  const stintModel = useStintComparison(session, slug, focused);
+  // Your earlier stints here say nothing about someone else's race.
+  const stintModel = useStintComparison(
+    session,
+    slug,
+    viewingOther ? undefined : focused,
+  );
   const stintHistory = useMemo(
     () =>
       stintModel.defaults.map((comparison) => ({
@@ -200,9 +238,10 @@ export function RaceView({
       })),
     [stintModel.defaults, stintModel.label],
   );
+  // Worth a look is coaching for you, so another driver's race has none.
   const worth = useMemo(
     () =>
-      model?.story && model.headline && focused
+      model?.story && model.headline && focused && !viewingOther
         ? buildRaceWorthALook({
             session,
             driver: focused,
@@ -211,9 +250,10 @@ export function RaceView({
             pace: model.pace,
             pbs,
             stintHistory,
+            fieldStory: buildFieldStrategyStory(session, focused),
           })
         : [],
-    [model, session, focused, pbs, stintHistory],
+    [model, session, focused, pbs, stintHistory, viewingOther],
   );
   const compareSeries = useMemo(
     () => (compare ? buildDriverLapSeries(compare, session) : null),
@@ -228,21 +268,13 @@ export function RaceView({
     [session, speedAnalysis],
   );
   const raceControl = useMemo(() => getRaceControlEvents(session), [session]);
-  const incidentHref = useIncidentTraceLinks(session, slug, focusedIndex);
-
-  // A driver panel opened from Results or a ⌘K driver search (?driver=).
-  // Normalised again so links built from older summaries still match.
-  const panelParam = params.get("driver");
-  const panelKey = panelParam ? driverNameKey(panelParam) : null;
-  const panelDriver = panelKey
-    ? drivers.find((d) => driverNameKey(d["driver-name"]) === panelKey)
-    : undefined;
-  const openDriver = (name: string | null) => {
-    const next = new URLSearchParams(params);
-    if (name) next.set("driver", driverNameKey(name));
-    else next.delete("driver");
-    setParams(next, { replace: true });
-  };
+  // The field's safety cars, not the page driver's: someone who retired
+  // early saw none of the later ones.
+  const fieldBands = useMemo(
+    () => buildFieldSafetyCarBands(session),
+    [session],
+  );
+  const incidentHref = useIncidentTraceLinks(session, slug, focusedDriverIndex);
 
   const quali = summary
     ? scoped.find(
@@ -273,7 +305,7 @@ export function RaceView({
         session={session}
         slug={slug}
         kind="race"
-        tabs={TABS}
+        tabs={tabs}
         activeTab={tab}
         onTabChange={setTab}
       >
@@ -283,6 +315,12 @@ export function RaceView({
   }
 
   const { story, pace, headline, series, bands, events, start } = model;
+  // A Restricted rival's wear and damage aren't real data (docs/ui.md).
+  const focusedRestricted = isRestrictedTelemetry(focused);
+  const compareWear =
+    compare && compareSeries && !isRestrictedTelemetry(compare)
+      ? compareSeries
+      : null;
   const reaction = start && (
     <span
       title={`${start.label}: ${start.detail}`}
@@ -335,7 +373,7 @@ export function RaceView({
       rows.push({
         tone: "you",
         value: msToLapTime(ms),
-        label: `you · ${series.compoundByLap.get(lap) ?? ""}${reason ? ` · not counted: ${reason}` : ""}`,
+        label: `${viewingOther ? focusName : "you"} · ${series.compoundByLap.get(lap) ?? ""}${reason ? ` · not counted: ${reason}` : ""}`,
       });
     }
     const cms = compareSeries?.lapsMs[lap - 1];
@@ -343,7 +381,7 @@ export function RaceView({
       rows.push({
         tone: "compare",
         value: msToLapTime(cms),
-        label: compare["driver-name"],
+        label: `${compareName ?? ""} · ${compareSeries?.compoundByLap.get(lap) ?? ""}`,
       });
     for (const event of events.filter((e) => e.lap === lap))
       rows.push({ tone: "event", value: "•", label: event.text });
@@ -427,7 +465,7 @@ export function RaceView({
           : undefined,
       onOpen: () => setTab("lap-telemetry"),
     },
-    quali?.qualifyingPosition
+    quali?.qualifyingPosition && !viewingOther
       ? {
           label: "Quali",
           icon: SESSION_KIND_ICON.qualifying,
@@ -445,6 +483,28 @@ export function RaceView({
             : "—",
         },
   ];
+
+  // One comparison driver for the lap and wear charts alike.
+  const compareAction = (
+    <div className="flex flex-wrap items-center gap-3">
+      <LapChartLegend
+        items={[
+          { tone: "you", label: focusName },
+          ...(compare
+            ? [{ tone: "compare" as const, label: compareName! }]
+            : []),
+        ]}
+      />
+      <DriverComparisonPicker
+        session={session}
+        selectedIndex={compareIndex}
+        onSelect={setCompareIndex}
+        focusedDriverIndex={focusedDriverIndex}
+        size="sm"
+        width="session"
+      />
+    </div>
+  );
 
   // Green-flag wear and the track page's projection, so a stint's life here
   // matches its Tyre Life card.
@@ -470,7 +530,7 @@ export function RaceView({
       session={session}
       slug={slug}
       kind="race"
-      tabs={TABS}
+      tabs={tabs}
       activeTab={tab}
       onTabChange={setTab}
       actions={
@@ -478,10 +538,30 @@ export function RaceView({
           <SessionDriverSelect
             session={session}
             focusedDriverIndex={focusedIndex}
-            onFocusedDriverChange={setFocusedIndex}
+            onFocusedDriverChange={(index) => {
+              // Drop the drawer and lap picks made for the previous driver.
+              setFocusedIndex(index);
+              openRace(undefined);
+            }}
             size="sm"
             width="compact"
           />
+        ) : viewingOther ? (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-tone-400">
+            Viewing
+            <SessionDriverSelect
+              session={session}
+              focusedDriverIndex={focusedDriverIndex}
+              onFocusedDriverChange={(index) =>
+                openRace(drivers.find((d) => d.index === index))
+              }
+              size="sm"
+              width="compact"
+            />
+            <Button size="xs" variant="ghost" onClick={() => openRace(player)}>
+              Back to your race
+            </Button>
+          </div>
         ) : undefined
       }
     >
@@ -583,81 +663,84 @@ export function RaceView({
                 pits={series.pitInLaps}
                 stints={stints}
                 events={events}
+                eventsLabel={viewingOther ? "them" : "you"}
                 tooltip={tooltip}
               />
             )}
           </section>
           <StatDoors stats={stats} />
-          <div className="grid gap-5 lg:grid-cols-[3fr_2fr]">
-            <WorthList
-              items={worth}
-              onOpen={openTarget}
-              expanded={expandedWorth}
-              onExpand={() => setExpandedWorth(true)}
-            />
-            <section>
-              <SectionHeader
-                title={`Next time at ${getTrackDisplayName(trackName)}`}
+          {!viewingOther && (
+            <div className="grid gap-5 lg:grid-cols-[3fr_2fr]">
+              <WorthList
+                items={worth}
+                onOpen={openTarget}
+                expanded={expandedWorth}
+                onExpand={() => setExpandedWorth(true)}
               />
-              <div className={cardClass}>
-                {lifeByCompound.size > 0 && (
-                  <>
-                    <div className="text-xs text-tone-500">
-                      Tyre life in this race, to {PUNCTURE_THRESHOLD}% wear
-                    </div>
-                    <div className="mt-2 flex flex-wrap gap-x-5 gap-y-2 text-sm">
-                      {[...lifeByCompound].map(([compound, lives]) => (
-                        <span
-                          key={compound}
-                          className="inline-flex items-center gap-2 text-tone-200"
-                        >
+              <section>
+                <SectionHeader
+                  title={`Next time at ${getTrackDisplayName(trackName)}`}
+                />
+                <div className={cardClass}>
+                  {lifeByCompound.size > 0 && (
+                    <>
+                      <div className="text-xs text-tone-500">
+                        Tyre life in this race, to {PUNCTURE_THRESHOLD}% wear
+                      </div>
+                      <div className="mt-2 flex flex-wrap gap-x-5 gap-y-2 text-sm">
+                        {[...lifeByCompound].map(([compound, lives]) => (
                           <span
-                            className="size-2.5 rounded-full"
-                            style={{
-                              backgroundColor: getCompoundColor(compound),
-                            }}
-                          />
-                          {compound}{" "}
-                          <b className="font-semibold text-tone-50">
-                            ~
-                            {Math.round(
-                              lives.reduce((a, b) => a + b, 0) / lives.length,
-                            )}{" "}
-                            laps
-                          </b>
-                        </span>
-                      ))}
+                            key={compound}
+                            className="inline-flex items-center gap-2 text-tone-200"
+                          >
+                            <span
+                              className="size-2.5 rounded-full"
+                              style={{
+                                backgroundColor: getCompoundColor(compound),
+                              }}
+                            />
+                            {compound}{" "}
+                            <b className="font-semibold text-tone-50">
+                              ~
+                              {Math.round(
+                                lives.reduce((a, b) => a + b, 0) / lives.length,
+                              )}{" "}
+                              laps
+                            </b>
+                          </span>
+                        ))}
+                      </div>
+                    </>
+                  )}
+                  {activeFormulaKey && (
+                    <div className="mt-4 flex flex-col gap-1.5 text-sm">
+                      <Link
+                        to={trackPath(
+                          activeFormulaKey,
+                          getTrackId(trackName),
+                          "overview",
+                        )}
+                        className="text-tone-300 hover:text-tone-50"
+                      >
+                        Race plan, fuel and setup for{" "}
+                        {getTrackDisplayName(trackName)} →
+                      </Link>
+                      <Link
+                        to={trackPath(
+                          activeFormulaKey,
+                          getTrackId(trackName),
+                          "setups",
+                        )}
+                        className="text-tone-500 hover:text-tone-100"
+                      >
+                        Your {getTrackDisplayName(trackName)} setups →
+                      </Link>
                     </div>
-                  </>
-                )}
-                {activeFormulaKey && (
-                  <div className="mt-4 flex flex-col gap-1.5 text-sm">
-                    <Link
-                      to={trackPath(
-                        activeFormulaKey,
-                        getTrackId(trackName),
-                        "overview",
-                      )}
-                      className="text-tone-300 hover:text-tone-50"
-                    >
-                      Race plan, fuel and setup for{" "}
-                      {getTrackDisplayName(trackName)} →
-                    </Link>
-                    <Link
-                      to={trackPath(
-                        activeFormulaKey,
-                        getTrackId(trackName),
-                        "setups",
-                      )}
-                      className="text-tone-500 hover:text-tone-100"
-                    >
-                      Your {getTrackDisplayName(trackName)} setups →
-                    </Link>
-                  </div>
-                )}
-              </div>
-            </section>
-          </div>
+                  )}
+                </div>
+              </section>
+            </div>
+          )}
         </>
       )}
 
@@ -666,31 +749,7 @@ export function RaceView({
           <Panel
             title="Position and lap times"
             hint="Hover any lap. Faded dots are left out of Race Pace; flat lines are each stint's average."
-            action={
-              <div className="flex flex-wrap items-center gap-3">
-                <LapChartLegend
-                  items={[
-                    { tone: "you", label: "You" },
-                    ...(compare
-                      ? [
-                          {
-                            tone: "compare" as const,
-                            label: compare["driver-name"],
-                          },
-                        ]
-                      : []),
-                  ]}
-                />
-                <DriverComparisonPicker
-                  session={session}
-                  selectedIndex={compareIndex}
-                  onSelect={setCompareIndex}
-                  focusedDriverIndex={focusedIndex}
-                  size="sm"
-                  width="session"
-                />
-              </div>
-            }
+            action={compareAction}
           >
             <LapChart
               laps={totalLaps}
@@ -729,14 +788,21 @@ export function RaceView({
               bands={bands}
               pits={series.pitInLaps}
               stints={stints}
+              compareStints={compareSeries?.stints}
+              comparePits={compareSeries?.pitInLaps}
+              stintLabels={stintLabels}
               events={events}
+              eventsLabel={viewingOther ? "them" : "you"}
               tooltip={tooltip}
             />
             <p className="mt-3 text-xs text-tone-500">
-              ✕ contact · ! warning, your own only.
+              ✕ contact · ! warning, {viewingOther ? `${focusName}'s` : "your"}{" "}
+              own only.
             </p>
           </Panel>
-          <DamageTimeline perLapInfo={focused["per-lap-info"] ?? []} />
+          {!focusedRestricted && (
+            <DamageTimeline perLapInfo={focused["per-lap-info"] ?? []} />
+          )}
           <Panel title="Every lap">
             <LapTable
               driver={focused}
@@ -746,38 +812,40 @@ export function RaceView({
               bestMs={ownBestMs}
             />
           </Panel>
-          {raceControl.length > 0 && (
-            <details className={cn(cardSurface, "group")}>
-              <summary className="cursor-pointer list-none px-5 py-4 text-sm font-medium text-tone-200 hover:text-tone-50">
-                All race control events, every driver
-                <span className="ml-2 text-xs font-normal text-tone-500">
-                  {raceControl.length} events
-                </span>
-              </summary>
-              <div className="border-t border-tone-800 p-5">
-                <RaceControlTimeline
-                  events={raceControl}
-                  focusedDriver={focused}
-                  incidentHref={incidentHref}
-                />
-              </div>
-            </details>
-          )}
         </>
       )}
 
-      {tab === "tyres" && (
+      {tab === "tyres" && focusedRestricted && (
+        <Panel title="Tyres">
+          <p className="text-sm text-tone-400">
+            {focusName} raced with Restricted telemetry, so their tyres and wear
+            aren't in the save.
+          </p>
+        </Panel>
+      )}
+      {tab === "tyres" && !focusedRestricted && (
         <>
           <Panel
             title="Tyre wear"
             hint="Worst wheel, lap by lap · hover any lap"
+            action={compareAction}
           >
             <LapChart
               laps={totalLaps}
-              panels={[{ kind: "wear", height: 170, wear: series.wear }]}
+              panels={[
+                {
+                  kind: "wear",
+                  height: 170,
+                  wear: series.wear,
+                  compare: compareWear?.wear,
+                },
+              ]}
               bands={bands}
               pits={series.pitInLaps}
               stints={stints}
+              compareStints={compareWear?.stints}
+              comparePits={compareWear?.pitInLaps}
+              stintLabels={stintLabels}
               tooltip={(lap) => ({
                 title: `Lap ${lap}`,
                 rows: [
@@ -786,7 +854,16 @@ export function RaceView({
                         {
                           tone: "you" as const,
                           value: `${Math.round(series.wear[lap - 1]!)}%`,
-                          label: `worst wheel · ${series.compoundByLap.get(lap) ?? ""}`,
+                          label: `${viewingOther ? focusName : "you"} · ${series.compoundByLap.get(lap) ?? ""}`,
+                        },
+                      ]
+                    : []),
+                  ...(compare && compareWear?.wear[lap - 1] != null
+                    ? [
+                        {
+                          tone: "compare" as const,
+                          value: `${Math.round(compareWear.wear[lap - 1]!)}%`,
+                          label: `${compareName} · ${compareWear.compoundByLap.get(lap) ?? ""}`,
                         },
                       ]
                     : []),
@@ -988,7 +1065,7 @@ export function RaceView({
                 )}
               </tbody>
             </table>
-            {fuelLaps != null && (
+            {fuelLaps != null && !viewingOther && (
               <p className="mt-3 text-xs text-tone-500">
                 Fuel at the flag: {fuelLaps >= 0 ? "+" : ""}
                 {fuelLaps.toFixed(1)} laps, the game's own estimate. What to
@@ -1115,7 +1192,7 @@ export function RaceView({
             kind: "session",
             sessionSlug: slug,
             duplicateSlugs: summary?.duplicateSlugs,
-            focusedDriverIndex: focusedIndex,
+            focusedDriverIndex: focusedDriverIndex,
             rivalDriverIndex: compareIndex,
           }}
         />
@@ -1123,30 +1200,64 @@ export function RaceView({
 
       {tab === "results" && (
         <div
-          className={cn(
-            "grid gap-5",
-            panelDriver && "lg:grid-cols-[1fr_20rem]",
-          )}
+          className={cn("grid gap-5", panelDriver && driverDrawerColumnClass)}
         >
-          <Panel className="min-w-0">
-            <RaceResultsTable
-              session={session}
-              speedAnalysis={speedAnalysis}
-              focusedDriverIndex={focusedIndex}
-              raceControlEvents={raceControl}
-              onDriverSelect={(name) => openDriver(name)}
-              selectedDriverName={panelDriver?.["driver-name"]}
-            />
-          </Panel>
+          <div className="flex min-w-0 flex-col gap-5">
+            <Panel className="min-w-0">
+              <RaceResultsTable
+                session={session}
+                speedAnalysis={speedAnalysis}
+                focusedDriverIndex={focusedDriverIndex}
+                raceControlEvents={raceControl}
+                bands={fieldBands}
+                onDriverSelect={openDriver}
+                selectedDriverIndex={panelDriver?.index}
+              />
+            </Panel>
+            {raceControl.length > 0 && (
+              <details className={cn(cardSurface, "group")}>
+                <summary className="cursor-pointer list-none px-5 py-4 text-sm font-medium text-tone-200 hover:text-tone-50">
+                  Race control, every driver
+                  <span className="ml-2 text-xs font-normal text-tone-500">
+                    {raceControl.length} events
+                  </span>
+                </summary>
+                <div className="border-t border-tone-800 p-5">
+                  <RaceControlTimeline
+                    events={raceControl}
+                    focusedDriver={focused}
+                    incidentHref={incidentHref}
+                  />
+                </div>
+              </details>
+            )}
+          </div>
           {panelDriver && (
             <DriverPanel
+              key={panelDriver.index}
+              session={session}
               driver={panelDriver}
-              you={focused}
+              you={player}
               stats={driverStats}
+              bands={fieldBands}
+              penalties={penaltiesForDriver(raceControl, panelDriver, drivers)}
+              compareLabel={viewingOther ? focusName : "you"}
               onClose={() => openDriver(null)}
+              onOpenRace={() => {
+                // A spectator save has no "you" to come back to: the
+                // driver picker's focus moves instead.
+                if (isSpectator) {
+                  setFocusedIndex(panelDriver.index);
+                  openRace(undefined, "first");
+                } else
+                  openRace(
+                    panelDriver,
+                    panelDriver["is-player"] ? "keep" : "first",
+                  );
+              }}
               onCompare={() => {
                 setCompareIndex(panelDriver.index);
-                setTab("lap-telemetry");
+                closeDrawerOnTab("laps");
               }}
             />
           )}

@@ -14,7 +14,9 @@ import {
 } from "../utils/stats/energy";
 import {
   driverBestLapTimeMs,
+  isRestrictedTelemetry,
   sessionDriverBestLapTimeMs,
+  withStintFallback,
 } from "../utils/stats/drivers";
 import {
   getPitLapNumbers,
@@ -35,7 +37,6 @@ import {
 } from "../utils/stats/racePace";
 import { paceFadeSPerLap } from "../utils/stats/pace";
 import {
-  getCompletedStints,
   getDriverStints,
   getLapCompoundMap,
   getNeutralisedLaps,
@@ -155,8 +156,12 @@ function maxPositive(values: Iterable<number>): number {
 export function listRacePaceCompounds(session: TelemetrySession): string[] {
   const lapCounts = new Map<string, number>();
   for (const driver of session["classification-data"]) {
+    // A Restricted rival's tyres read "Unknown": no compound to filter by.
+    if (isRestrictedTelemetry(driver)) continue;
     const perDriver = new Map<string, number>();
-    for (const sample of getRacePaceLapSamples(driver)) {
+    for (const sample of getRacePaceLapSamples(
+      withStintFallback(session, driver),
+    )) {
       if (!sample.compound) continue;
       perDriver.set(sample.compound, (perDriver.get(sample.compound) ?? 0) + 1);
     }
@@ -201,7 +206,10 @@ export function buildRaceDriverStats(
   speedAnalysis: SessionSpeedAnalysis = buildSessionSpeedAnalysis(session),
   compound: string | null = null,
 ): Map<number, RaceDriverStats> {
-  const drivers = session["classification-data"];
+  // The same stops as the strip and the lap chart, older saves included.
+  const drivers = session["classification-data"].map((driver) =>
+    withStintFallback(session, driver),
+  );
   const paceEstimates = new Map(
     drivers.map((driver) => [
       driver.index,
@@ -226,6 +234,7 @@ export function buildRaceDriverStats(
       : driverBestLapTimeMs(driver);
     const racePaceEstimate = paceEstimates.get(driver.index)!;
     const speedProfile = speedAnalysis.profiles.get(driver.index);
+    const restricted = isRestrictedTelemetry(driver);
 
     // Race pace uses eligible racing laps, not all valid laps, because pit
     // transitions and neutralized laps are valid telemetry but poor pace samples.
@@ -245,9 +254,10 @@ export function buildRaceDriverStats(
       speedTrapKmh: speedProfile?.speedTrap?.kmh ?? null,
       speedTrapQuality: speedProfile?.speedTrap?.quality ?? null,
       speedTrapRank: speedProfile?.speedTrap?.rank ?? null,
-      ers: avgErsDeployMj(driver),
-      ersHarv: avgErsHarvestMj(driver),
-      ersHarvestPct: avgErsHarvestUtilization(driver),
+      // Restricted telemetry garbles ERS: no figure, so it never ranks.
+      ers: restricted ? 0 : avgErsDeployMj(driver),
+      ersHarv: restricted ? 0 : avgErsHarvestMj(driver),
+      ersHarvestPct: restricted ? null : avgErsHarvestUtilization(driver),
     });
   }
   return map;
@@ -353,23 +363,23 @@ function compareSpeedStats(
   return sortDir === "desc" ? -comparison : comparison;
 }
 
-export function buildPenaltiesByDriver(
+/** One driver's penalties: by car index when the event names one, by name
+ *  only when no one else in the session shares it. */
+export function penaltiesForDriver(
   raceControlEvents: readonly RaceControlEvent[],
-): Map<string, RaceControlEvent[]> {
-  const map = new Map<string, RaceControlEvent[]>();
-  for (const event of raceControlEvents) {
-    if (event["message-type"] !== "PENALTY" || !event["driver-info"]?.name) {
-      continue;
-    }
-
-    const driverName = event["driver-info"].name;
-    // Keep the full event objects; the table may need more than a count for
-    // tooltips or future steward-context UI.
-    const penalties = map.get(driverName) ?? [];
-    penalties.push(event);
-    map.set(driverName, penalties);
-  }
-  return map;
+  driver: DriverData,
+  drivers: readonly DriverData[],
+): RaceControlEvent[] {
+  const uniqueName =
+    drivers.filter((d) => d["driver-name"] === driver["driver-name"]).length ===
+    1;
+  return raceControlEvents.filter((event) => {
+    if (event["message-type"] !== "PENALTY") return false;
+    const index = event["vehicle-index"];
+    if (typeof index === "number" && index !== 255)
+      return index === driver.index;
+    return uniqueName && event["driver-info"]?.name === driver["driver-name"];
+  });
 }
 
 function compareRaceGap(
@@ -504,6 +514,24 @@ export function buildFallbackRaceRows({
   });
 }
 
+/** A lapped or unclassified car's total is over a shorter distance, so only
+ *  same-lap finishers get a time gap. */
+export function formatFallbackRaceGap(
+  driver: DriverData,
+  leader: DriverData | undefined,
+): string {
+  const fc = driver["final-classification"]!;
+  const status = fc["result-status"];
+  if (status && !/FINISHED/i.test(status)) return status;
+  if (fc.position === 1 || !leader) return "Leader";
+  const lfc = leader["final-classification"]!;
+  const down = lfc["num-laps"] - fc["num-laps"];
+  if (down > 0) return `+${down} lap${down === 1 ? "" : "s"}`;
+  const total = (c: typeof fc) =>
+    c["total-race-time"] + (c["penalties-time"] ?? 0);
+  return `+${(total(fc) - total(lfc)).toFixed(3)}s`;
+}
+
 export function formatRaceGap(entry: TyreStintHistoryV2Entry): string {
   const gap = entry["delta-to-leader"];
   const status = entry["result-status"];
@@ -512,15 +540,6 @@ export function formatRaceGap(entry: TyreStintHistoryV2Entry): string {
   if (gap == null || gap === 0 || gap === "") return "Leader";
   if (typeof gap === "number") return `+${(gap / 1000).toFixed(3)}s`;
   return String(gap);
-}
-
-export function formatRaceStrategy(stints: readonly TyreStint[]): string {
-  const completed = getCompletedStints([...stints]);
-  return completed.length > 0
-    ? completed
-        .map((stint) => stint["tyre-set-data"]["visual-tyre-compound"][0])
-        .join("-")
-    : "–";
 }
 
 function driverBestLap(driver: DriverData): LapHistoryEntry | null {
@@ -634,7 +653,11 @@ export function buildStintComparisonRows({
     );
   const playerLaps = paceLaps(player);
   const others = allDrivers
-    .filter((driver) => driver.index !== player.index)
+    // A Restricted rival's wear isn't real data to compare against.
+    .filter(
+      (driver) =>
+        driver.index !== player.index && !isRestrictedTelemetry(driver),
+    )
     .map((driver) => ({
       driver,
       laps: paceLaps(driver),

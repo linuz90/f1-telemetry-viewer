@@ -22,6 +22,8 @@ interface SectorComparisonProps {
   perLapInfo?: PerLapInfo[];
   /** Lap Telemetry link for a lap, by lap time in ms, when it was recorded whole. */
   lapTraceHref?: (lapTimeMs: number) => string | undefined;
+  /** Whose laps these are, when they aren't yours. */
+  title?: string;
 }
 
 type SectorTone = PerformanceTone;
@@ -73,6 +75,7 @@ export function SectorComparison({
   stints,
   perLapInfo,
   lapTraceHref,
+  title = "Your laps",
 }: SectorComparisonProps) {
   const [showInvalidLaps, setShowInvalidLaps] = useState(false);
   const model = buildSectorBreakdownModel({ laps, stints, perLapInfo });
@@ -93,7 +96,7 @@ export function SectorComparison({
     <div>
       <SectionHeader
         size="sm"
-        title="Your laps"
+        title={title}
         action={
           canFilterInvalidLaps ? (
             <FocusToggle

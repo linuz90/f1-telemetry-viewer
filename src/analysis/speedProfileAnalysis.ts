@@ -1,3 +1,4 @@
+import { isRestrictedTelemetry } from "../utils/stats/drivers";
 import type {
   CarDamage,
   DriverData,
@@ -33,13 +34,6 @@ export interface ProfileBuildState {
 
 function positiveFinite(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value > 0;
-}
-
-export function isRestricted(driver: DriverData): boolean {
-  return (
-    driver["participant-data"]?.["telemetry-setting"]?.trim().toLowerCase() ===
-    "restricted"
-  );
 }
 
 function hasAeroOrPowerFault(damage: CarDamage | undefined): boolean {
@@ -199,7 +193,7 @@ export function buildProfileState(
               kmh: nearestRankPercentile(eligibleSpeeds, 80),
               percentile: 80,
               eligibleLapCount: eligibleSpeeds.length,
-              quality: isRestricted(driver) ? "limited" : "good",
+              quality: isRestrictedTelemetry(driver) ? "limited" : "good",
             }
           : null,
       speedTrap: null,

@@ -64,7 +64,7 @@ export interface BuiltSessionSummary {
 // 14: an all-in-one `.pngt` is a session source; its slug drops `.pngt`.
 // 15: spectator summaries name the driver their laps belong to
 // (`spectatedDriver`).
-export const SESSION_SUMMARY_CACHE_VERSION = 15;
+export const SESSION_SUMMARY_CACHE_VERSION = 16;
 
 function getDrivers(session: TelemetrySession | undefined): DriverData[] {
   return session?.["classification-data"] ?? [];
