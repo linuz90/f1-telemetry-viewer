@@ -162,10 +162,13 @@ function offFromSpotM(
   }
 }
 
-/** One car through the replay, sample by sample in race time. */
+/** One car through the replay, sample by sample. */
 export interface CarTimeline {
   trackLengthM: number;
-  /** Race seconds, strictly increasing. */
+  /**
+   * Seconds, strictly increasing: from the incident's frame, or race time in a
+   * recording without frame numbers.
+   */
   t: Float64Array;
   lap: Int16Array;
   /** Lap distance, metres. */
@@ -390,7 +393,7 @@ export interface CarState {
   gear: number;
 }
 
-/** Where a car was at a race time; null where it was not recorded. */
+/** Where a car was at a time on its timeline; null where it was not recorded. */
 export function carStateAt(
   timeline: CarTimeline,
   atS: number,
@@ -529,7 +532,7 @@ export function passOnTrack(
     : undefined;
 }
 
-/** Whether a timeline was recorded the whole way from one race time to another. */
+/** Whether a timeline was recorded the whole way from one time to another. */
 export function coversSpan(
   timeline: CarTimeline,
   fromS: number,
@@ -537,7 +540,9 @@ export function coversSpan(
 ): boolean {
   const { t, maxGapS = Number.POSITIVE_INFINITY } = timeline;
   if (t[0] > fromS || t[t.length - 1] < toS) return false;
-  for (let i = lowerBound(t, fromS) + 1; i < t.length && t[i - 1] < toS; i += 1)
+  // From the pair around `fromS`: a gap can already be open there.
+  const first = Math.max(1, lowerBound(t, fromS));
+  for (let i = first; i < t.length && t[i - 1] < toS; i += 1)
     if (t[i] - t[i - 1] > maxGapS) return false;
   return true;
 }

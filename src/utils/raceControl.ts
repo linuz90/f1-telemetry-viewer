@@ -13,6 +13,7 @@ const BASE_DETAIL_KEYS = new Set([
   "message-type",
   "involved-drivers",
   "lap-distance",
+  "frame-id",
   "sector",
   "segment-info",
 ]);

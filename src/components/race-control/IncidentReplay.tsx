@@ -88,7 +88,7 @@ function signedSeconds(s: number): string {
 }
 
 /**
- * One race-control incident replayed in race time: the road around it with
+ * One race-control incident replayed in time: the road around it with
  * every car near, and each car's inputs at the replay head. Opens on the
  * moment of the message; Restart plays the run-up.
  */

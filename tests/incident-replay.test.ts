@@ -431,6 +431,86 @@ test("what a flashback undid is cut out of the run-up", () => {
   assert.deepEqual(twice?.t, cut.t);
 });
 
+test("a flashback cuts the same stretch for every car", () => {
+  // Cars stop and start a frame apart: the cut is 1100 to 1699 for both.
+  const a = [
+    frameLap(2, 1000, metres(0, 100)),
+    frameLap(2, 1701, metres(100, 99)),
+  ];
+  const b = [
+    frameLap(2, 1000, metres(0, 99)),
+    frameLap(2, 1700, metres(99, 100)),
+  ];
+  const frames = (t: number | undefined) =>
+    Math.round(((t ?? Number.NaN) * 1000) / FRAME_MS);
+  for (const order of [
+    [a, b],
+    [b, a],
+  ]) {
+    const timelines = frameTimelines(order, 1720, [1699]);
+    const ofA = timelines[order.indexOf(a)];
+    const ofB = timelines[order.indexOf(b)];
+    // Frames 1099 and 1701, 1098 and 1700, with the incident on 1720.
+    assert.deepEqual([ofA?.t[99], ofA?.t[100]].map(frames), [-21, -19]);
+    assert.deepEqual([ofB?.t[98], ofB?.t[99]].map(frames), [-22, -20]);
+  }
+});
+
+test("a frame timeline takes a recorded position and heading, over missing samples", () => {
+  const n = 100;
+  const lapWith = (position: (i: number) => number) => {
+    const { lapNumber, trace } = frameLap(2, 1000, metres(0, n));
+    trace.lap_distance[40] = Number.NaN;
+    return {
+      lapNumber,
+      trace: {
+        ...trace,
+        "motion.position.x": Float32Array.from({ length: n }, (_, i) =>
+          position(i),
+        ),
+        "motion.position.z": new Float32Array(n).fill(7),
+        "motion.yaw": new Float32Array(n).fill(1),
+      },
+    };
+  };
+  const [driven] = frameTimelines(
+    [[lapWith((i) => (i < 2 ? Number.NaN : i))]],
+    1050,
+  );
+  assert.ok(driven);
+  const now = carStateAt(driven, 0);
+  assert.deepEqual([now?.x, now?.z, now?.yaw], [50, 7, 1]);
+  // The first samples have no position yet, and frame 1040 no distance.
+  assert.equal(carStateAt(driven, driven.t[0])?.x, 2);
+  assert.equal(driven.t.length, n - 1);
+  assert.ok(driven.d.every(Number.isFinite));
+  // A sensor that was on but hardly ever fed is not a position.
+  const [unfed] = frameTimelines(
+    [[lapWith((i) => (i < 50 ? Number.NaN : i))]],
+    1050,
+  );
+  assert.equal(unfed?.x, undefined);
+  assert.equal(unfed?.z, undefined);
+});
+
+test("a car is drawn through a gap of up to 0.25 s", () => {
+  const halfway = (gapFrames: number) => {
+    const [timeline] = frameTimelines(
+      [
+        [
+          frameLap(2, 1000, metres(0, 100)),
+          frameLap(2, 1099 + gapFrames, metres(200, 100)),
+        ],
+      ],
+      1100,
+    );
+    assert.ok(timeline);
+    return carStateAt(timeline, (timeline.t[99] + timeline.t[100]) / 2);
+  };
+  assert.ok(halfway(12));
+  assert.equal(halfway(13), null);
+});
+
 test("a car is missing where it wasn't recorded, and after it retires", () => {
   const [gappy, retired] = frameTimelines(
     [
@@ -447,6 +527,8 @@ test("a car is missing where it wasn't recorded, and after it retires", () => {
   assert.equal(carStateAt(retired, 0)?.d, 150);
   assert.equal(carStateAt(retired, 1), null);
   assert.equal(coversSpan(gappy, -1.5, 1.5), false);
+  // The gap is already open where this span starts.
+  assert.equal(coversSpan(gappy, 0, 1.5), false);
   assert.equal(coversSpan(retired, -1.5, 0), true);
 });
 

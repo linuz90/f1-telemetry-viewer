@@ -7,7 +7,7 @@ type ReplaySpeed = (typeof REPLAY_SPEEDS)[number];
 const MAX_FRAME_S = 0.1;
 
 /**
- * The replay head in race seconds, between `fromS` and `toS`, opening on
+ * The replay head in seconds, between `fromS` and `toS`, opening on
  * `startS` (the incident). Its controls match `PlaybackControls`.
  */
 export function useReplayClock(fromS: number, toS: number, startS: number) {
