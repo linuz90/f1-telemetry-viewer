@@ -389,7 +389,15 @@ export function RaceResultsTable({
     <div>
       <SectionHeader
         size="sm"
-        hint={onDriverSelect ? "Click a driver to see their race" : undefined}
+        hint={
+          onDriverSelect
+            ? `Click a driver to see their race${
+                view === "strategy" && bands.length > 0
+                  ? ". Hatched laps ran under the safety car."
+                  : ""
+              }`
+            : undefined
+        }
         action={
           <div className="flex flex-wrap items-center gap-2">
             {view === "pace" && raceCompounds.length > 1 && (

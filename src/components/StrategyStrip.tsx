@@ -11,6 +11,8 @@ import { Tooltip } from "./Tooltip";
 const LETTER_MIN_SHARE = 0.07;
 const WEAR_MIN_SHARE = 0.16;
 const WEAR_MIN_SHARE_PHONE = 0.3;
+/** ...and a set fitted at a stop also carries its pit lap, so it needs more. */
+const WEAR_MIN_SHARE_PHONE_AFTER_STOP = 0.45;
 
 const pct = (laps: number, total: number) => `${(laps / total) * 100}%`;
 
@@ -52,10 +54,20 @@ export function StrategyAxis({ laps }: { laps: number }) {
   );
 }
 
+/** Below this share a phone's strip drops the pit lap and keeps the letter. */
+const PIT_LAP_MIN_SHARE_PHONE = 0.15;
+
+/** Diagonal hatch over safety-car laps, drawn on the bars so it shows on
+ *  every driver's tyres. Dark stripes read on every compound colour in both
+ *  themes (a light hatch vanished on Hards); labels sit above it. */
+const SAFETY_CAR_HATCH =
+  "repeating-linear-gradient(135deg, color-mix(in oklab, var(--color-zinc-950) 30%, transparent) 0 1.5px, transparent 1.5px 4px)";
+
 /**
  * One driver's race on the shared lap axis: a bar per stint in its
- * compound's colour with the worst wheel's wear when it ended, a ✕ where
- * something broke, and safety-car laps washed grey behind.
+ * compound's colour, each stop's in-lap at the start of the next bar, the
+ * worst wheel's wear when the set came off at its end, a ✕ where something
+ * broke, and safety-car laps hatched across.
  */
 export function StrategyStrip({
   race,
@@ -74,18 +86,9 @@ export function StrategyStrip({
   const lastTo = race.stints.at(-1)?.to ?? 0;
   return (
     <div className="relative h-5 w-full min-w-36">
-      {bands.map((band) => (
-        <div
-          key={`${band.label}-${band.from}`}
-          title={band.label === "SC" ? "Safety car" : "Virtual safety car"}
-          className="absolute inset-y-0 bg-tone-500/20"
-          style={{
-            left: pct(band.from - 1, total),
-            width: pct(band.to - band.from + 1, total),
-          }}
-        />
-      ))}
-      {race.stints.map((stint) => {
+      {race.stints.map((stint, i) => {
+        // The in-lap of the stop that fitted this set.
+        const pitLap = i > 0 ? race.stints[i - 1].to : null;
         const share = stint.laps / total;
         const color = stint.compound
           ? getCompoundColor(stint.compound)
@@ -105,17 +108,32 @@ export function StrategyStrip({
                   : color,
               }}
             >
-              <span>
-                {share >= LETTER_MIN_SHARE && stint.compound
-                  ? stint.compound[0]
-                  : ""}
-              </span>
+              {share >= LETTER_MIN_SHARE ? (
+                <span className="relative z-10 flex items-baseline gap-0.5">
+                  {pitLap != null && (
+                    <span
+                      className={cn(
+                        "font-medium tabular-nums opacity-75",
+                        share < PIT_LAP_MIN_SHARE_PHONE && "max-sm:hidden",
+                      )}
+                    >
+                      {pitLap}
+                    </span>
+                  )}
+                  {stint.compound?.[0]}
+                </span>
+              ) : (
+                <span />
+              )}
               {share >= WEAR_MIN_SHARE && stint.endWear != null && (
                 <span
                   className={cn(
-                    "font-medium tabular-nums opacity-75",
+                    "relative z-10 font-medium tabular-nums opacity-75",
                     // A phone's strip is too narrow for a short stint's label.
-                    share < WEAR_MIN_SHARE_PHONE && "max-sm:hidden",
+                    share <
+                      (pitLap != null
+                        ? WEAR_MIN_SHARE_PHONE_AFTER_STOP
+                        : WEAR_MIN_SHARE_PHONE) && "max-sm:hidden",
                   )}
                 >
                   {Math.round(stint.endWear)}%
@@ -125,6 +143,18 @@ export function StrategyStrip({
           </Tooltip>
         );
       })}
+      {bands.map((band) => (
+        <div
+          key={`${band.label}-${band.from}`}
+          aria-hidden
+          className="pointer-events-none absolute inset-y-0.5"
+          style={{
+            left: pct(band.from - 1, total),
+            width: pct(band.to - band.from + 1, total),
+            backgroundImage: SAFETY_CAR_HATCH,
+          }}
+        />
+      ))}
       {hitLaps.map((lap) => (
         <Tooltip
           key={lap}
