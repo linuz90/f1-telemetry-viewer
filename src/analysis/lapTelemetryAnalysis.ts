@@ -1561,8 +1561,8 @@ function gearName(gear: number) {
 
 function throughMinimum(lap: PreparedLap, e: UnitLapEvidence) {
   if (!lap.recorded?.gear) return;
-  const from = e.minSpeedD - GEAR_WINDOW_M,
-    to = e.minSpeedD + GEAR_WINDOW_M;
+  const from = Math.max(0, e.minSpeedD - GEAR_WINDOW_M),
+    to = Math.min(lap.trackLengthM, e.minSpeedD + GEAR_WINDOW_M);
   const gears = new Map<number, number>();
   const sequence: number[] = [];
   scan(lap, from, to, (i) => {
