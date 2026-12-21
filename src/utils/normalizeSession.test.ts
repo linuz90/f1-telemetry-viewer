@@ -8,7 +8,10 @@ import type {
   TelemetrySession,
 } from "../types/telemetry";
 import { normalizeSession } from "./normalizeSession";
-import { formatRaceControlLocation } from "./raceControl";
+import {
+  formatRaceControlLocation,
+  raceControlEventMatchesSearch,
+} from "./raceControl";
 import { getTrackCorners } from "./tracks";
 
 const existingHistory: SessionHistory = {
@@ -154,6 +157,20 @@ test("other tracks and other layout lengths keep the exporter's numbers", () => 
   normalizeSession(otherTrack);
   assert.deepEqual(locations(otherLayout), ["T15 - Prost"]);
   assert.deepEqual(locations(otherTrack), ["T15 - Prost"]);
+});
+
+test("race control search reads a message's details, not its frame number", () => {
+  const event = {
+    id: 1,
+    timestamp: 0,
+    "message-type": "PENALTY",
+    "involved-drivers": [1],
+    "lap-number": 3,
+    "frame-id": 9294,
+    "penalty-type": "Warning",
+  } as unknown as RaceControlEvent;
+  assert.equal(raceControlEventMatchesSearch(event, "warning", 0), true);
+  assert.equal(raceControlEventMatchesSearch(event, "9294", 0), false);
 });
 
 test("turn fixes agree with the official turn markers", () => {

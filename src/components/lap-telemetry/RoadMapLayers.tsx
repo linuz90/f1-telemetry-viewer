@@ -171,12 +171,13 @@ export function StartLine({
 }
 
 /** Text that keeps its size on screen whatever the zoom, with a halo in the surface colour. */
-function MapText({
+export function MapText({
   x,
   y,
   sizePx,
   pxPerM,
   className,
+  fill,
   children,
 }: {
   x: number;
@@ -184,6 +185,8 @@ function MapText({
   sizePx: number;
   pxPerM: number;
   className?: string;
+  /** A colour for the text itself, over the class's. */
+  fill?: string;
   children: ReactNode;
 }) {
   const size = sizePx / (pxPerM || 1);
@@ -195,6 +198,7 @@ function MapText({
       textAnchor="middle"
       dominantBaseline="central"
       strokeWidth={size * 0.3}
+      fill={fill}
       className={cn(
         "pointer-events-none stroke-tone-950 [paint-order:stroke] [stroke-linejoin:round]",
         className,
@@ -625,7 +629,7 @@ const TANGENT_SPAN_M = 3;
 const MIN_TANGENT_M = 0.5;
 
 /** A real car, metres, as Pits n' Giggles' track radar draws it. */
-function carSize(recording: { formula?: string; gameYear?: number }) {
+export function carSize(recording: { formula?: string; gameYear?: number }) {
   if (isF126(recording)) return { lengthM: 5.4, widthM: 1.9 };
   if (getFormulaKey(recording.formula) === "f2")
     return { lengthM: 5.285, widthM: 1.9 };
@@ -664,12 +668,16 @@ export function Cars({
   if (hover === null || pxPerM <= 0) return null;
   const { grid, laps, trackLengthM } = series;
   const elapsed = valueAt(grid, laps[0].time, hover);
+  // A comparison shown without gaps (a car and the one lapping it) has no
+  // shared moment, so every car sits at the cursor.
+  const together = laps.length > 1 && series.gaps.length === 0;
   return laps
     .map((lap, index) => {
       const slot = slots.find((entry) => entry.key === lap.key);
       // One drawn line means the laps share it (the time layer's centre line).
       const line = drawn[index] ?? drawn[0];
-      const distance = index === 0 ? hover : valueAt(lap.time, grid, elapsed);
+      const distance =
+        index === 0 || together ? hover : valueAt(lap.time, grid, elapsed);
       const x = valueAt(grid, line.x, distance);
       const y = valueAt(grid, line.y, distance);
       const heading = line.driven ? lines[index]?.heading : undefined;
@@ -712,7 +720,7 @@ export function Cars({
 }
 
 /** A car seen from above, nose along +x, centred on the origin. */
-function carPath(length: number, width: number): string {
+export function carPath(length: number, width: number): string {
   const back = -length / 2;
   const shoulder = length * 0.2;
   const nose = length / 2;

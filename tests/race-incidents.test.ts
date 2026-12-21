@@ -168,7 +168,28 @@ test("a car that never finished the lap does not pin the other car", () => {
       incident?.laps.find((lap) => lap.driverIndex === 7)?.lapNumber,
       3,
     );
+    // The moment comes from car 7's completed lap, not car 6's borrowed
+    // time: 211 + 0.7 × 72 = 261.4 s.
+    assert.ok(
+      incident?.momentS !== undefined &&
+        Math.abs(incident.momentS - 261.4) < 0.01,
+    );
   }
+});
+
+test("a first-lap crash out is timed by the field's first lap", () => {
+  // Neither car finished lap 1; the leader ran it in 60 s.
+  const incident = raceIncident(
+    session([driver(5, []), driver(6, [])]),
+    event({
+      "involved-drivers": [5, 6],
+      "lap-number": 1,
+      "lap-distance": 1000,
+    }),
+  );
+  assert.ok(
+    incident?.momentS !== undefined && Math.abs(incident.momentS - 15) < 0.01,
+  );
 });
 
 test("a partial lap just before the incident leaves that car out", () => {
@@ -227,4 +248,118 @@ test("pit-lane swaps and messages without a spot are not incidents", () => {
     raceIncident(session(), event({ "message-type": "PENALTY" })),
     null,
   );
+});
+
+test("cars either side of the line meet at the line, not a lap apart", () => {
+  // Car 5 began lap 2 at 80 s and is 2 m past the line; car 6 is a few metres
+  // short of finishing its lap 1, at 80.1 s.
+  const race = session([driver(5, [80_000]), driver(6, [80_100])]);
+  const incident = raceIncident(
+    race,
+    event({
+      "involved-drivers": [5, 6],
+      "lap-number": 2,
+      "lap-distance": 2,
+      "car-laps": [2, 1],
+    }),
+  );
+  assert.ok(
+    incident?.momentS !== undefined && Math.abs(incident.momentS - 80.1) < 0.5,
+    String(incident?.momentS),
+  );
+});
+
+test("a collision after the winner's message is not put on the last lap", () => {
+  // The leader finishes lap 4 at 240 s and wins; the message still says lap 4.
+  const race = {
+    ...session(),
+    "session-info": { "track-length": TRACK_LENGTH_M, "total-laps": 4 },
+    "race-control": [
+      event({ id: 5, "message-type": "RACE_WINNER", "involved-drivers": [0] }),
+    ],
+  } as unknown as TelemetrySession;
+  const onLastLap = event({ id: 4, "lap-number": 4, "lap-distance": 1000 });
+  assert.deepEqual(
+    raceIncident(race, onLastLap)?.laps.map((lap) => lap.lapNumber),
+    [4, 4],
+  );
+  // On the slowing-down lap, which the lap history and recording don't hold.
+  assert.equal(raceIncident(race, { ...onLastLap, id: 6 }), null);
+});
+
+test("the moment comes from the involved car that kept an even pace", () => {
+  // Car 7 stopped on lap 1 and took 160 s; car 8, a lap ahead, ran 60 s laps
+  // and reached 3700 m of lap 2 at 60 + 0.925 × 60 = 115.5 s.
+  const race = session([driver(7, [160_000]), driver(8, [60_000, 60_000])]);
+  const incident = raceIncident(
+    race,
+    event({
+      "involved-drivers": [7, 8],
+      "lap-distance": 3700,
+      "car-laps": [1, 2],
+    }),
+  );
+  assert.ok(
+    incident?.momentS !== undefined &&
+      Math.abs(incident.momentS - 115.5) < 0.01,
+    String(incident?.momentS),
+  );
+});
+
+test("a lapped car still on its last lap after the winner's message is put there", () => {
+  // The winner finishes at 240 s. Cars 5 and 6, laps of 117, 118 and 90 s,
+  // reach 3600 m of their last lap at 235 + 0.9 × 90 = 316 s.
+  const race = {
+    ...session([
+      driver(5, [117_000, 118_000, 90_000]),
+      driver(6, [117_000, 118_000, 90_000]),
+    ]),
+    "session-info": { "track-length": TRACK_LENGTH_M, "total-laps": 4 },
+    "race-control": [
+      event({ id: 5, "message-type": "RACE_WINNER", "involved-drivers": [0] }),
+    ],
+  } as unknown as TelemetrySession;
+  const incident = raceIncident(
+    race,
+    event({
+      id: 6,
+      "involved-drivers": [5, 6],
+      "lap-number": 4,
+      "lap-distance": 3600,
+    }),
+  );
+  assert.deepEqual(
+    incident?.laps.map((lap) => lap.lapNumber),
+    [3, 3],
+  );
+});
+
+test("a finisher whose last lap has no time is still on it after the winner's message", () => {
+  // Car 9's lap 4 has only a sector fragment, but it was classified with 4
+  // laps; with car 2 it reaches 3900 m of lap 4 at 186 + 0.975 × 62 = 246.5 s,
+  // after the winner's finish at 240 s.
+  const car9 = {
+    ...driver(9, [62_000, 62_000, 62_000, 62_000], 4),
+    "final-classification": { "num-laps": 4 },
+  } as unknown as DriverData;
+  const race = {
+    ...session([car9]),
+    "session-info": { "track-length": TRACK_LENGTH_M, "total-laps": 4 },
+    "race-control": [
+      event({ id: 5, "message-type": "RACE_WINNER", "involved-drivers": [0] }),
+    ],
+  } as unknown as TelemetrySession;
+  const incident = raceIncident(
+    race,
+    event({
+      id: 6,
+      "involved-drivers": [9, 2],
+      "lap-number": 4,
+      "lap-distance": 3900,
+    }),
+  );
+  assert.deepEqual(incident?.laps, [
+    { driverIndex: 9, lapNumber: 4 },
+    { driverIndex: 2, lapNumber: 4 },
+  ]);
 });

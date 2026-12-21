@@ -100,6 +100,12 @@ const UNIT_GAP_HALF_WINDOW_M = 20;
  */
 const CLOCK_RESYNC_WINDOW_M = 80;
 /**
+ * Faster than any car (360 km/h): a lap recorded from mid-lap whose clock
+ * says it got there sooner was reset on the way (one lap in 628 of two real
+ * races), so it is timed from the line instead.
+ */
+const FASTEST_MPS = 100;
+/**
  * A clock step that disagrees with distance over speed by more than this,
  * within the window, is a correction. Steady steps agree to a few ms;
  * corrections are 40–350 ms. Outside the window lap distance can run up to
@@ -284,6 +290,12 @@ export interface LapContext {
   /** Started on the grid, as recorded; a race's lap 1 counts either way. */
   standingStart?: boolean;
   lapTimeMs: number;
+  /**
+   * No official lap time: a crash or the save's end cut the lap short. Its
+   * rebuilt clock is kept as recorded rather than stretched onto
+   * `lapTimeMs`, which then only bounds the standing-start clock.
+   */
+  untimed?: boolean;
   /** Official elapsed time at the ends of sectors 1 and 2, from the paired session JSON. */
   sectorEndsMs?: [number, number];
   compound?: string;
@@ -370,7 +382,7 @@ export function valueAt(
 }
 
 /** Forward-fill NaNs; leading NaNs take the first finite value. */
-function fillGaps(values: Float64Array): void {
+export function fillGaps(values: Float64Array): void {
   let last = 0;
   for (const value of values) {
     if (Number.isFinite(value)) {
@@ -413,6 +425,25 @@ function lapClock(
     sectorStartsM[1] < trackLengthM
       ? sectorStartsM
       : undefined;
+  // The official times along the lap: the line, the sector starts when the
+  // splits are known, and the lap time.
+  const ends = context.sectorEndsMs;
+  const lapAnchors: [number, number][] =
+    sectors &&
+    ends &&
+    0 < ends[0] &&
+    ends[0] < ends[1] &&
+    ends[1] < context.lapTimeMs
+      ? [
+          [0, 0],
+          [sectors[0], ends[0] / 1000],
+          [sectors[1], ends[1] / 1000],
+          [trackLengthM, lapTimeS],
+        ]
+      : [
+          [0, 0],
+          [trackLengthM, lapTimeS],
+        ];
   // Seconds from the line to each sample at the speeds between: the time when
   // there is no clock, and the yardstick for clock steps when there is.
   const travel = new Float64Array(n);
@@ -430,6 +461,8 @@ function lapClock(
   }
   let t: Float64Array;
   let clockDriftS: number | undefined;
+  // Where and when the recording began, for a lap recorded from mid-lap.
+  let recordedFrom: [number, number] | undefined;
   if (moved < clock.length / 4) {
     t = Float64Array.from(travel);
   } else {
@@ -450,6 +483,18 @@ function lapClock(
       }
       const gridClock = clock[start - 1] - (travel[start] - travel[1]);
       if (gridClock >= 0 && gridClock < lapTimeS) t[1] = gridClock;
+    }
+    // A lap recorded from mid-lap (a save that began there) starts at its
+    // own clock, not the time to drive there from the line, when that clock
+    // fits: no faster than any car, and before the next official time.
+    const nextOfficialS = lapAnchors.find(([x]) => x > d[1])?.[1] ?? lapTimeS;
+    if (
+      d[1] > CLOCK_RESYNC_WINDOW_M &&
+      clock[0] >= d[1] / FASTEST_MPS &&
+      clock[0] < nextOfficialS
+    ) {
+      t[1] = clock[0];
+      recordedFrom = [d[1], clock[0]];
     }
     let last = 1;
     for (let i = 2; i < n - 1; i += 1) {
@@ -480,25 +525,15 @@ function lapClock(
     }
     clockDriftS = t[n - 1] - lapTimeS;
   }
+  if (context.untimed) return { t };
 
-  // Stretch each stretch between anchors onto the official time.
-  const ends = context.sectorEndsMs;
-  const anchors: [number, number][] =
-    sectors &&
-    ends &&
-    0 < ends[0] &&
-    ends[0] < ends[1] &&
-    ends[1] < context.lapTimeMs
-      ? [
-          [0, 0],
-          [sectors[0], ends[0] / 1000],
-          [sectors[1], ends[1] / 1000],
-          [trackLengthM, lapTimeS],
-        ]
-      : [
-          [0, 0],
-          [trackLengthM, lapTimeS],
-        ];
+  // Stretch each stretch between anchors onto the official time. A lap
+  // recorded from mid-lap keeps its own start: the anchors behind it have
+  // no samples to stretch.
+  const start = recordedFrom;
+  const anchors = start
+    ? [start, ...lapAnchors.filter(([x]) => x > start[0])]
+    : lapAnchors;
   const from = anchors.map(([x]) => valueAt(d, t, x));
   const rebuilt = Float64Array.from(t);
   let k = 0;
@@ -514,7 +549,7 @@ function lapClock(
 }
 
 /** Share of a lap's samples a channel needs a value on to count as recorded. Judgement. */
-const RECORDED_MIN_SHARE = 0.9;
+export const RECORDED_MIN_SHARE = 0.9;
 
 const SURFACE_CHANNELS = [
   "surface_type.fl",

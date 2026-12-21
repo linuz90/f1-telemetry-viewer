@@ -504,7 +504,7 @@ function InputTrail({
   );
 }
 
-function InputBar({
+export function InputBar({
   label,
   readout,
   wide = false,
@@ -554,7 +554,7 @@ function InputBar({
 }
 
 /** Wheel outline turned by the steering input. */
-function SteeringWheel({
+export function SteeringWheel({
   steering,
   className,
 }: {

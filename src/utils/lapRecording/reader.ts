@@ -421,7 +421,12 @@ export async function openLapArchive(
 ): Promise<LapArchive> {
   const file = await open(data);
   // The API serves every sensor, as Pits n' Giggles' does, not only the viewer's channels.
-  const keys = ["lap_distance", "lap_time_ms", ...Object.keys(file.sensors)];
+  const keys = [
+    "lap_distance",
+    "lap_time_ms",
+    "frame_id",
+    ...Object.keys(file.sensors),
+  ];
   return {
     readLap: (driverIndex, lapNumber) =>
       readFileLap(file, driverIndex, lapNumber, keys),
@@ -584,6 +589,7 @@ export async function openLapRecording(
 const LAP_CHANNELS: readonly LapChannel[] = [
   "lap_distance",
   "lap_time_ms",
+  "frame_id",
   "speed",
   "throttle",
   "brake",

@@ -13,6 +13,9 @@ export const LAP_RECORDING_EXTENSION = ".pngt";
 export type LapChannel =
   | "lap_distance"
   | "lap_time_ms"
+  // The game's frame number, the same for every car at one instant and never
+  // going back. In recordings from `.pngt` version 3 on.
+  | "frame_id"
   | "speed"
   | "throttle"
   | "brake"

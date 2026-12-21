@@ -122,22 +122,34 @@ export function useLapTraces(refs: readonly LapRef[]): LapTraceState[] {
 }
 
 /**
- * The manifest of a session's recording with complete laps. `sessionSlugs`
+ * A session's recording with complete laps, or with any recorded lap
+ * (`anyLaps`): its summary at once, its manifest once loaded, whether either
+ * is still on the way, and whether either failed to load. `sessionSlugs`
  * takes a session's saves (`sessionSaveSlugs()`), since dedupe can leave its
  * recording on a hidden one.
  */
-function useSessionRecordingManifest(
+export function useSessionRecording(
   sessionSlugs: readonly string[],
-): LapRecordingManifest | undefined {
+  { anyLaps = false }: { anyLaps?: boolean } = {},
+): {
+  recording?: LapRecordingSummary;
+  manifest?: LapRecordingManifest;
+  pending: boolean;
+  failed: boolean;
+} {
   const { mode, lapRecordingStore } = useTelemetry();
-  const { recordings } = useLapRecordingList();
+  const { recordings, loading, failed: listFailed } = useLapRecordingList();
   const recording = recordings.find(
     (entry) =>
       !!entry.sessionSlug &&
       sessionSlugs.includes(entry.sessionSlug) &&
-      entry.completeLapCount > 0,
+      (anyLaps || entry.completeLapCount > 0),
   );
-  const { data: manifest } = useQuery({
+  const {
+    data: manifest,
+    isPending,
+    isError,
+  } = useQuery({
     ...lapRecordingManifestQueryOptions(
       mode,
       recording?.id ?? "",
@@ -145,7 +157,14 @@ function useSessionRecordingManifest(
     ),
     enabled: !!recording,
   });
-  return recording ? manifest : undefined;
+  return {
+    recording,
+    manifest: recording ? manifest : undefined,
+    pending: loading || (!!recording && isPending),
+    // A failed refresh keeps what was loaded: only a failure with nothing to
+    // show counts.
+    failed: recording ? isError && !manifest : listFailed,
+  };
 }
 
 /**
@@ -158,7 +177,7 @@ export function useRecordedLapFinder(
   sessionSlugs: readonly string[],
   driverIndex: number | "player" | undefined,
 ): ((lapTimeMs: number) => LapRef | undefined) | undefined {
-  const manifest = useSessionRecordingManifest(sessionSlugs);
+  const { manifest } = useSessionRecording(sessionSlugs);
   const index = driverIndex === "player" ? manifest?.playerIndex : driverIndex;
   return useMemo(() => {
     const driver = manifest?.drivers.find((entry) => entry.index === index);
@@ -210,7 +229,7 @@ export function useIncidentTraceLinks(
   focusedDriverIndex: number | undefined,
 ): ((event: RaceControlEvent) => string | undefined) | undefined {
   const ownSave = useMemo(() => [sessionSlug], [sessionSlug]);
-  const manifest = useSessionRecordingManifest(ownSave);
+  const { manifest } = useSessionRecording(ownSave);
   return useMemo(() => {
     if (!manifest) return undefined;
     // The laps the section can select: `manifestCandidates()`'s rule.
