@@ -6,7 +6,14 @@ const iconButton =
   "inline-flex size-6 items-center justify-center rounded-md text-tone-400 transition-colors hover:bg-tone-800 hover:text-tone-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-tone-600";
 
 /** Play/pause, restart and speed for the lap cursor. */
-export function PlaybackControls({ playback }: { playback: LapPlayback }) {
+export function PlaybackControls({
+  playback,
+}: {
+  playback: Pick<
+    LapPlayback,
+    "playing" | "speed" | "toggle" | "restart" | "cycleSpeed"
+  >;
+}) {
   const { playing, speed, toggle, restart, cycleSpeed } = playback;
   return (
     <div className="flex shrink-0 items-center gap-0.5">

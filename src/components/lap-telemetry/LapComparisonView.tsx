@@ -1,5 +1,7 @@
-import { CircleHelp, X } from "lucide-react";
+import { CircleHelp, View, X } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { coachStops } from "../../analysis/lapCoach";
+import { LapCoach, hasCockpit } from "./LapCoach";
 import { buildEnergyLedger } from "../../analysis/lapEnergy";
 import {
   buildLapSeries,
@@ -14,7 +16,7 @@ import { LAP_POSITION_HINT_STORAGE_KEY } from "../../constants/storage";
 import { useTrackMap } from "../../hooks/useTrackMap";
 import { cn } from "../../utils/cn";
 import { readStoredBoolean, writeStoredBoolean } from "../../utils/storage";
-import { getTrackCorners } from "../../utils/tracks";
+import { getTrackCorners, getTrackId } from "../../utils/tracks";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { Skeleton } from "../ui/Skeleton";
 import { wellClass } from "../ui/surfaces";
@@ -105,7 +107,8 @@ export function LapComparisonView({
     incidentAtM === undefined
       ? undefined
       : Math.min(lapLengthM, Math.max(0, incidentAtM));
-  const [zoom, setZoom] = useState<[number, number] | null>(() =>
+  const [loop, setLoop] = useState<[number, number] | null>(null);
+  const [zoom, updateZoom] = useState<[number, number] | null>(() =>
     incidentD === undefined
       ? null
       : [
@@ -249,11 +252,30 @@ export function LapComparisonView({
     (): [number, number] => zoom ?? [0, trackLengthM],
     [zoom, trackLengthM],
   );
+  const layout = track ? getTrackId(track) : "";
+  const [ready, setReady] = useState(false);
+  const [cockpit, setCockpit] = useState(false);
+  const [mode, setMode] = useState<"Coach" | "Free">("Coach");
+
+  const stops = useMemo(
+    () => coachStops(cockpit ? comparison : null),
+    [cockpit, comparison],
+  );
+  const corners = useMemo(
+    () => (track ? getTrackCorners(track, trackLengthM) : []),
+    [track, trackLengthM],
+  );
+  function setZoom(next: [number, number] | null) {
+    setLoop(null);
+    updateZoom(next);
+  }
   const playback = useLapPlayback({
     store: hoverStore,
     grid: series.grid,
     time: series.laps[0].time,
     range: domain,
+    loop: ready ? loop : null,
+    stops: ready && mode === "Coach" ? stops : undefined,
   });
   // A stored preference can hide every pane these laps can draw, e.g. Gap
   // alone and then a single lap; fall back to the defaults.
@@ -492,6 +514,25 @@ export function LapComparisonView({
           ]}
         />
       )}
+      {lines && hasCockpit(layout) && (
+        <button
+          type="button"
+          aria-pressed={cockpit}
+          onClick={() => {
+            setCockpit(!cockpit);
+            setLoop(null);
+          }}
+          className={cn(
+            "flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium",
+            cockpit
+              ? "bg-tone-800 text-tone-100"
+              : "text-tone-400 ring-1 ring-inset ring-tone-800 hover:text-tone-100",
+          )}
+        >
+          <View className="size-3.5" />
+          Lap Coach
+        </button>
+      )}
       <TracePaneMenu
         available={availablePanes}
         visibility={visibility}
@@ -535,6 +576,28 @@ export function LapComparisonView({
 
   const traces = (
     <>
+      {cockpit && lines && (
+        <LapCoach
+          layout={layout}
+          onReady={setReady}
+          series={series}
+          lines={lines}
+          batteryMj={ersCapacityJ(laps[0].context) / 1_000_000}
+          name={
+            comparisonSlot ? `L${comparisonSlot.candidate.ref.lapNumber}` : ""
+          }
+          store={hoverStore}
+          playback={playback}
+          range={domain}
+          mode={mode}
+          setMode={setMode}
+          loop={loop}
+          setLoop={setLoop}
+          stops={stops}
+          corners={corners}
+          onLeaveZoom={() => setZoomPreset("all")}
+        />
+      )}
       <LapTraceCharts
         series={series}
         slots={slots}

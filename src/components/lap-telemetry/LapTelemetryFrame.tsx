@@ -1,5 +1,7 @@
 import { Maximize2, Minimize2 } from "lucide-react";
 import {
+  useCallback,
+  type RefObject,
   useEffect,
   useRef,
   useState,
@@ -86,56 +88,8 @@ export function LapTelemetryFrame({
     }
   };
 
-  useEffect(() => {
-    if (!full) return;
-    // The page behind keeps its place instead of scrolling under the card.
-    const root = document.documentElement;
-    const overflow = root.style.overflow;
-    root.style.overflow = "hidden";
-    // Esc leaves full screen only when nothing else claimed it, such as a
-    // menu closing or the traces' zoom resetting, so the check waits until
-    // every listener has run.
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      setTimeout(() => {
-        if (!event.defaultPrevented) switchTo(false);
-      });
-    };
-    // The page under the card is out of reach while it covers it, for Tab
-    // and screen readers alike: every branch of the app beside the card's
-    // own ancestors goes inert, including one the page mounts meanwhile,
-    // such as the lap picker an import adds. Menus and dialogs portal
-    // outside the app root, so they still work.
-    const app = document.getElementById("root");
-    const path = new Set<Element>();
-    for (
-      let node: Element | null = ref.current;
-      node && node !== app;
-      node = node.parentElement
-    )
-      path.add(node);
-    const parents = [...path].flatMap((node) => node.parentElement ?? []);
-    const covered: Element[] = [];
-    const cover = (parent: Element) => {
-      for (const child of parent.children) {
-        if (path.has(child) || child.hasAttribute("inert")) continue;
-        child.setAttribute("inert", "");
-        covered.push(child);
-      }
-    };
-    parents.forEach(cover);
-    const observer = new MutationObserver((records) =>
-      records.forEach((record) => cover(record.target as Element)),
-    );
-    for (const parent of parents) observer.observe(parent, { childList: true });
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      root.style.overflow = overflow;
-      window.removeEventListener("keydown", onKeyDown);
-      observer.disconnect();
-      for (const element of covered) element.removeAttribute("inert");
-    };
-  }, [full]);
+  const exit = useCallback(() => switchTo(false), []);
+  useLapFullScreen(full, ref, exit);
 
   // On the page, equal negative margins centre the card on the app, since
   // the page column is centred; the root's client width leaves out a classic
@@ -217,4 +171,61 @@ function subscribeToResize(listener: () => void) {
     observer.disconnect();
     window.removeEventListener("resize", listener);
   };
+}
+
+export function useLapFullScreen(
+  full: boolean,
+  ref: RefObject<HTMLElement | null>,
+  exit: () => void,
+) {
+  useEffect(() => {
+    if (!full) return;
+    // The page behind keeps its place instead of scrolling under the card.
+    const root = document.documentElement;
+    const overflow = root.style.overflow;
+    root.style.overflow = "hidden";
+    // Esc leaves full screen only when nothing else claimed it, such as a
+    // menu closing or the traces' zoom resetting, so the check waits until
+    // every listener has run.
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setTimeout(() => {
+        if (!event.defaultPrevented) exit();
+      });
+    };
+    // The page under the card is out of reach while it covers it, for Tab
+    // and screen readers alike: every branch of the app beside the card's
+    // own ancestors goes inert, including one the page mounts meanwhile,
+    // such as the lap picker an import adds. Menus and dialogs portal
+    // outside the app root, so they still work.
+    const app = document.getElementById("root");
+    const path = new Set<Element>();
+    for (
+      let node: Element | null = ref.current;
+      node && node !== app;
+      node = node.parentElement
+    )
+      path.add(node);
+    const parents = [...path].flatMap((node) => node.parentElement ?? []);
+    const covered: Element[] = [];
+    const cover = (parent: Element) => {
+      for (const child of parent.children) {
+        if (path.has(child) || child.hasAttribute("inert")) continue;
+        child.setAttribute("inert", "");
+        covered.push(child);
+      }
+    };
+    parents.forEach(cover);
+    const observer = new MutationObserver((records) =>
+      records.forEach((record) => cover(record.target as Element)),
+    );
+    for (const parent of parents) observer.observe(parent, { childList: true });
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      root.style.overflow = overflow;
+      window.removeEventListener("keydown", onKeyDown);
+      observer.disconnect();
+      for (const element of covered) element.removeAttribute("inert");
+    };
+  }, [full, ref, exit]);
 }

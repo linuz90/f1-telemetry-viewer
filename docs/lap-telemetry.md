@@ -35,6 +35,15 @@ Lap recordings (`.pngt`, Pits n' Giggles 5.0 beta) and the Lap telemetry tab tha
 - `buildLapLine()` takes yaw in the track radar's frame (at yaw ψ the car faces world (sin ψ, cos ψ)) and drops it when it disagrees with the line's direction over the lap, which only a wrong frame or a channel holding something else would do. Held positions from gaps in the recording are left out of that check.
 - Cars grow to scale once the view is close enough, sized per formula like PnG's radar (`carSize()` in `RoadMapLayers.tsx`).
 
+## Lap Coach
+
+- The Lap Coach button appears for layouts with a `src/assets/cockpit/<trackId>.json` file. Opening it loads that file and the WebGL renderer. Drive expands the same canvas. Both views follow the shared cursor, including trace and map hovers, playback, zoom and incident links.
+- Each file contains only geometry and scenery. `circuit` is the game ID. `length` is the number of metres in a lap. Row `i` of `edges` gives the left and right white lines at official distance `i` in integer millimetres, each as `[map x, elevation, map y]` in one flat row. The last row joins row zero. The difference in elevation across each gate gives crossfall. Scale recording distance by `length / trackLengthM` before sampling.
+- Scenery uses metres. Kerbs, fences, runoff, forest and poles start with `[side, from, to]`. Walls give distance, setback and paint by side. Stands, buildings and screens start with `[distance, side, setback]`. Setbacks run outwards from the white line. Gantries and brake boards use lap distance. Ridge points are absolute `[map x, map y, height]`. See `Circuit` in `cockpit/circuit.ts` for the tuples. Austria uses the game's road gates with estimated edges between them and approximate scenery.
+- Each car follows its own recorded position. The camera uses the map's validated yaw and the recorded chassis height when available. Missing yaw uses a speed-dependent look ahead, missing height uses the banked road, and missing x/z uses the centre of the road with an approximate-line notice. Rubber marks use the selected laps' paths, braking and curvature. They illustrate wear and can't identify a lock-up.
+- The ghost runs on B's clock at A's elapsed time plus the selected lead, wrapping at B's finish. The HUD compares both laps at A's distance, so changing the lead leaves the delta and pedal comparison alone.
+- Coach pauses at the three largest absolute time changes among tips and keeps, at the apex or halfway along a straight. Free plays through. Space toggles playback, left/right move two seconds, up/down jump between turns, L loops a corner, brackets change speed and G cycles the lead.
+
 ## Battery
 
 - `src/analysis/lapEnergy.ts` owns where the battery went: `deployStretches()` for the trace lanes, `buildEnergyLedger()` for energy per corner unit. Ledger rows are the tips' own units, so they add up to the lap and sit beside the time each stretch moved.

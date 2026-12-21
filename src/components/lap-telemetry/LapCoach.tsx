@@ -1,0 +1,519 @@
+import { useQuery } from "@tanstack/react-query";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Maximize,
+  Minimize,
+  Repeat,
+  Keyboard,
+} from "lucide-react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  buildLapCoach,
+  type CoachFrame,
+  type coachStops,
+} from "../../analysis/lapCoach";
+import type { LapSeriesSet } from "../../analysis/lapTelemetryAnalysis";
+import type { LapLine } from "../../analysis/trackMap";
+import { cn } from "../../utils/cn";
+import { Tooltip } from "../Tooltip";
+import { SegmentedControl } from "../ui/SegmentedControl";
+import { Skeleton } from "../ui/Skeleton";
+import type { Circuit } from "./cockpit/circuit";
+import type { createRenderer as rendererFactory } from "./cockpit/renderer";
+import { useHoverDistance, type HoverStore } from "./hoverStore";
+import { useLapFullScreen } from "./LapTelemetryFrame";
+import { PlaybackControls } from "./PlaybackControls";
+import type { LapPlayback } from "./useLapPlayback";
+import "./cockpit/coach.css";
+
+const circuits = import.meta.glob<Circuit>("../../assets/cockpit/*.json", {
+  import: "default",
+});
+const circuitPath = (id: string) => `../../assets/cockpit/${id}.json`;
+export const hasCockpit = (id: string) => circuitPath(id) in circuits;
+const leads = [0, 0.5, 1, 2];
+type Range = [number, number];
+type Mode = "Coach" | "Free";
+type Corner = { distanceM: number; number: number };
+interface Props {
+  layout: string;
+  series: LapSeriesSet;
+  lines: LapLine[];
+  batteryMj: number;
+  name: string;
+  store: HoverStore;
+  playback: LapPlayback;
+  range: Range;
+  mode: Mode;
+  setMode: (mode: Mode) => void;
+  stops: ReturnType<typeof coachStops>;
+  corners: Corner[];
+  loop: Range | null;
+  setLoop: (loop: Range | null) => void;
+  onLeaveZoom: () => void;
+  onReady: (ready: boolean) => void;
+}
+
+export function LapCoach(props: Props) {
+  const { layout } = props;
+  const query = useQuery({
+    queryKey: ["lap-coach", layout],
+    queryFn: async () => {
+      const [track, { createRenderer }] = await Promise.all([
+        circuits[circuitPath(layout)](),
+        import("./cockpit/renderer"),
+      ]);
+      return { track, createRenderer };
+    },
+    staleTime: Infinity,
+    retry: false,
+  });
+  if (query.isError)
+    return (
+      <div className="p-3 text-xs text-tone-400">
+        Couldn’t load Lap Coach.{" "}
+        <button className="underline" onClick={() => void query.refetch()}>
+          Retry
+        </button>
+      </div>
+    );
+  if (!query.data) return <Skeleton className="aspect-[2/1] rounded-xl" />;
+  return <Cockpit {...props} {...query.data} />;
+}
+
+function Cockpit({
+  track,
+  createRenderer,
+  series,
+  lines,
+  batteryMj,
+  name,
+  store,
+  playback,
+  range,
+  mode,
+  setMode,
+  stops,
+  corners,
+  loop,
+  setLoop,
+  onLeaveZoom,
+  onReady,
+}: Props & { track: Circuit; createRenderer: typeof rendererFactory }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const tag = useRef<HTMLSpanElement>(null);
+  const [drive, setDrive] = useState(false);
+  const [lead, setLead] = useState(1);
+  const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
+  const close = useCallback(() => setDrive(false), []);
+  useLapFullScreen(drive, ref, close);
+  const model = useMemo(
+    () => buildLapCoach(series, lines, track.edges, batteryMj),
+    [series, lines, track, batteryMj],
+  );
+  const [from, to] = loop ?? range;
+  const d = useHoverDistance(store) ?? from;
+  const frame = model.sample(d, lead);
+  const stop =
+    !playback.playing && mode === "Coach" && store.getPlayhead() === d
+      ? stops.find((stop) => stop.distance === d)
+      : null;
+  const renderer = useRef<ReturnType<typeof createRenderer> | null>(null);
+  const latest = useRef(frame);
+  useLayoutEffect(() => {
+    latest.current = frame;
+    draw();
+  });
+  function draw() {
+    const view = renderer.current;
+    if (!view || !tag.current) return;
+    const marker = view.draw(latest.current);
+    const el = tag.current;
+    el.hidden = !marker;
+    if (marker) {
+      el.style.left = `clamp(32px, ${marker.x * 100}%, 100% - 32px)`;
+      el.style.top = marker.y * 100 + "%";
+      el.style.opacity = String(marker.opacity);
+      el.textContent = name + (marker.arrow ? " " + marker.arrow : "");
+    }
+  }
+  useEffect(() => {
+    const el = canvas.current!;
+    const lost = (event: Event) => {
+      event.preventDefault();
+      store.setPlaying(false);
+      onReady(false);
+      setError("Graphics paused. Waiting for WebGL to recover.");
+    };
+    const restored = () => {
+      setError("");
+      setRetry((r) => r + 1);
+    };
+    el.addEventListener("webglcontextlost", lost);
+    el.addEventListener("webglcontextrestored", restored);
+    const resize = () => {
+      if (!el.clientWidth || !el.clientHeight) return;
+      renderer.current?.resize(el.clientWidth, el.clientHeight);
+      draw();
+    };
+    const observer = new ResizeObserver(resize);
+    // Defer setup until after mount, including Strict Mode's trial mount.
+    const id = requestAnimationFrame(() => {
+      try {
+        renderer.current = createRenderer(el, track, model);
+        setError("");
+        observer.observe(el);
+        resize();
+        onReady(true);
+      } catch {
+        setError("Lap Coach needs WebGL 2. Check hardware acceleration.");
+      }
+    });
+    return () => {
+      onReady(false);
+      cancelAnimationFrame(id);
+      observer.disconnect();
+      el.removeEventListener("webglcontextlost", lost);
+      el.removeEventListener("webglcontextrestored", restored);
+      renderer.current?.dispose();
+      renderer.current = null;
+    };
+  }, [createRenderer, model, track, store, retry, onReady]);
+  const cycle = () => setLead(leads[(leads.indexOf(lead) + 1) % leads.length]);
+  function seek(m: number) {
+    store.set(null);
+    store.seek(m);
+  }
+  function jump(next: boolean) {
+    const m = store.get() ?? from;
+    const target = next
+      ? (corners.find((c) => c.distanceM > m + 1) ?? corners[0])
+      : ([...corners].reverse().find((c) => c.distanceM < m - 1) ??
+        corners.at(-1));
+    if (!target) return;
+    setLoop(null);
+    if (target.distanceM < range[0] || target.distanceM > range[1])
+      onLeaveZoom();
+    seek(target.distanceM);
+  }
+  function toggleLoop() {
+    if (loop) {
+      setLoop(null);
+      return;
+    }
+    const m = store.get() ?? from;
+    const corner =
+      corners.find((c) => c.distanceM >= m - 110) ?? corners.at(-1);
+    if (!corner) return;
+    const start = Math.max(0, corner.distanceM - 190),
+      end = Math.min(series.trackLengthM, corner.distanceM + 120);
+    if (start < range[0] || end > range[1]) onLeaveZoom();
+    setLoop([start, end]);
+    seek(start);
+  }
+  const key = useEffectEvent((event: KeyboardEvent) => {
+    if (
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey ||
+      error
+    )
+      return;
+    const target = event.target;
+    if (
+      target instanceof HTMLElement &&
+      (target.isContentEditable ||
+        target.closest(
+          'input:not([type="range"]),textarea,select,[role="textbox"],[role="menu"],[role="dialog"]',
+        ))
+    )
+      return;
+    const bounds = ref.current?.getBoundingClientRect();
+    if (!bounds || bounds.bottom < 0 || bounds.top > innerHeight) return;
+    switch (event.key.toLowerCase()) {
+      case "escape":
+        if (!drive) return;
+        close();
+        break;
+      case " ":
+        if (!event.repeat) playback.toggle();
+        break;
+      case "arrowleft":
+        playback.skip(-2);
+        break;
+      case "arrowright":
+        playback.skip(2);
+        break;
+      case "arrowup":
+        jump(false);
+        break;
+      case "arrowdown":
+        jump(true);
+        break;
+      case "l":
+        toggleLoop();
+        break;
+      case "[":
+        playback.stepSpeed(-1);
+        break;
+      case "]":
+        playback.stepSpeed(1);
+        break;
+      case "g":
+        if (!name) return;
+        cycle();
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+  });
+  useEffect(() => {
+    document.addEventListener("keydown", key);
+    return () => document.removeEventListener("keydown", key);
+  }, []);
+  const missing = lines.flatMap((line, index) =>
+    line.recorded ? [] : [index ? "B" : "A"],
+  );
+  return (
+    <div
+      ref={ref}
+      className={cn(
+        "lap-coach overflow-hidden bg-zinc-950 text-white",
+        drive ? "fixed inset-0 z-[60] m-0!" : "relative rounded-xl",
+      )}
+      role="region"
+      aria-label="Lap Coach"
+    >
+      <div
+        className={cn(
+          "coach-view relative",
+          drive ? "h-full" : "aspect-[2/1] max-h-[58dvh]",
+        )}
+      >
+        <canvas
+          key={retry}
+          ref={canvas}
+          className="absolute inset-0 size-full"
+          aria-label="Cockpit replay"
+        />
+        <span
+          ref={tag}
+          hidden
+          className="coach-tag whitespace-nowrap pointer-events-none absolute -translate-x-1/2 -translate-y-full rounded-md bg-zinc-950/85 px-2 py-0.5 text-xs font-semibold text-white"
+        />
+        <div className="coach-top absolute inset-x-0 top-0 flex items-start justify-between gap-1">
+          <div className="flex items-center gap-1">
+            {!!stops.length && (
+              <SegmentedControl<Mode>
+                ariaLabel="Playback mode"
+                size="sm"
+                options={[
+                  { value: "Coach", label: "Coach" },
+                  { value: "Free", label: "Free" },
+                ]}
+                value={mode}
+                onChange={setMode}
+              />
+            )}
+            {name && (
+              <button
+                className="coach-button tabular-nums"
+                onClick={cycle}
+                title="Cycle ghost lead (G)"
+              >
+                <span className="size-1.5 rounded-full bg-chart-compare" />
+                Ghost +{lead} s
+              </button>
+            )}
+          </div>
+          <button className="coach-button" onClick={() => setDrive(!drive)}>
+            {drive ? <Minimize /> : <Maximize />}
+            {drive ? "Exit" : "Drive"}
+          </button>
+        </div>
+        {missing.length > 0 && (
+          <div className="coach-approx absolute rounded bg-zinc-950/70 px-2 py-1 text-2xs">
+            Approximate line · {missing.join(" & ")}
+          </div>
+        )}
+        <Hud frame={frame} name={name} />
+        {stop && (
+          <button
+            type="button"
+            className="coach-tip absolute rounded-xl bg-zinc-950/95 px-4 py-3 text-left text-xs shadow-lg"
+            onClick={playback.toggle}
+          >
+            <span className="mb-1 flex items-center justify-between gap-4 font-medium text-zinc-400">
+              {stop.tip.title}
+              <span className="text-2xs text-zinc-300">Continue · Space</span>
+            </span>
+            {stop.tip.headline}
+          </button>
+        )}
+        {error && (
+          <div className="absolute inset-x-0 top-1/3 bg-zinc-900 p-4 text-center text-xs">
+            {error}{" "}
+            <button className="underline" onClick={() => setRetry(retry + 1)}>
+              Retry
+            </button>
+          </div>
+        )}
+      </div>
+      <div
+        className={cn(
+          "coach-controls flex items-center gap-1 bg-zinc-950/90 px-2 text-xs",
+          drive && "absolute inset-x-0 bottom-0",
+        )}
+      >
+        <PlaybackControls playback={playback} />
+        <button
+          className="coach-button"
+          aria-label="Previous corner"
+          title="Previous corner (↑)"
+          onClick={() => jump(false)}
+        >
+          <ChevronLeft />
+        </button>
+        <button
+          className="coach-button"
+          aria-label="Loop corner"
+          title="Loop corner (L)"
+          aria-pressed={!!loop}
+          onClick={toggleLoop}
+        >
+          <Repeat />
+        </button>
+        <button
+          className="coach-button"
+          aria-label="Next corner"
+          title="Next corner (↓)"
+          onClick={() => jump(true)}
+        >
+          <ChevronRight />
+        </button>
+        <input
+          className="mx-1 h-8 min-w-0 flex-1 cursor-pointer accent-chart-you"
+          type="range"
+          min={from}
+          max={to}
+          step="any"
+          value={d}
+          aria-label="Lap distance"
+          aria-valuetext={Math.round(d) + " metres"}
+          onChange={(e) => seek(e.currentTarget.valueAsNumber)}
+        />
+        <span className="w-14 text-right text-2xs text-zinc-300 tabular-nums">
+          {Math.round(d)} m
+        </span>
+        <Tooltip text="Space play/pause · ← → 2 s · ↑ ↓ corner · L loop · [ ] speed · G ghost">
+          <button
+            className="coach-button coach-help"
+            aria-label="Keyboard shortcuts"
+          >
+            <Keyboard />
+          </button>
+        </Tooltip>
+      </div>
+    </div>
+  );
+}
+
+function Hud({ frame: f, name }: { frame: CoachFrame; name: string }) {
+  const delta = f.delta;
+  return (
+    <div className="coach-hud pointer-events-none absolute left-1/2 flex -translate-x-1/2 items-center rounded-xl bg-zinc-950/95 font-semibold text-white tabular-nums">
+      {f.battery !== null && (
+        <div className="relative grid size-[3.2em] place-items-center">
+          <svg
+            viewBox="0 0 40 40"
+            className="absolute inset-0 rotate-[135deg]"
+            fill="none"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+          >
+            <circle
+              cx="20"
+              cy="20"
+              r="18"
+              stroke="#42474f"
+              pathLength="100"
+              strokeDasharray="75 100"
+            />
+            <circle
+              cx="20"
+              cy="20"
+              r="18"
+              className="stroke-chart-you"
+              pathLength="100"
+              strokeDasharray={75 * f.battery + " 100"}
+            />
+          </svg>
+          <span className="text-[.94em]">{Math.round(f.battery * 100)}%</span>
+          <span className="absolute bottom-0 text-[.62em] text-zinc-300">
+            ERS
+          </span>
+        </div>
+      )}
+      <span className="w-[.7em] text-center text-[2.6em] font-bold">
+        {f.gear < 0 ? "R" : f.gear || "N"}
+      </span>
+      <span className="grid w-[2.1em] text-center text-[1.65em]">
+        {Math.round(f.car.speed)}
+        <span className="text-[.48em] text-zinc-400">km/h</span>
+      </span>
+      <div className="grid gap-[.42em]">
+        {(["throttle", "brake"] as const).map((key) => (
+          <div key={key} className="flex items-center gap-[.35em]">
+            <span className="w-[2.3em] text-[.72em] text-zinc-300">
+              {key === "throttle" ? "THR" : "BRK"}
+            </span>
+            <div className="grid w-[5.2em] gap-[.14em]">
+              <div className="h-[.5em] overflow-hidden rounded-sm bg-zinc-700">
+                <div
+                  className="h-full bg-chart-you"
+                  style={{ width: f.pedals[key] * 100 + "%" }}
+                />
+              </div>
+              {f.reference && (
+                <div className="h-[.24em] overflow-hidden rounded-sm bg-zinc-700">
+                  <div
+                    className="h-full bg-chart-compare"
+                    style={{ width: f.reference[key] * 100 + "%" }}
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+      {delta !== null && (
+        <div className="grid min-w-[6.5em] gap-[.14em] text-right">
+          <span className="text-[.78em] text-zinc-400">Δ vs {name}</span>
+          <span
+            className={cn(
+              "text-[1.52em]",
+              delta < 0 ? "text-ahead" : delta > 0 && "text-behind",
+            )}
+          >
+            {delta > 0 ? "+" : ""}
+            {delta.toFixed(3)} s
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}
