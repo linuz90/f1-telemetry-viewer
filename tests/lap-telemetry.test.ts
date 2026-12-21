@@ -763,22 +763,40 @@ test("a downshift and early upshift can win despite a lower minimum", () => {
     gear(true),
   );
   const b = lap("b", {}, {}, gear(false));
+  const corners = [
+    { number: 1, distanceM: 1000 },
+    { number: 3, distanceM: 2500 },
+  ];
   const {
-    tips: [tip],
+    tips: [win],
     units,
-  } = compareLaps(a, b, {
-    corners: [
-      { number: 1, distanceM: 1000 },
-      { number: 3, distanceM: 2500 },
-    ],
-  });
-  assert.ok(units[1].phases.in > 0 && tip.timeS < -TIP_FLOOR_S);
-  assert.equal(tip.strength, "experiment");
-  assert.match(tip.advice ?? "", /fourth/);
-  assert.doesNotMatch(tip.advice ?? "", /brake|speed/i);
-  assert.equal(tip.check?.toM, units[2].from);
-  assert.equal(tip.check?.fromM, tip.from);
-  assert.equal(tip.check?.value, tip.timeS);
+  } = compareLaps(a, b, { corners });
+  assert.ok(units[1].phases.in > 0 && win.timeS < -TIP_FLOOR_S);
+  assert.equal(win.strength, "observation");
+  assert.equal(win.advice, undefined);
+  assert.equal(win.check, undefined);
+
+  const [loss] = compareLaps(b, a, { corners }).tips;
+  assert.equal(loss.timeS, -win.timeS);
+  assert.equal(loss.strength, "experiment");
+  assert.match(loss.advice, /third.*fourth/);
+  assert.doesNotMatch(loss.advice, /brake|speed|holding fourth/i);
+  assert.equal(loss.check.fromM, loss.from);
+  assert.equal(loss.check.toM, units[2].from);
+  assert.equal(loss.check.compare, "atMost");
+  // A needs to recover the lost time to match B over these gates.
+  assert.equal(loss.check.value, 0);
+  assert.equal(loss.check.label, `Gain ≥ ${loss.timeS.toFixed(3)} s by T3`);
+  const repeated = compareLaps(a, b, {
+    corners,
+    loadedLaps: ["c", "d"].map((key) => ({
+      ...a,
+      context: { ...a.context, key },
+    })),
+  }).tips[0];
+  assert.equal(repeated.strength, "keep");
+  assert.match(repeated.advice, /third.*fourth/);
+  assert.equal(repeated.check.value, win.timeS);
   const blip = lap(
     "blip",
     { speedLoss: (d) => (d >= 1010 && d < 1290 ? -7 : 0) },

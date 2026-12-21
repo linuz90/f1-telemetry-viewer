@@ -27,10 +27,15 @@ import {
   TIP_FLOOR_S,
   valueAt,
   type PreparedLap,
+  type LapTip,
 } from "../src/analysis/lapTelemetryAnalysis.ts";
 import { createLapRecordingIndex } from "../src/plugin/lap-recording-index.ts";
 import type { LapRecordingManifest } from "../src/utils/lapRecording/types.ts";
 import { isStandingStart } from "../src/utils/lapRecording/reader.ts";
+import {
+  isQualifyingSessionType,
+  isTimeTrialSessionType,
+} from "../src/utils/sessionTypes.ts";
 import { getTrackCorners } from "../src/utils/tracks.ts";
 
 /** Half-widths of the gap average to compare, in metres. */
@@ -85,6 +90,25 @@ function printTally(title: string, counts: Map<string, number>): void {
   }
 }
 
+// The standard census sorts on whole-lap time. A faster lap can lose
+// a particular corner. Check direction against that stretch's own sign.
+function directionAudit() {
+  let experiments = 0,
+    backwards = 0;
+  return {
+    count(tip: LapTip) {
+      if (tip.strength !== "experiment") return;
+      experiments++;
+      if (tip.timeS < TIP_FLOOR_S) backwards++;
+    },
+    report(sample: string) {
+      console.log(
+        `  ${sample}: ${backwards} experiments on gains or washes out of ${experiments}`,
+      );
+    },
+  };
+}
+
 async function main(): Promise<void> {
   const telemetryDir = readTelemetryDir();
   const index = createLapRecordingIndex({
@@ -97,6 +121,7 @@ async function main(): Promise<void> {
   );
   const corpus = new Map<string, { recordings: number; laps: number }>();
   const byRecording: CheckedLap[][] = [];
+  const attempts = new Map<string, PreparedLap[]>();
   for (const summary of summaries) {
     const manifest = await index.manifest(summary.id);
     if (!manifest) continue;
@@ -111,34 +136,68 @@ async function main(): Promise<void> {
             recorded.lapNumber,
           );
           if (!trace) continue;
+          const context = {
+            key: `${manifest.id}~${driver.index}~${recorded.lapNumber}`,
+            driverName: driver.name,
+            team: driver.team,
+            isPlayer: manifest.playerIndex === driver.index,
+            sessionType: manifest.type,
+            lapNumber: recorded.lapNumber,
+            formula: manifest.formula,
+            trackName: manifest.trackName,
+            valid: recorded.valid,
+            pitInLap: recorded.pitInLap,
+            pitOutLap: recorded.pitOutLap,
+            standingStart: recorded.standingStart ?? undefined,
+            lapTimeMs: recorded.lapTime,
+            compound: recorded.tyreCompound,
+            weather: manifest.weather,
+            ersMaxCapacityJ: manifest.ersMaxCapacityJ,
+          };
           laps.push({
             manifest,
             lap: prepareLap(
               trace,
-              {
-                key: `${manifest.id}~${driver.index}~${recorded.lapNumber}`,
-                driverName: driver.name,
-                team: driver.team,
-                isPlayer: manifest.playerIndex === driver.index,
-                sessionType: manifest.type,
-                lapNumber: recorded.lapNumber,
-                formula: manifest.formula,
-                trackName: manifest.trackName,
-                valid: recorded.valid,
-                pitInLap: recorded.pitInLap,
-                pitOutLap: recorded.pitOutLap,
-                standingStart: recorded.standingStart ?? undefined,
-                lapTimeMs: recorded.lapTime,
-                compound: recorded.tyreCompound,
-                weather: manifest.weather,
-                ersMaxCapacityJ: manifest.ersMaxCapacityJ,
-              },
+              context,
               manifest.trackLengthM,
               manifest.sectorStartsM,
             ),
-            // From the paired session: a sidecar or the save's own.
             officialMs: recorded.sectorEndsMs,
           });
+          if (
+            !context.isPlayer ||
+            !recorded.valid ||
+            recorded.pitInLap ||
+            recorded.pitOutLap ||
+            !(
+              isQualifyingSessionType(manifest.type) ||
+              isTimeTrialSessionType(manifest.type)
+            )
+          )
+            continue;
+          const key = [
+            manifest.trackName,
+            manifest.formula,
+            manifest.type,
+          ].join("|");
+          const group = attempts.get(key) ?? [];
+          if (
+            group.some(
+              (other) =>
+                other.context.lapNumber === recorded.lapNumber &&
+                other.context.lapTimeMs === recorded.lapTime,
+            )
+          )
+            continue;
+          group.push(
+            prepareLap(
+              trace,
+              { ...context, sectorEndsMs: recorded.sectorEndsMs },
+              manifest.trackLengthM,
+              manifest.sectorStartsM,
+            ),
+          );
+          attempts.set(key, group);
         } catch {
           // A lap that cannot be read or prepared is not evidence either way.
         }
@@ -180,6 +239,7 @@ async function main(): Promise<void> {
   const gapErrors = new Map<number, number[]>(WINDOWS_M.map((w) => [w, []]));
   const kinds = new Map<string, number>();
   const strengths = new Map<string, number>();
+  const standard = directionAudit();
   let merged = 0;
   let comparisons = 0;
   let unitCount = 0;
@@ -240,6 +300,7 @@ async function main(): Promise<void> {
             Math.abs(sum - comparison.totalS),
           );
           for (const tip of comparison.tips) {
+            standard.count(tip);
             const size = Math.abs(tip.timeS);
             if (size < TIP_FLOOR_S) washes += 1;
             else if (size < TIP_FLOOR_S + 0.01) nearFloor += 1;
@@ -304,6 +365,23 @@ async function main(): Promise<void> {
   printTally("  by kind and category:", kinds);
   printTally("  by formula, driver, sensor coverage and strength:", strengths);
   console.log(`  ${merged} tips span multiple units`);
+  standard.report("Standard census");
+  // The picker can compare two runs saved separately. Exercise both orders
+  // across the player's qualifying and time trial saves, with split anchors
+  // restored just as they are in the viewer.
+  const paired = directionAudit();
+  let orders = 0;
+  for (const group of attempts.values()) {
+    for (const a of group)
+      for (const b of group) {
+        if (a === b) continue;
+        orders++;
+        compareLaps(a, b).tips.forEach(paired.count);
+      }
+  }
+  paired.report(
+    `Player attempts across saves in both orders (${orders} comparisons)`,
+  );
 }
 
 await main();
