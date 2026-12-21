@@ -425,6 +425,25 @@ function lapClock(
     sectorStartsM[1] < trackLengthM
       ? sectorStartsM
       : undefined;
+  // The official times along the lap: the line, the sector starts when the
+  // splits are known, and the lap time.
+  const ends = context.sectorEndsMs;
+  const lapAnchors: [number, number][] =
+    sectors &&
+    ends &&
+    0 < ends[0] &&
+    ends[0] < ends[1] &&
+    ends[1] < context.lapTimeMs
+      ? [
+          [0, 0],
+          [sectors[0], ends[0] / 1000],
+          [sectors[1], ends[1] / 1000],
+          [trackLengthM, lapTimeS],
+        ]
+      : [
+          [0, 0],
+          [trackLengthM, lapTimeS],
+        ];
   // Seconds from the line to each sample at the speeds between: the time when
   // there is no clock, and the yardstick for clock steps when there is.
   const travel = new Float64Array(n);
@@ -466,8 +485,14 @@ function lapClock(
       if (gridClock >= 0 && gridClock < lapTimeS) t[1] = gridClock;
     }
     // A lap recorded from mid-lap (a save that began there) starts at its
-    // own clock, not the time to drive there from the line.
-    if (d[1] > CLOCK_RESYNC_WINDOW_M && clock[0] >= d[1] / FASTEST_MPS) {
+    // own clock, not the time to drive there from the line, when that clock
+    // fits: no faster than any car, and before the next official time.
+    const nextOfficialS = lapAnchors.find(([x]) => x > d[1])?.[1] ?? lapTimeS;
+    if (
+      d[1] > CLOCK_RESYNC_WINDOW_M &&
+      clock[0] >= d[1] / FASTEST_MPS &&
+      clock[0] < nextOfficialS
+    ) {
       t[1] = clock[0];
       recordedFrom = [d[1], clock[0]];
     }
@@ -505,23 +530,6 @@ function lapClock(
   // Stretch each stretch between anchors onto the official time. A lap
   // recorded from mid-lap keeps its own start: the anchors behind it have
   // no samples to stretch.
-  const ends = context.sectorEndsMs;
-  const lapAnchors: [number, number][] =
-    sectors &&
-    ends &&
-    0 < ends[0] &&
-    ends[0] < ends[1] &&
-    ends[1] < context.lapTimeMs
-      ? [
-          [0, 0],
-          [sectors[0], ends[0] / 1000],
-          [sectors[1], ends[1] / 1000],
-          [trackLengthM, lapTimeS],
-        ]
-      : [
-          [0, 0],
-          [trackLengthM, lapTimeS],
-        ];
   const start = recordedFrom;
   const anchors = start
     ? [start, ...lapAnchors.filter(([x]) => x > start[0])]

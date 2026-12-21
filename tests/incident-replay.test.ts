@@ -6,6 +6,7 @@ import {
   carStateAt,
   coversSpan,
   keepNearestCars,
+  recordedAround,
   passageNear,
   passOnTrack,
   planIncidentReplay,
@@ -728,4 +729,47 @@ test("a lap clock reset on the way to mid-lap is timed from the line", () => {
   );
   // 800 m at 50 m/s is 16 s from the line.
   assert.ok(Math.abs(lap.t[1] - 16) < 0.5, String(lap.t[1]));
+});
+
+test("a mid-lap clock already past the next official split is not trusted", () => {
+  // Recorded from 1500 m with the clock at 40 s, but sector 3 officially
+  // began at 2800 m at 35 s: the clock would run backwards there.
+  const samples = 251;
+  const trace = {
+    lap_distance: Float32Array.from(
+      { length: samples },
+      (_, i) => 1500 + i * 10,
+    ),
+    lap_time_ms: Float32Array.from(
+      { length: samples },
+      (_, i) => 40_000 + i * 200,
+    ),
+    speed: new Float32Array(samples).fill(180),
+  };
+  const lap = prepareLap(
+    trace,
+    {
+      key: "ahead",
+      driverName: "Driver 1",
+      isPlayer: true,
+      sessionType: "Race",
+      lapNumber: 6,
+      lapTimeMs: 60_000,
+      sectorEndsMs: [20_000, 35_000],
+    },
+    TRACK_LENGTH_M,
+    [1200, 2800],
+  );
+  for (let i = 1; i < lap.t.length; i += 1)
+    assert.ok(
+      lap.t[i] >= lap.t[i - 1],
+      `t[${i}] ${lap.t[i]} < ${lap.t[i - 1]}`,
+    );
+});
+
+test("frames missing around an incident leave nothing to replay", () => {
+  // Frames 1 to 3 and 3997 to 3999: nobody recorded the incident at 2000.
+  const laps = [frameLap(2, 1, metres(0, 3)), frameLap(3, 3997, metres(0, 3))];
+  assert.equal(recordedAround(laps, 2000), false);
+  assert.equal(recordedAround(laps, 3500), true);
 });

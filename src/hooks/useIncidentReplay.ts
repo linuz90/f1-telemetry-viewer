@@ -8,6 +8,7 @@ import {
   passageNear,
   passOnTrack,
   planIncidentReplay,
+  recordedAround,
   REPLAY_AFTER_S,
   REPLAY_BEFORE_S,
   type CarTimeline,
@@ -102,13 +103,25 @@ export function useIncidentReplay(
     if (event && pending) return { status: "loading" };
     if (event && failed) return { status: "failed" };
     if (!event || !manifest || !plan) return { status: "none" };
-    if (traces.some((entry) => entry.error)) return { status: "failed" };
-    if (traces.some((entry) => !entry.trace)) return { status: "loading" };
-    const drivers = session["classification-data"] ?? [];
     let next = 0;
-    const lapsOf = plan.cars.map((car) =>
-      car.laps.map(
-        (lapNumber): RawLap => ({ lapNumber, trace: traces[next++].trace! }),
+    const loads = plan.cars.map((car) =>
+      car.laps.map((lapNumber) => ({ lapNumber, ...traces[next++] })),
+    );
+    // A nearby candidate that fails to load is left out; an involved car
+    // can't be.
+    if (
+      loads.some(
+        (laps, carIndex) =>
+          plan.cars[carIndex].involved && laps.some((lap) => lap.error),
+      )
+    )
+      return { status: "failed" };
+    if (loads.flat().some((lap) => !lap.trace && !lap.error))
+      return { status: "loading" };
+    const drivers = session["classification-data"] ?? [];
+    const lapsOf = loads.map((laps) =>
+      laps.flatMap(({ lapNumber, trace }): RawLap[] =>
+        trace ? [{ lapNumber, trace }] : [],
       ),
     );
     const frameTimelines =
@@ -124,8 +137,16 @@ export function useIncidentReplay(
             trackLengthM: manifest.trackLengthM,
           })
         : undefined;
-    // Frames whose length can't be measured fall back to race time.
+    // Frames whose length can't be measured fall back to race time, while
+    // frames that weren't recorded around the incident leave nothing to show.
     const byFrame = frameTimelines?.some(Boolean) ? frameTimelines : undefined;
+    if (
+      plan.frame !== undefined &&
+      frameTimelines &&
+      !byFrame &&
+      !recordedAround(lapsOf.flat(), plan.frame)
+    )
+      return { status: "none" };
     const planned = plan.cars.map((car, carIndex): ReplayCar => {
       if (byFrame) return { ...car, timeline: byFrame[carIndex] };
       const recorded = manifest.drivers.find(
@@ -188,11 +209,24 @@ export function useIncidentReplay(
         ? passOnTrack(first, second, messageS)
         : undefined;
     const momentS = pass ?? messageS;
+    const fromS = momentS - REPLAY_BEFORE_S;
+    const toS = momentS + REPLAY_AFTER_S;
+    // An involved car recorded only well away from the moment is no replay.
+    if (
+      !planned.some(
+        ({ involved, timeline }) =>
+          involved &&
+          timeline &&
+          timeline.t[0] <= toS &&
+          timeline.t[timeline.t.length - 1] >= fromS,
+      )
+    )
+      return { status: "none" };
     return {
       status: "ready",
       momentS,
-      fromS: momentS - REPLAY_BEFORE_S,
-      toS: momentS + REPLAY_AFTER_S,
+      fromS,
+      toS,
       distanceM: plan.distanceM,
       trackLengthM: manifest.trackLengthM,
       cars: keepNearestCars(

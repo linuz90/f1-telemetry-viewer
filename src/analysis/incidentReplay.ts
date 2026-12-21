@@ -340,6 +340,19 @@ function msPerFrame(
   return count > 0 ? ms / count : undefined;
 }
 
+/** Whether any of these laps has samples around the incident's frame, where frame length is measured. */
+export function recordedAround(
+  laps: readonly RawLap[],
+  eventFrame: number,
+): boolean {
+  return laps.some(({ trace }) => {
+    const frames = trace.frame_id;
+    if (!frames) return false;
+    const i = lowerBound(frames, eventFrame - FRAMES_BEFORE);
+    return i < frames.length && frames[i] < eventFrame + FRAMES_AFTER;
+  });
+}
+
 /**
  * Each car's timeline from the game's frame numbers, in seconds from the
  * incident's frame. Two samples with the same number are the same instant,
@@ -361,21 +374,20 @@ export function buildFrameTimelines(
   const frameMs = msPerFrame(allLaps, eventFrame);
   if (frameMs === undefined) return cars.map(() => null);
 
-  // The last frame kept before each flashback and the first one after it,
-  // over every car. Two flashbacks can share one empty stretch. Driving
-  // resumes on the frame after the message, so a later first sample is a
-  // stretch nobody recorded, and stays a gap.
+  // From the last frame kept before each flashback, over every car, to the
+  // frame after its message, where driving resumes: a later first sample is
+  // a stretch nobody recorded, and stays a gap. Two flashbacks can share
+  // one empty stretch.
   const cuts = new Map<number, number>();
   for (const flashback of flashbackFrames) {
     let before = Number.NEGATIVE_INFINITY;
-    let after = flashback + 1;
     for (const { trace } of allLaps) {
       const frames = trace.frame_id;
       if (!frames) continue;
       const next = lowerBound(frames, flashback + 1);
       if (next > 0) before = Math.max(before, frames[next - 1]);
-      if (next < frames.length) after = Math.min(after, frames[next]);
     }
+    const after = flashback + 1;
     if (Number.isFinite(before) && after > before + 1)
       cuts.set(before, Math.max(after, cuts.get(before) ?? after));
   }

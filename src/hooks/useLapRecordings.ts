@@ -161,7 +161,9 @@ export function useSessionRecording(
     recording,
     manifest: recording ? manifest : undefined,
     pending: loading || (!!recording && isPending),
-    failed: listFailed || (!!recording && isError),
+    // A failed refresh keeps what was loaded: only a failure with nothing to
+    // show counts.
+    failed: recording ? isError && !manifest : listFailed,
   };
 }
 

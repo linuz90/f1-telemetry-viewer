@@ -233,6 +233,9 @@ interface InferContext {
   notBeforeMs?: number;
 }
 
+/** How far before the winner's finish an even-pace passage may land and still be after it. */
+const FINISH_SLACK_MS = 10_000;
+
 const winnerFinishes = new WeakMap<
   TelemetrySession,
   { messageId: number; finishMs: number } | null
@@ -292,16 +295,16 @@ function inferLap(
   const windowStart = firstStartMs(leaderLap) ?? 0;
   const windowEnd = firstStartMs(leaderLap + 1);
   const missMs = (atMs: number) =>
-    Math.max(
-      notBeforeMs === undefined ? 0 : notBeforeMs - atMs,
-      anchorMs !== undefined
-        ? Math.abs(atMs - anchorMs)
+    anchorMs !== undefined
+      ? Math.abs(atMs - anchorMs)
+      : // After the winner's finish the leader's lap says nothing.
+        notBeforeMs !== undefined
+        ? 0
         : atMs < windowStart
           ? windowStart - atMs
           : windowEnd !== undefined && atMs >= windowEnd
             ? atMs - windowEnd
-            : 0,
-    );
+            : 0;
   let best: { lap: number; missMs: number } | undefined;
   // From the leader's lap down: no car is ahead of the leader, and on a tie
   // the later lap wins.
@@ -309,6 +312,14 @@ function inferLap(
     const atMs = passMs(history, lap, fraction, true);
     const duration = lapDurationMs(history, lap, true);
     if (atMs === undefined || duration === undefined) continue;
+    // After the winner's finish, each car is on its last lap, which it
+    // completed, or past the flag on a lap no history holds.
+    if (
+      notBeforeMs !== undefined &&
+      (lap > (history.finishedLaps ?? history.times.length) ||
+        atMs < notBeforeMs - FINISH_SLACK_MS)
+    )
+      continue;
     const miss = missMs(atMs);
     if (miss > duration / 2) continue;
     if (!best || miss < best.missMs) best = { lap, missMs: miss };
@@ -324,17 +335,26 @@ interface LapHistory {
   times: number[];
   /** A later lap has full timing, so the history stops at a fragment, not at the car's last lap. */
   cutShort: boolean;
+  /** Laps the car was classified with: the one after is past the flag, even when the last one has no time. */
+  finishedLaps?: number;
 }
 
 function timedLaps(driver: DriverData | undefined): LapHistory {
   const laps = driver?.["session-history"]?.["lap-history-data"] ?? [];
+  const classified = driver?.["final-classification"]?.["num-laps"];
+  const finishedLaps = isLapNumber(classified) ? classified : undefined;
   const end = laps.findIndex((lap) => !hasCompleteLapTiming(lap));
   if (end < 0) {
-    return { times: laps.map((lap) => lap["lap-time-in-ms"]), cutShort: false };
+    return {
+      times: laps.map((lap) => lap["lap-time-in-ms"]),
+      cutShort: false,
+      finishedLaps,
+    };
   }
   return {
     times: laps.slice(0, end).map((lap) => lap["lap-time-in-ms"]),
     cutShort: laps.slice(end + 1).some(hasCompleteLapTiming),
+    finishedLaps,
   };
 }
 
