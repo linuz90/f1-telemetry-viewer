@@ -293,6 +293,13 @@ function TipRow({
           <span className="mt-0.5 block text-xs text-tone-500">
             {tip.summary}
           </span>
+          {/* In the text column, so it follows the summary instead of
+              waiting below the taller time column. */}
+          {tip.check && (
+            <span className="mt-1 block text-xs text-tone-300 tabular-nums">
+              {tip.check.label}
+            </span>
+          )}
         </span>
         <span className="flex flex-col items-end gap-1.5 pt-px">
           <span
@@ -322,11 +329,6 @@ function TipRow({
             {tip.strength}
           </span>
         </span>
-        {tip.check && (
-          <span className="col-start-2 col-end-4 mt-1 block text-xs text-tone-300 tabular-nums">
-            {tip.check.label}
-          </span>
-        )}
         {selected && (
           <span className="col-start-2 col-end-4 mt-2 block text-sm/relaxed text-tone-300">
             {tip.advice && (
