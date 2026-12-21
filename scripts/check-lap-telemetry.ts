@@ -30,6 +30,7 @@ import {
 } from "../src/analysis/lapTelemetryAnalysis.ts";
 import { createLapRecordingIndex } from "../src/plugin/lap-recording-index.ts";
 import type { LapRecordingManifest } from "../src/utils/lapRecording/types.ts";
+import { isStandingStart } from "../src/utils/lapRecording/reader.ts";
 import { getTrackCorners } from "../src/utils/tracks.ts";
 
 /** Half-widths of the gap average to compare, in metres. */
@@ -69,7 +70,8 @@ const rms = (values: number[]) =>
   Math.sqrt(values.reduce((sum, v) => sum + v * v, 0) / values.length);
 const mean = (values: number[]) =>
   values.reduce((sum, v) => sum + v, 0) / values.length;
-const maxAbs = (values: number[]) => Math.max(...values.map(Math.abs));
+const maxAbs = (values: number[]) =>
+  values.reduce((max, v) => Math.max(max, Math.abs(v)), 0);
 const ms = (seconds: number) => `${(seconds * 1000).toFixed(1)} ms`;
 
 function tally(counts: Map<string, number>, key: string): void {
@@ -120,6 +122,12 @@ async function main(): Promise<void> {
                 isPlayer: manifest.playerIndex === driver.index,
                 sessionType: manifest.type,
                 lapNumber: recorded.lapNumber,
+                formula: manifest.formula,
+                trackName: manifest.trackName,
+                valid: recorded.valid,
+                pitInLap: recorded.pitInLap,
+                pitOutLap: recorded.pitOutLap,
+                standingStart: recorded.standingStart ?? undefined,
                 lapTimeMs: recorded.lapTime,
                 compound: recorded.tyreCompound,
                 weather: manifest.weather,
@@ -171,6 +179,8 @@ async function main(): Promise<void> {
   }
   const gapErrors = new Map<number, number[]>(WINDOWS_M.map((w) => [w, []]));
   const kinds = new Map<string, number>();
+  const strengths = new Map<string, number>();
+  let merged = 0;
   let comparisons = 0;
   let unitCount = 0;
   let tipCount = 0;
@@ -182,7 +192,9 @@ async function main(): Promise<void> {
     // Like with like: a race's standing-start lap only against another.
     const groups = new Map<number, CheckedLap[]>();
     for (const entry of laps) {
-      const key = entry.lap.context.lapNumber === 1 ? 1 : 2;
+      const key = isStandingStart(entry.lap.context, entry.manifest.type)
+        ? 1
+        : 2;
       groups.set(key, [...(groups.get(key) ?? []), entry]);
     }
     for (const group of groups.values()) {
@@ -231,6 +243,22 @@ async function main(): Promise<void> {
             const size = Math.abs(tip.timeS);
             if (size < TIP_FLOOR_S) washes += 1;
             else if (size < TIP_FLOOR_S + 0.01) nearFloor += 1;
+            const pair = [a.lap, b.lap];
+            const drivers = pair.every((l) => l.context.isPlayer)
+              ? "self"
+              : "rival";
+            const ers = pair.every(
+              (l) => l.ersRecorded.mode && l.ersRecorded.store,
+            )
+              ? "ERS"
+              : "partial or no ERS";
+            tally(
+              strengths,
+              [a.manifest.formula ?? "?", drivers, ers, tip.strength].join(
+                " · ",
+              ),
+            );
+            if (tip.to > comparison.units[tip.unitIndex].to) merged++;
             tally(kinds, `${tip.kind.padEnd(4)} ${tip.category}`);
           }
         }
@@ -274,6 +302,8 @@ async function main(): Promise<void> {
     `  tips + remainder vs the official gap: worst mismatch ${(worstSumError * 1e6).toFixed(1)} µs`,
   );
   printTally("  by kind and category:", kinds);
+  printTally("  by formula, driver, sensor coverage and strength:", strengths);
+  console.log(`  ${merged} tips span multiple units`);
 }
 
 await main();

@@ -251,9 +251,6 @@ function TipRow({
 }: TipRowProps) {
   const selected = tip.id === selectedTipId;
   const hovered = tip.id === hoveredTipId;
-  // Battery deployment moves the gap without any driving to copy, so those
-  // rows say so and their bar steps back.
-  const notDriving = tip.category === "Battery" && tip.kind === "note";
   const Icon = CATEGORY_ICONS[tip.category];
   return (
     <li ref={ref}>
@@ -282,37 +279,20 @@ function TipRow({
           {tip.marker || "·"}
         </span>
         <span className="min-w-0">
-          <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="inline-flex items-center gap-1.5">
-              <Icon
-                className="size-3.5 shrink-0 text-tone-500"
-                aria-label={tip.category}
-              >
-                <title>{tip.category}</title>
-              </Icon>
-              <span className="text-sm font-medium text-tone-100">
-                {tip.title}
-              </span>
+          <span className="flex items-center gap-1.5">
+            <Icon
+              className="size-3.5 shrink-0 text-tone-500"
+              aria-label={tip.category}
+            >
+              <title>{tip.category}</title>
+            </Icon>
+            <span className="text-sm font-medium text-tone-100">
+              {tip.title}
             </span>
-            {notDriving && (
-              <span className="rounded-md px-1.5 text-2xs text-tone-500 ring-1 ring-inset ring-tone-800">
-                not driving
-              </span>
-            )}
           </span>
           <span className="mt-0.5 block text-xs text-tone-500">
             {tip.summary}
           </span>
-          {selected && (
-            <span className="mt-2 block text-sm/relaxed text-tone-300">
-              {tip.advice && (
-                <span className="font-medium text-tone-100">
-                  {tip.advice}.{" "}
-                </span>
-              )}
-              {tip.evidence}
-            </span>
-          )}
         </span>
         <span className="flex flex-col items-end gap-1.5 pt-px">
           <span
@@ -331,14 +311,30 @@ function TipRow({
               className={cn(
                 "block h-full rounded-full",
                 tipTone(tip) === "behind" ? "bg-behind" : "bg-ahead",
-                notDriving ? "opacity-35" : "opacity-70",
+                tip.strength === "observation" ? "opacity-50" : "opacity-70",
               )}
               style={{
                 width: `${Math.max(8, (Math.abs(tip.timeS) / (largest || 1)) * 100)}%`,
               }}
             />
           </span>
+          <span className="text-2xs capitalize text-tone-500">
+            {tip.strength}
+          </span>
         </span>
+        {tip.check && (
+          <span className="col-start-2 col-end-4 mt-1 block text-xs text-tone-300 tabular-nums">
+            {tip.check.label}
+          </span>
+        )}
+        {selected && (
+          <span className="col-start-2 col-end-4 mt-2 block text-sm/relaxed text-tone-300">
+            {tip.advice && (
+              <span className="font-medium text-tone-100">{tip.advice}. </span>
+            )}
+            {tip.evidence}
+          </span>
+        )}
       </button>
     </li>
   );

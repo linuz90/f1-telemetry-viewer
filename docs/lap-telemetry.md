@@ -44,12 +44,24 @@ Lap recordings (`.pngt`, Pits n' Giggles 5.0 beta) and the Lap telemetry tab tha
 
 ## Tips
 
-- Tips come from `compareLaps()` corner units, which telescope to the official lap-time gap; tips plus remainder always equal it. `TIP_FLOOR_S` (0.03 s) is about three times the error of one stretch measured against official sector times.
-- Every lap-tip threshold is a documented constant in the Tuning section of `src/analysis/lapTelemetryAnalysis.ts`; add new ones there, never inline. Run `pnpm check:lap-telemetry` before and after changing one: it prints aggregates only, and a change shows up as tips moving between rows of its census.
-- A corner unit starts at the lift even when the throttle is back before the slowest point, and is named for every turn up to where both laps are flat again. A corner that nets under the floor still gets a note when one phase moved 0.05 s or more; its time stays the true net.
-- A tip's evidence itemises every phase of its unit, so the cause it names is never credited with the whole stretch.
-- Battery is a lap-long budget: a battery tip names the earlier stretch its energy came from, and that stretch's tip says where it paid back and loses its imperative when the battery was worth more.
-- On full-throttle stretches, check battery before driving: a flat-out difference with equal battery is car, setup or tow and gets no driving advice. Imperative advice is only for the player's own lap A.
+`compareLaps(a, b, { sectorStarts, corners, loadedLaps, wingZones })` measures how much the gap changes from the first lift or brake to the next independent braking zone or the finish. Positive `timeS` means A lost time. The ledger keeps each `CornerUnit` and its entry, exit and run times. A tip can span a flat kink or turns where neither car settles between lifts. Its `unitIndex` identifies the first unit and `from` and `to` cover the whole group in metres. Count the tip once. Tips plus `remainderS` equal the official gap.
+
+- Under `TIP_FLOOR_S` (0.03 s), a phase or linked corner worth at least 0.05 s still gets an observation at the true net time. Advice must survive moving either boundary by 10 m.
+- Only a valid, timed, complete flying lap A by the player can get advice. Compare like qualifying or time trial laps with matching layout, formula, team, weather and compound. A pit or standing start, restricted data, known traffic or setup mismatch, excessive wear difference, missing pedal or speed coverage, or an unreliable clock limits the pair to observations. Pass the manifest fields to `prepareLap`. The current manifest lacks setup and traffic flags.
+- Judge the sustained brake point separately from the lift. A later mark needs an entry gain that lasts without a compromised exit. An earlier mark needs evidence the later stop lost more on exit. Peak brake pressure and minimum speed alone never set a target. Check brake overlap, coast, steering unwind, the recorded path when available and the throttle build.
+- Compare gear occupancy around each minimum and acceleration beyond it. Name a shift through the minimum explicitly. A rev flare uses the car's own same-gear RPM per km/h away from shifts. It cannot establish wheelspin.
+- Split time before and after the first sustained deployment difference. A timing experiment needs a speed difference and enough time lost after the split, matched approaches and starting charge, no overlapping wing zone or gear mismatch, and spare qualifying charge. Count drops and rises separately and reserve each proposed extra draw once. Missing store data rules out battery verdicts. The model makes no claim that an earlier saving funded a later gain.
+- Keep thresholds with their rationale in Tuning in `src/analysis/lapTelemetryAnalysis.ts`. Run `pnpm check:lap-telemetry` before and after changes. It compares pairs within each recording, separates standing starts and prints aggregates only. Its clock accuracy check deliberately omits official split anchors.
+
+### Cockpit contract
+
+Read `LapComparison.tips` in lap order. `LapTip.strength` narrows the action fields. `title` names the stretch, `marker` is its compact turn label, `summary` holds the facts and `evidence` expands the timing. Use `timeS` for direction.
+
+- `observation` (`kind: "note"`) has no `advice` or `check`.
+- `experiment` (`kind: "tip"`) has one `advice: string` to try and a `check: LapTipCheck`.
+- `keep` (`kind: "keep"`) has the same fields. It needs three distinct comparable player attempts including A that beat the same player reference B with the same move over the same distances. Pass all prepared attempts as `loadedLaps`. The viewer reads previously loaded traces from the query cache when selecting a pair. It deduplicates copies of the same lap by `context.attemptId`, falling back to `context.key`. A pair alone never earns a keep.
+
+`LapTipCheck` is `{ channel: "gapChange", fromM: number, toM: number, compare: "atMost", value: number, unit: "s", label: string }`. Display `label` during the interval. At `toM`, success means `G(toM) - G(fromM) <= value`, where `G` is elapsed seconds on the attempt minus B at the same lap distance. Use the analysis's ±20 m average on the 2 m grid with exact endpoints. The chart uses wider smoothing. A target of zero means match B over this stretch. A negative target means preserve A's gain even if the driver starts the stretch behind.
 
 ## Picking and showing laps
 

@@ -75,6 +75,7 @@ type ZoomPreset = "all" | "s1" | "s2" | "s3";
 export function LapComparisonView({
   slots,
   laps,
+  loadedLaps,
   sectorStarts,
   track,
   chips,
@@ -83,6 +84,7 @@ export function LapComparisonView({
 }: {
   slots: readonly SlotLap[];
   laps: readonly PreparedLap[];
+  loadedLaps?: readonly PreparedLap[];
   sectorStarts?: [number, number];
   /** Exporter track name, for the outline map. */
   track?: string;
@@ -147,19 +149,6 @@ export function LapComparisonView({
     () => (hideGap ? { ...fullSeries, gaps: [] } : fullSeries),
     [fullSeries, hideGap],
   );
-  const comparison = useMemo(
-    () =>
-      laps.length >= 2
-        ? compareLaps(laps[0], laps[1], {
-            sectorStarts,
-            corners: track
-              ? getTrackCorners(track, laps[0].trackLengthM)
-              : undefined,
-          })
-        : null,
-    [laps, sectorStarts, track],
-  );
-
   // Cars without ERS record a flat or missing battery trace.
   const hasBattery = useMemo(
     () =>
@@ -189,6 +178,21 @@ export function LapComparisonView({
         : undefined,
     [trackMap, is2026, series.trackLengthM],
   );
+  const comparison = useMemo(
+    () =>
+      laps.length >= 2
+        ? compareLaps(laps[0], laps[1], {
+            sectorStarts,
+            loadedLaps: loadedLaps ?? laps,
+            wingZones: markers?.wingZones,
+            corners: track
+              ? getTrackCorners(track, laps[0].trackLengthM)
+              : undefined,
+          })
+        : null,
+    [laps, loadedLaps, markers, sectorStarts, track],
+  );
+
   const lines = useMemo(
     () =>
       trackMap
