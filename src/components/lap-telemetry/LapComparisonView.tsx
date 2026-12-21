@@ -590,7 +590,13 @@ export function LapComparisonView({
           lines={lines}
           batteryMj={ersCapacityJ(laps[0].context) / 1_000_000}
           name={
-            comparisonSlot ? `L${comparisonSlot.candidate.ref.lapNumber}` : ""
+            // Another driver's ghost carries their name; one of the same
+            // driver's laps, its lap number.
+            !comparisonSlot
+              ? ""
+              : comparisonSlot.label !== slots[0].label
+                ? comparisonSlot.label
+                : `L${comparisonSlot.candidate.ref.lapNumber}`
           }
           store={hoverStore}
           playback={playback}
