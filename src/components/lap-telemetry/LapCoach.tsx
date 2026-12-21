@@ -248,7 +248,7 @@ function Cockpit({
       target instanceof HTMLElement &&
       (target.isContentEditable ||
         target.closest(
-          'input:not([type="range"]),textarea,select,[role="textbox"],[role="menu"],[role="dialog"]',
+          'input:not([type="range"]),textarea,select,[role="textbox"],[role="menu"],[role="dialog"],[role="combobox"],[role="listbox"]',
         ))
     )
       return;
@@ -304,9 +304,7 @@ function Cockpit({
       ref={ref}
       className={cn(
         "lap-coach overflow-hidden bg-zinc-950 text-white",
-        drive
-          ? "fixed inset-0 z-[60] m-0! flex flex-col"
-          : "relative rounded-xl",
+        drive ? "fixed inset-0 z-50 m-0! flex flex-col" : "relative rounded-xl",
       )}
       role="region"
       aria-label="Lap Coach"
