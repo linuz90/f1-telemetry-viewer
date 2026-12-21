@@ -2,6 +2,7 @@ import { ChartSpline, X } from "lucide-react";
 import { Link } from "react-router-dom";
 import type { CarState } from "../../analysis/incidentReplay";
 import { carStateAt, PASS_SEARCH_S } from "../../analysis/incidentReplay";
+import { estimatedClearance } from "../../analysis/replayGeometry";
 import {
   pointOnRoad,
   toMapFrame,
@@ -18,14 +19,17 @@ import { cn } from "../../utils/cn";
 import {
   formatRaceControlEvent,
   formatRaceControlLocation,
+  leaderLapNote,
 } from "../../utils/raceControl";
 import { driverLabel } from "../lap-telemetry/labels";
 import { InputBar, SteeringWheel } from "../lap-telemetry/LapReadout";
 import { PlaybackControls } from "../lap-telemetry/PlaybackControls";
+import { carSize } from "../lap-telemetry/RoadMapLayers";
 import { buttonVariants } from "../ui/Button";
 import { Panel } from "../ui/Panel";
 import { Skeleton } from "../ui/Skeleton";
 import { wellClass } from "../ui/surfaces";
+import { ReplayScrubber } from "./ReplayScrubber";
 import { IncidentMap, type MapCar } from "./IncidentMap";
 import { useReplayClock } from "./useReplayClock";
 
@@ -82,9 +86,9 @@ function gearLabel(gear: number): string {
 }
 
 function signedSeconds(s: number): string {
-  const rounded = Math.round(s * 10) / 10;
-  if (rounded === 0) return "0.0 s";
-  return `${rounded > 0 ? "+" : "−"}${Math.abs(rounded).toFixed(1)} s`;
+  const rounded = Math.round(s * 100) / 100;
+  if (rounded === 0) return "0.00 s";
+  return `${rounded > 0 ? "+" : "−"}${Math.abs(rounded).toFixed(2)} s`;
 }
 
 /**
@@ -121,11 +125,12 @@ export function IncidentReplay({
   );
   const geometry = useTrackMap(track);
   const location = formatRaceControlLocation(event);
+  const hint = [location, leaderLapNote(event)].filter(Boolean).join(" · ");
 
   return (
     <Panel
       title={formatRaceControlEvent(event)}
-      hint={location ?? undefined}
+      hint={hint || undefined}
       action={
         <button
           type="button"
@@ -217,7 +222,6 @@ function ReplayBody({
         label: driverLabel(car.name, car.isPlayer),
         color: carColor(car, index),
         involved: car.involved,
-        labelBelow: car.involved && index === 1,
         ...point,
         trail,
       });
@@ -230,7 +234,8 @@ function ReplayBody({
     : null;
   const noPosition = cars.some((car) => car.timeline && !car.timeline.x);
   const missing = cars.filter((car) => car.involved && !car.timeline);
-  const momentPct = ((momentS - fromS) / (toS - fromS)) * 100;
+  const size = carSize(recording);
+  const gap = estimatedClearance(states[0], states[1], size);
 
   return (
     <div className="space-y-3">
@@ -240,38 +245,42 @@ function ReplayBody({
             geometry={geometry}
             cars={mapCars}
             spot={spot}
-            recording={recording}
+            size={size}
+            toScale={gap !== null}
           />
         </div>
       ) : (
-        <p className="text-sm text-tone-500">
-          No road map for this layout, so only the inputs are shown.
-        </p>
+        <p className="text-sm text-tone-500">No road map for this layout.</p>
       )}
 
-      <div className="flex items-center gap-3">
-        <PlaybackControls playback={clock} />
-        <div className="relative flex-1">
-          <input
-            type="range"
-            min={fromS}
-            max={toS}
-            step={0.02}
-            value={clock.atS}
-            onChange={(e) => clock.seek(Number(e.target.value))}
-            aria-label="Replay time"
-            className="relative z-10 block w-full accent-tone-200"
-          />
-          {/* The message's moment on the scrubber. */}
-          <span
-            aria-hidden
-            className="pointer-events-none absolute top-1/2 h-3 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-behind"
-            style={{ left: `${momentPct}%` }}
-          />
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between gap-1">
+          <PlaybackControls playback={clock} playLabel="Play replay" />
+          {gap !== null && (
+            <span
+              className="text-xs tabular-nums text-tone-400"
+              title="Estimated clearance between the two car bodies. A zero estimate does not confirm contact."
+            >
+              Est. gap{" "}
+              <span className="font-mono text-tone-100">
+                {gap.toFixed(1)} m
+              </span>
+            </span>
+          )}
+          <span className="shrink-0 font-mono text-xs tabular-nums text-tone-300">
+            {signedSeconds(clock.atS - momentS)}
+          </span>
         </div>
-        <span className="w-14 shrink-0 text-right font-mono text-2xs tabular-nums text-tone-400">
-          {signedSeconds(clock.atS - momentS)}
-        </span>
+        <ReplayScrubber
+          cars={cars}
+          fromS={fromS}
+          toS={toS}
+          momentS={momentS}
+          momentLabel={replay.momentLabel}
+          contacts={replay.contacts}
+          atS={clock.atS}
+          seek={clock.seek}
+        />
       </div>
 
       <div className="grid gap-2 sm:grid-cols-2">
@@ -301,11 +310,9 @@ function ReplayBody({
           ))}
           {noPosition && (
             <p>
-              Cars without a recorded position sit on the road by lap distance.
-              Turn on <span className="text-tone-300">Position X</span>,{" "}
-              <span className="text-tone-300">Position Z</span> and{" "}
-              <span className="text-tone-300">Yaw</span> in the Lap analyzer's
-              sensors in Pits n' Giggles to see where they really were.
+              Lanes are illustrative for cars without recorded positions. For
+              future races, enable motion recording (Position X, Position Z and
+              Yaw) in the Pits n' Giggles Lap analyzer.
             </p>
           )}
         </div>
@@ -354,7 +361,9 @@ function ReplayCarCard({
         </div>
         <div className="mt-1.5 flex items-baseline gap-2">
           <span className="font-mono text-lg font-medium leading-none tabular-nums text-tone-100">
-            {state ? Math.round(state.speed) : "–"}
+            {state && Number.isFinite(state.speed)
+              ? Math.round(state.speed)
+              : "–"}
           </span>
           <span className="text-2xs text-tone-500">km/h</span>
           <span className="ml-auto font-mono text-sm tabular-nums text-tone-300">

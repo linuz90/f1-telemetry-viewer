@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import {
   buildCarTimeline,
+  canReplayFrom,
   buildFrameTimelines,
   coversSpan,
   keepNearestCars,
@@ -9,6 +10,7 @@ import {
   passOnTrack,
   planIncidentReplay,
   recordedAround,
+  relatedContactTimes,
   REPLAY_AFTER_S,
   REPLAY_BEFORE_S,
   type CarTimeline,
@@ -17,7 +19,7 @@ import {
   type TimedLap,
 } from "../analysis/incidentReplay";
 import { prepareLap } from "../analysis/lapTelemetryAnalysis";
-import { driverRaceClock, raceIncident } from "../analysis/raceIncidents";
+import { driverRaceClock } from "../analysis/raceIncidents";
 import type { RaceControlEvent, TelemetrySession } from "../types/telemetry";
 import { isStandingStart } from "../utils/lapRecording/reader";
 import type { LapTrace } from "../utils/lapRecording/types";
@@ -40,6 +42,8 @@ export type IncidentReplayState =
        * message's frame, or race time in a recording without frame numbers.
        */
       momentS: number;
+      momentLabel: "Contact" | "Pass" | "Message";
+      contacts: number[];
       fromS: number;
       toS: number;
       distanceM: number;
@@ -124,12 +128,13 @@ export function useIncidentReplay(
         trace ? [{ lapNumber, trace }] : [],
       ),
     );
+    const messages = getRaceControlEvents(session);
     const frameTimelines =
       plan.frame !== undefined &&
       lapsOf.flat().every(({ trace }) => trace.frame_id)
         ? buildFrameTimelines(lapsOf, {
             eventFrame: plan.frame,
-            flashbackFrames: getRaceControlEvents(session).flatMap((message) =>
+            flashbackFrames: messages.flatMap((message) =>
               message["message-type"] === "FLASHBACK"
                 ? (message["frame-id"] ?? [])
                 : [],
@@ -224,6 +229,19 @@ export function useIncidentReplay(
       return { status: "none" };
     return {
       status: "ready",
+      momentLabel:
+        event["message-type"] === "COLLISION"
+          ? "Contact"
+          : pass !== undefined
+            ? "Pass"
+            : "Message",
+      contacts: relatedContactTimes(
+        messages,
+        event,
+        planned.filter((car) => car.involved),
+        fromS,
+        toS,
+      ),
       momentS,
       fromS,
       toS,
@@ -247,28 +265,25 @@ export function useIncidentReplay(
   }, [event, failed, manifest, pending, plan, session, traces]);
 }
 
-/**
- * Whether a race-control message can be replayed from this save's own
- * recording: a collision or overtake whose moment or frame is known, between
- * cars the recording holds. Read from the recording's summary, which arrives
- * with the list, so the Replay buttons are there as soon as the list is.
- */
-export function useCanReplayIncident(
+/** Race control offers buttons from the roster immediately. A story keeps
+ * its Laps destination until the manifest confirms a matching lap. */
+export function useReplayAvailability(
   session: TelemetrySession,
   sessionSlug: string,
-): ((event: RaceControlEvent) => boolean) | undefined {
+) {
   const ownSave = useMemo(() => [sessionSlug], [sessionSlug]);
-  const { recording } = useSessionRecording(ownSave, { anyLaps: true });
+  const { recording, manifest } = useSessionRecording(ownSave, {
+    anyLaps: true,
+  });
   return useMemo(() => {
-    if (!recording) return undefined;
-    const recorded = new Set(recording.drivers.map((driver) => driver.index));
-    return (event: RaceControlEvent) => {
-      const incident = raceIncident(session, event);
-      return (
-        !!incident &&
-        (incident.momentS !== undefined || incident.frame !== undefined) &&
-        incident.laps.some((lap) => recorded.has(lap.driverIndex))
-      );
-    };
-  }, [recording, session]);
+    const canReplay =
+      recording &&
+      ((event: RaceControlEvent) =>
+        canReplayFrom(session, event, recording.drivers));
+    const canLink =
+      manifest &&
+      ((event: RaceControlEvent) =>
+        canReplayFrom(session, event, manifest.drivers));
+    return { canReplay, canLink };
+  }, [recording, manifest, session]);
 }

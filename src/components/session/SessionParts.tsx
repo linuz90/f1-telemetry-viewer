@@ -148,7 +148,14 @@ export function WorthList({
                 <b className="font-medium text-tone-50">{item.claim}</b>
                 {item.evidence && <> {item.evidence}</>}
               </span>
-              <span className="hidden shrink-0 items-center gap-1 pt-0.5 text-xs text-tone-500 sm:inline-flex">
+              <span
+                className={cn(
+                  "shrink-0 items-center gap-1 pt-0.5 text-xs text-tone-500",
+                  typeof item.target === "object"
+                    ? "inline-flex"
+                    : "hidden sm:inline-flex",
+                )}
+              >
                 {item.targetLabel}
                 <ArrowUpRight aria-hidden className="size-3" />
               </span>
