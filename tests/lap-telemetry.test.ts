@@ -1,3 +1,7 @@
+import { buildLapCoach, roadSection } from "../src/analysis/lapCoach";
+import { buildLapLine, buildTrackMapGeometry } from "../src/analysis/trackMap";
+import austria from "../src/assets/track-maps/spielberg.json";
+import cockpit from "../src/assets/cockpit/spielberg.json";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -1438,4 +1442,75 @@ test("a reference-lap path is walked evenly from the line, closing the lap", () 
   ]);
   assert.deepEqual(outlinePointAt(outline, 0.25), { x: 200, y: 0 });
   assert.deepEqual(outlinePointAt(outline, 1), { x: 0, y: 0 });
+});
+
+test("the cockpit meets the white lines at official gate distances, including the seam", () => {
+  assert.equal(cockpit.edges.length, austria.trackLengthM);
+  for (const [i, f] of austria.frac.entries()) {
+    const r = roadSection(cockpit.edges, f * austria.trackLengthM);
+    for (const sign of [-1, 1]) {
+      const edge = sign === 1 ? austria.left : austria.right;
+      assert.ok(
+        Math.hypot(
+          r.x + (r.nx * sign * r.width) / 2 - edge[i * 2],
+          r.z + (r.nz * sign * r.width) / 2 - edge[i * 2 + 1],
+        ) < 0.25,
+      );
+    }
+  }
+});
+
+test("Lap Coach follows each clock through the finish and keeps the HUD at equal distance", () => {
+  const series = buildLapSeries([lap("a", {}), lap("b", {})]);
+  const map = buildTrackMapGeometry(
+    austria as Parameters<typeof buildTrackMapGeometry>[0],
+  );
+  const lines = series.laps.map(() =>
+    buildLapLine(map, series.grid, TRACK_LENGTH, undefined),
+  );
+  const [a, b] = series.laps;
+  series.grid.forEach((d, i) => {
+    a.time[i] = d / 80;
+    b.time[i] = d / 64;
+    b.channels.throttle[i] = d / 40;
+  });
+  const coach = buildLapCoach(series, lines, cockpit.edges, 4);
+  const start = coach.sample(0, 0);
+  assert.equal(start.ghost?.opacity, 0);
+  assert.equal(coach.sample(800, 0).ghost?.behind, true);
+  const frame = coach.sample(800, 2);
+  const expected = roadSection(cockpit.edges, (768 * 4323) / 4000);
+  assert.ok(Math.abs(frame.ghost!.x - expected.x) < 0.001);
+  assert.equal(frame.reference?.throttle, 0.2);
+  assert.equal(frame.delta, coach.sample(800, 0).delta);
+  b.time.set(a.time);
+  assert.ok(
+    Math.abs(
+      coach.sample(3960, 1).ghost!.z -
+        roadSection(cockpit.edges, (40 * 4323) / 4000).z,
+    ) < 0.001,
+  );
+});
+
+test("height survives preparation and resampling independently of heading", () => {
+  const a = lap("a", {}, {}, (channels) => {
+    channels["motion.position.x"] = channels.lap_distance.map((d) => d);
+    channels["motion.position.z"] = channels.lap_distance.map(() => 10);
+    channels["motion.position.y"] = channels.lap_distance.map(
+      (d) => d / 50 - 42,
+    );
+  });
+  const series = buildLapSeries([a]);
+  const pos = series.laps[0].position!;
+  assert.ok(Math.abs(valueAt(series.grid, pos.y!, 1000) + 22) < 0.001);
+  const map = buildTrackMapGeometry(
+    austria as Parameters<typeof buildTrackMapGeometry>[0],
+  );
+  const line = buildLapLine(map, series.grid, TRACK_LENGTH, pos);
+  const car = buildLapCoach(series, [line], cockpit.edges, 4).sample(
+    1000,
+    1,
+  ).car;
+  assert.ok(Math.abs(car.y + 22.138) < 0.001);
+  assert.ok(Math.abs(car.heading - austria.rotation) < 0.001);
 });

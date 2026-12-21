@@ -32,6 +32,7 @@ export type LapChannel =
   // Off by default in Pits n' Giggles' Lap analyzer settings; a recording
   // has them only when the driver turned them on.
   | "motion.position.x"
+  | "motion.position.y"
   | "motion.position.z"
   | "motion.yaw"
   | "surface_type.fl"

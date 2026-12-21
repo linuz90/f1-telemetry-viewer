@@ -599,6 +599,10 @@ test("the API lists, describes and serves recorded laps from a telemetry folder"
   // A sensor the viewer doesn't draw is still served, as Pits n' Giggles' API does.
   const channels: Record<string, number[]> = {
     ...fullLap.channels,
+    "motion.position.y": fullLap.channels.lap_distance.map(
+      (_, i) => -42 + i / 16,
+    ),
+    "motion.yaw": fullLap.channels.lap_distance.map((_, i) => Math.sin(i / 50)),
     fuel_in_tank: Array.from(fullLap.channels.lap_distance, (_, i) => i / 8),
   };
   const root = await mkdtemp(path.join(tmpdir(), "lap-recording-index-"));
@@ -700,6 +704,8 @@ test("the API lists, describes and serves recorded laps from a telemetry folder"
   // The viewer keeps the channels it draws.
   const trace = parseLapTrace(served);
   assert.equal(trace.fuel_in_tank, undefined);
+  for (const name of ["motion.position.y", "motion.yaw"] as const)
+    assert.deepEqual(trace[name], Float32Array.from(channels[name]));
   assert.deepEqual([...trace.speed!], [...Float32Array.from(channels.speed)]);
 
   for (const missing of [
