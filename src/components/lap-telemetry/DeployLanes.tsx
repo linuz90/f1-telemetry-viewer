@@ -7,6 +7,7 @@ import {
 import type { LapSeriesSet } from "../../analysis/lapTelemetryAnalysis";
 import { CHART_THEME, ERS_MODE_COLORS } from "../../constants/colors";
 import { deployModeLegend } from "./ers";
+import { BATTERY_GAUGE_MJ } from "./panes";
 import {
   type FrameProps,
   GutterLabel,
@@ -44,9 +45,9 @@ function blockLabel(stretch: DeployStretch, widthPx: number) {
   const energy = stretch.usedMj;
   const value =
     energy !== null
-      ? energy.toFixed(2)
+      ? `${Math.round((energy / BATTERY_GAUGE_MJ) * 100)}`
       : `${Math.round(stretch.to - stretch.from)}`;
-  const unit = energy !== null ? " MJ" : " m";
+  const unit = energy !== null ? "%" : " m";
   const full = value + unit;
   if (widthPx >= full.length * MONO_CHAR_PX + 8) return full;
   return widthPx >= value.length * MONO_CHAR_PX + 6 ? value : null;

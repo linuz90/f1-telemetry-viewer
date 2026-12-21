@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { buildEnergyLedger } from "../../analysis/lapEnergy";
 import {
   buildLapSeries,
+  ersCapacityJ,
   compareLaps,
   sectorGaps,
   type LapTip,
@@ -412,6 +413,7 @@ export function LapComparisonView({
           ledger={ledger}
           slots={slots}
           is2026={is2026}
+          batteryMj={ersCapacityJ(laps[0].context) / 1_000_000}
           selectedUnitIndex={
             selectedTip?.unitIndex ?? selectedStretch?.unitIndex ?? null
           }

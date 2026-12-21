@@ -6,6 +6,14 @@ import {
 } from "../../constants/storage";
 import { readStoredString, writeStoredString } from "../../utils/storage";
 
+/**
+ * The battery the Battery pane, the readout's gauge and the deploy blocks
+ * read 100% against: 4 MJ in F1 25 and F1 26.
+ */
+export const BATTERY_GAUGE_MJ = 4;
+const batteryPercent = (mj: number) =>
+  `${Math.round((mj / BATTERY_GAUGE_MJ) * 100)}`;
+
 export type PaneId =
   | "track"
   | "gap"
@@ -116,11 +124,11 @@ export const PANE_SPECS: Record<PaneId, PaneSpec> = {
   ers: {
     label: "Battery",
     short: "Batt",
-    unit: "MJ",
+    unit: "%",
     channel: "ersMj",
-    fixed: [0, 4],
-    format: (v) => v.toFixed(1),
-    readout: (v) => v.toFixed(2),
+    fixed: [0, BATTERY_GAUGE_MJ],
+    format: batteryPercent,
+    readout: batteryPercent,
     defaultVisible: true,
   },
   deploy: {

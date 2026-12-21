@@ -1,8 +1,9 @@
 import { BatteryMedium } from "lucide-react";
 import { useId, useState } from "react";
-import type {
-  EnergyLedger as Ledger,
-  EnergyLedgerRow,
+import {
+  LEDGER_DIFF_MJ,
+  type EnergyLedger as Ledger,
+  type EnergyLedgerRow,
 } from "../../analysis/lapEnergy";
 import { LAP_LEDGER_OPEN_STORAGE_KEY } from "../../constants/storage";
 import { cn } from "../../utils/cn";
@@ -12,12 +13,21 @@ import { DisclosureToggle } from "../ui/DisclosureToggle";
 import { ersModeLabel } from "./ers";
 import type { SlotLap } from "./types";
 
-const mj = (value: number) => value.toFixed(2);
+const mj = (value: number) => `${value.toFixed(2)} MJ`;
 
-function signedMj(value: number): string {
-  // Under half a hundredth prints as 0.00: neither lap deployed more.
-  if (Math.abs(value) < 0.005) return "±0.00";
-  return `${value > 0 ? "+" : "−"}${Math.abs(value).toFixed(2)}`;
+/**
+ * Energy as a share of the battery, as the tips and the game's gauge read
+ * it. A lap can deploy more than 100%: it harvests along the way.
+ */
+function percent(valueMj: number, batteryMj: number): string {
+  return `${Math.round((Math.abs(valueMj) / batteryMj) * 100)}%`;
+}
+
+function signedPercent(valueMj: number, batteryMj: number): string {
+  const share = Math.round((valueMj / batteryMj) * 100);
+  // Under half a percent: neither lap deployed more.
+  if (share === 0) return "±0%";
+  return `${share > 0 ? "+" : "−"}${Math.abs(share)}%`;
 }
 
 function signedS(value: number): string {
@@ -49,6 +59,7 @@ export function EnergyLedger({
   ledger,
   slots,
   is2026,
+  batteryMj,
   selectedUnitIndex,
   onSelectRow,
   onHoverRow,
@@ -56,6 +67,8 @@ export function EnergyLedger({
   ledger: Ledger;
   slots: readonly SlotLap[];
   is2026: boolean;
+  /** Lap A's battery size, MJ, which every amount is shown as a share of. */
+  batteryMj: number;
   selectedUnitIndex: number | null;
   onSelectRow: (row: EnergyLedgerRow | null) => void;
   /** Hovering a row lights up its stretch on the map. */
@@ -128,13 +141,18 @@ export function EnergyLedger({
                   <span className="text-tone-500">{slot.slot}</span>{" "}
                   {slot.label}
                 </td>
-                <td>{mj(totals.startMj)}</td>
-                <td>{mj(totals.deployedMj)}</td>
-                <td>{mj(totals.recoveredMj)}</td>
-                <td>
-                  {mj(totals.endMj)}
-                  <span className="ml-1 font-sans text-tone-600">MJ</span>
-                </td>
+                {(
+                  [
+                    totals.startMj,
+                    totals.deployedMj,
+                    totals.recoveredMj,
+                    totals.endMj,
+                  ] as const
+                ).map((value, cell) => (
+                  <td key={cell} title={mj(value)}>
+                    {percent(value, batteryMj)}
+                  </td>
+                ))}
               </tr>
             );
           })}
@@ -190,8 +208,11 @@ export function EnergyLedger({
                                 }}
                               />
                             </span>
-                            <span className="w-9 shrink-0 text-right font-mono text-2xs tabular-nums text-tone-400">
-                              {mj(lap.deployedMj)}
+                            <span
+                              className="w-9 shrink-0 text-right font-mono text-2xs tabular-nums text-tone-400"
+                              title={mj(lap.deployedMj)}
+                            >
+                              {percent(lap.deployedMj, batteryMj)}
                             </span>
                           </span>
                         );
@@ -201,12 +222,9 @@ export function EnergyLedger({
                   <span className="flex flex-col items-end font-mono tabular-nums">
                     <span
                       className="text-sm font-semibold text-tone-100"
-                      title={`${a.label} deployed ${mj(Math.abs(row.extraMj))} MJ ${row.extraMj > 0 ? "more" : "less"} here`}
+                      title={`${a.label} deployed ${mj(Math.abs(row.extraMj))} ${row.extraMj > 0 ? "more" : "less"} here`}
                     >
-                      {signedMj(row.extraMj)}
-                      <span className="ml-1 font-sans text-2xs font-normal text-tone-600">
-                        MJ
-                      </span>
+                      {signedPercent(row.extraMj, batteryMj)}
                     </span>
                     <span
                       className={cn(
@@ -230,7 +248,8 @@ export function EnergyLedger({
       )}
       {open && rows.length === 0 && (
         <p id={listId} className="mt-2 text-xs text-tone-500">
-          Both laps deployed within 0.05 MJ of each other on every stretch.
+          On every stretch, both laps deployed within{" "}
+          {percent(LEDGER_DIFF_MJ, batteryMj)} of the battery of each other.
         </p>
       )}
     </div>
