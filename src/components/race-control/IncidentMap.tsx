@@ -68,7 +68,18 @@ function placeLabels(cars: readonly MapCar[], pxPerM: number, length: number) {
         Math.abs(other.x - car.x) * pxPerM < other.halfWidthPx + halfWidthPx &&
         Math.abs(other.y - y) * pxPerM < LABEL_SIZE_PX + 2,
     );
-    if (clashes && !car.involved) continue;
+    // A nearby driver's name must leave the cars themselves visible too.
+    if (
+      !car.involved &&
+      (clashes ||
+        cars.some(
+          (other) =>
+            other !== car &&
+            Math.abs(other.x - car.x) * pxPerM < halfWidthPx + length / 2 &&
+            Math.abs(other.y - y) * pxPerM < (LABEL_SIZE_PX + length) / 2,
+        ))
+    )
+      continue;
     placed.push({
       key: car.key,
       text: car.label,
