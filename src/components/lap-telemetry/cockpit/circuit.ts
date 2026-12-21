@@ -55,6 +55,48 @@ const paint: Record<string, string> = {
 
 type Gate = ReturnType<typeof roadSection>;
 const sign = (side: Side) => (side === "L" ? 1 : -1);
+
+/** How far grass may run out from each white line, metre by metre, before
+ * it would reach another part of the track (a hairpin's other leg, a
+ * parallel straight) and paint over it. */
+function grassReach(gates: Gate[], side: Side, max: number) {
+  const n = gates.length,
+    cell = 8,
+    grid = new Map<string, number[]>();
+  const key = (x: number, z: number) =>
+    `${Math.floor(x / cell)},${Math.floor(z / cell)}`;
+  gates.forEach((g, m) => {
+    const k = key(g.x, g.z);
+    grid.get(k)?.push(m) ?? grid.set(k, [m]);
+  });
+  const onRoad = (m: number, x: number, z: number) => {
+    const cx = Math.floor(x / cell),
+      cz = Math.floor(z / cell);
+    for (let i = cx - 2; i <= cx + 2; i++)
+      for (let j = cz - 2; j <= cz + 2; j++)
+        for (const k of grid.get(`${i},${j}`) ?? []) {
+          const gap = Math.abs(k - m);
+          if (Math.min(gap, n - gap) < 80) continue;
+          const g = gates[k];
+          if (Math.hypot(g.x - x, g.z - z) < g.width / 2 + 1.5) return true;
+        }
+    return false;
+  };
+  const reach = gates.map((g, m) => {
+    for (let d = 0; d <= max; d++) {
+      const lateral = sign(side) * (g.width / 2 + d);
+      if (onRoad(m, g.x + g.nx * lateral, g.z + g.nz * lateral))
+        return Math.max(0, d - 1);
+    }
+    return max;
+  });
+  // The nearest limit a few metres either side, so the edge doesn't zigzag.
+  return reach.map((_, m) => {
+    let r = max;
+    for (let k = -3; k <= 3; k++) r = Math.min(r, reach[(m + k + n) % n]);
+    return r;
+  });
+}
 function at(f: Gate, lateral: number, height = 0) {
   const bank =
     f.bank * T.MathUtils.clamp(lateral, -f.width / 2 - 2, f.width / 2 + 2);
@@ -220,9 +262,24 @@ export function buildCircuit(
   const terrainHeight = landscape(scene, detail, gates, roadside, random);
   for (const s of ["L", "R"] as const) {
     strip(s, 0, len, -0.11, 0.1, 0.016, "edge");
-    strip(s, 0, len, 0, 2, -0.01, "grass");
-    strip(s, 0, len, 2, 11, -0.01, "grass");
-    strip(s, 0, len, 11, 26, -0.09, "grass");
+    const reach = grassReach(gates, s, 26);
+    const grass = (u: number, v: number, y: number) => {
+      for (let i = 0; i < len; i++) {
+        const a = Math.min(v, reach[i]),
+          b = Math.min(v, reach[(i + 1) % len]);
+        if (Math.max(a, b) <= u) continue;
+        face(
+          roadside(i, s, u, y),
+          roadside(i + 1, s, u, y),
+          roadside(i + 1, s, Math.max(u, b), y),
+          roadside(i, s, Math.max(u, a), y),
+          "grass",
+        );
+      }
+    };
+    grass(0, 2, -0.01);
+    grass(2, 11, -0.01);
+    grass(11, 26, -0.09);
     const wall = detail.walls[s];
     for (let i = 1; i < wall.length; i++) {
       const [a, u, style] = wall[i - 1],
