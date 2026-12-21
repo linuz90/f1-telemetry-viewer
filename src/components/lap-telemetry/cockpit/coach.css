@@ -9,8 +9,15 @@
   --color-chart-you: #0aa2c6;
   --color-ahead: #4ade80;
   --color-behind: #f87171;
+  /* Coaching text grows with the view, as the HUD does. */
+  --coach-text: clamp(12px, 1.25cqw, 16px);
   color-scheme: dark;
   container-type: inline-size;
+}
+/* One surface for the HUD, the check chip and the pause card. */
+.coach-panel {
+  background: rgb(9 9 11 / 0.95);
+  box-shadow: 0 1px 5px #0005;
 }
 .coach-top {
   padding: clamp(6px, 1.3cqw, 20px);
@@ -28,13 +35,9 @@
   background: rgb(9 9 11/0.76);
   color: #e4e4e7;
 }
-.coach-button:hover,
-.coach-button[aria-pressed="true"] {
+.coach-button:hover {
   background: #3f3f46;
   color: white;
-}
-.coach-button[aria-pressed="true"] {
-  color: var(--color-chart-you);
 }
 .coach-button svg {
   width: 15px;
@@ -43,19 +46,42 @@
 .coach-controls {
   min-height: 40px;
 }
-.coach-controls .coach-button {
-  padding: 0 6px;
-}
 .coach-hud {
   font-size: clamp(10px, 1.43cqw, 20px);
   line-height: 1.04;
   gap: 0.77em;
   padding: 0.54em 0.82em;
   bottom: 4%;
-  box-shadow: 0 1px 5px #0005;
 }
-.lap-coach.fixed .coach-hud {
-  bottom: max(9%, 52px);
+.coach-check {
+  font-size: var(--coach-text);
+  line-height: 1.2;
+  gap: 0.9em;
+  margin-bottom: 0.45em;
+  padding: 0.45em 0.85em;
+}
+/* Wide enough for "✕ 0.000 s short", so swapping words never moves it. */
+.coach-check-value {
+  min-width: 7.9em;
+}
+.coach-tip {
+  font-size: var(--coach-text);
+  line-height: 1.35;
+  padding: 0.85em 1.15em;
+  max-width: min(30em, 78cqw);
+  text-wrap: pretty;
+}
+/* Coaching arrives while the lap plays, so it fades in rather than popping;
+   it leaves at once, with the Space press that dismissed it. */
+.coach-tip,
+.coach-check {
+  transition: opacity 180ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+@starting-style {
+  .coach-tip,
+  .coach-check {
+    opacity: 0;
+  }
 }
 .coach-tag:before {
   content: "";
@@ -66,20 +92,14 @@
   border-radius: 1px;
   background: var(--color-chart-compare);
 }
-.coach-tip {
-  top: clamp(46px, 12%, 84px);
-  left: clamp(8px, 1.3cqw, 20px);
-  max-width: min(360px, 78%);
-  text-wrap: pretty;
-}
-.coach-approx {
-  top: clamp(43px, 9%, 58px);
-  right: clamp(6px, 1.3cqw, 20px);
-}
 @media (pointer: coarse) {
   .lap-coach button {
     min-height: 36px;
     min-width: 36px;
+  }
+  /* As tall as the Coach / Free control beside it. */
+  .coach-top .coach-button {
+    min-height: 40px;
   }
   .coach-help {
     display: none;
@@ -101,24 +121,22 @@
   .coach-help {
     display: none;
   }
+  /* The scrubber takes its own row so it stays long enough to aim. */
   .coach-controls {
+    flex-wrap: wrap;
     gap: 0;
-    padding: 0 4px;
+    padding: 0 4px 2px;
   }
-  .coach-tip {
-    font-size: var(--text-2xs);
-    padding: 8px;
-    top: 48px;
+  .coach-scrub {
+    order: -1;
+    flex-basis: 100%;
+    margin-inline: 4px;
+  }
+  .coach-readout {
+    margin-left: auto;
+    padding-right: 6px;
   }
   .coach-hud {
     font-size: min(10px, 3cqw);
   }
-}
-.coach-check {
-  font-size: clamp(11px, 0.82em, 16px);
-  line-height: 1.2;
-}
-/* Wide enough for "✕ 0.000 s short", so swapping words never moves it. */
-.coach-check-value {
-  min-width: 7.9em;
 }

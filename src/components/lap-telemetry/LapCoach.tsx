@@ -34,7 +34,8 @@ import type { Circuit } from "./cockpit/circuit";
 import type { createRenderer as rendererFactory } from "./cockpit/renderer";
 import { useHoverDistance, type HoverStore } from "./hoverStore";
 import { useLapFullScreen } from "./LapTelemetryFrame";
-import { PlaybackControls } from "./PlaybackControls";
+import { signed } from "./LapTipsList";
+import { iconButton, PlaybackControls } from "./PlaybackControls";
 import type { LapPlayback } from "./useLapPlayback";
 import "./cockpit/coach.css";
 
@@ -303,7 +304,9 @@ function Cockpit({
       ref={ref}
       className={cn(
         "lap-coach overflow-hidden bg-zinc-950 text-white",
-        drive ? "fixed inset-0 z-[60] m-0!" : "relative rounded-xl",
+        drive
+          ? "fixed inset-0 z-[60] m-0! flex flex-col"
+          : "relative rounded-xl",
       )}
       role="region"
       aria-label="Lap Coach"
@@ -311,7 +314,9 @@ function Cockpit({
       <div
         className={cn(
           "coach-view relative",
-          drive ? "h-full" : "aspect-[2/1] max-h-[58dvh]",
+          // An explicit width keeps max-height from shrinking the view's
+          // width through its aspect ratio on short windows.
+          drive ? "min-h-0 flex-1" : "aspect-[2/1] max-h-[58dvh] w-full",
         )}
       >
         <canvas
@@ -326,70 +331,72 @@ function Cockpit({
           className="coach-tag whitespace-nowrap pointer-events-none absolute -translate-x-1/2 -translate-y-full rounded-md bg-zinc-950/85 px-2 py-0.5 text-xs font-semibold text-white"
         />
         <div className="coach-top absolute inset-x-0 top-0 flex items-start justify-between gap-1">
-          <div className="flex items-center gap-1">
-            {!!stops.length && (
-              <SegmentedControl<Mode>
-                ariaLabel="Playback mode"
-                size="sm"
-                options={[
-                  { value: "Coach", label: "Coach" },
-                  { value: "Free", label: "Free" },
-                ]}
-                value={mode}
-                onChange={setMode}
-              />
-            )}
-            {name && (
+          {/* The pause card hangs under the controls it would otherwise
+              cover, so its place follows their size on every screen. */}
+          <div className="grid min-w-0 justify-items-start gap-2">
+            <div className="flex items-center gap-1">
+              {!!stops.length && (
+                <SegmentedControl<Mode>
+                  ariaLabel="Playback mode"
+                  size="sm"
+                  options={[
+                    { value: "Coach", label: "Coach" },
+                    { value: "Free", label: "Free" },
+                  ]}
+                  value={mode}
+                  onChange={setMode}
+                />
+              )}
+              {name && (
+                <button
+                  className="coach-button tabular-nums"
+                  onClick={cycle}
+                  title="Cycle ghost lead (G)"
+                >
+                  <span className="size-1.5 rounded-full bg-chart-compare" />
+                  Ghost +{lead} s
+                </button>
+              )}
+            </div>
+            {stop && (
               <button
-                className="coach-button tabular-nums"
-                onClick={cycle}
-                title="Cycle ghost lead (G)"
+                type="button"
+                className="coach-tip coach-panel rounded-xl text-left"
+                onClick={playback.toggle}
               >
-                <span className="size-1.5 rounded-full bg-chart-compare" />
-                Ghost +{lead} s
+                <span className="flex items-baseline justify-between gap-4 text-zinc-400">
+                  {stop.tip.title}
+                  <span className="capitalize">{stop.tip.strength}</span>
+                </span>
+                <span className="mt-1 block font-medium text-white">
+                  {stop.tip.advice ?? stop.tip.summary}
+                </span>
+                {stop.tip.check && (
+                  <span className="mt-1 flex items-center justify-between gap-3 text-zinc-300">
+                    {stop.tip.check.label}
+                    {check && <CheckValue check={check} />}
+                  </span>
+                )}
+                <span className="mt-2 block text-[.85em] text-zinc-500">
+                  Continue
+                  <span className="hidden pointer-fine:inline"> · Space</span>
+                </span>
               </button>
             )}
           </div>
-          <button className="coach-button" onClick={() => setDrive(!drive)}>
-            {drive ? <Minimize /> : <Maximize />}
-            {drive ? "Exit" : "Drive"}
-          </button>
-        </div>
-        {missing.length > 0 && (
-          <div className="coach-approx absolute rounded bg-zinc-950/70 px-2 py-1 text-2xs">
-            Approximate line · {missing.join(" & ")}
+          <div className="grid shrink-0 justify-items-end gap-2">
+            <button className="coach-button" onClick={() => setDrive(!drive)}>
+              {drive ? <Minimize /> : <Maximize />}
+              {drive ? "Exit" : "Drive"}
+            </button>
+            {missing.length > 0 && (
+              <div className="rounded bg-zinc-950/70 px-2 py-1 text-2xs">
+                Approximate line · {missing.join(" & ")}
+              </div>
+            )}
           </div>
-        )}
+        </div>
         <Hud frame={frame} name={name} check={stop?.tip.check ? null : check} />
-        {stop && (
-          <button
-            type="button"
-            className="coach-tip absolute rounded-xl bg-zinc-950/95 px-4 py-3 text-left text-xs shadow-lg"
-            onClick={playback.toggle}
-          >
-            <span className="mb-1 flex items-baseline justify-between gap-4">
-              <span className="font-medium">{stop.tip.title}</span>
-              <span className="text-2xs text-zinc-400 capitalize">
-                {stop.tip.strength}
-              </span>
-            </span>
-            {stop.tip.advice ? (
-              <strong className="block font-semibold">{stop.tip.advice}</strong>
-            ) : (
-              <span className="text-zinc-300">{stop.tip.summary}</span>
-            )}
-            {stop.tip.check && (
-              <span className="mt-1 flex items-center justify-between gap-3 text-zinc-300 tabular-nums">
-                {stop.tip.check.label}
-                {check && <CheckValue check={check} />}
-              </span>
-            )}
-            <span className="mt-2 block text-2xs text-zinc-400">
-              Continue
-              <span className="hidden pointer-fine:inline"> · Space</span>
-            </span>
-          </button>
-        )}
         {error && (
           <div className="absolute inset-x-0 top-1/3 bg-zinc-900 p-4 text-center text-xs">
             {error}{" "}
@@ -399,40 +406,38 @@ function Cockpit({
           </div>
         )}
       </div>
-      <div
-        className={cn(
-          "coach-controls flex items-center gap-1 bg-zinc-950/90 px-2 text-xs",
-          drive && "absolute inset-x-0 bottom-0",
-        )}
-      >
+      <div className="coach-controls flex items-center gap-1 px-2">
         <PlaybackControls playback={playback} />
         <button
-          className="coach-button"
+          className={iconButton}
           aria-label="Previous corner"
           title="Previous corner (↑)"
           onClick={() => jump(false)}
         >
-          <ChevronLeft />
+          <ChevronLeft className="size-3.5" />
         </button>
         <button
-          className="coach-button"
+          className={cn(
+            iconButton,
+            "aria-pressed:bg-tone-800 aria-pressed:text-chart-you",
+          )}
           aria-label="Loop corner"
           title="Loop corner (L)"
           aria-pressed={!!loop}
           onClick={toggleLoop}
         >
-          <Repeat />
+          <Repeat className="size-3.5" />
         </button>
         <button
-          className="coach-button"
+          className={iconButton}
           aria-label="Next corner"
           title="Next corner (↓)"
           onClick={() => jump(true)}
         >
-          <ChevronRight />
+          <ChevronRight className="size-3.5" />
         </button>
         <input
-          className="mx-1 h-8 min-w-0 flex-1 cursor-pointer accent-chart-you"
+          className="coach-scrub mx-1 h-8 min-w-0 flex-1 cursor-pointer accent-chart-you"
           type="range"
           min={from}
           max={to}
@@ -442,15 +447,15 @@ function Cockpit({
           aria-valuetext={Math.round(d) + " metres"}
           onChange={(e) => seek(e.currentTarget.valueAsNumber)}
         />
-        <span className="w-14 text-right text-2xs text-zinc-300 tabular-nums">
+        <span className="coach-readout w-14 shrink-0 text-right text-xs text-zinc-400 tabular-nums">
           {Math.round(d)} m
         </span>
         <Tooltip text="Space play/pause · ← → 2 s · ↑ ↓ corner · L loop · [ ] speed · G ghost">
           <button
-            className="coach-button coach-help"
+            className={cn(iconButton, "coach-help")}
             aria-label="Keyboard shortcuts"
           >
-            <Keyboard />
+            <Keyboard className="size-3.5" />
           </button>
         </Tooltip>
       </div>
@@ -498,9 +503,9 @@ function Hud({
 }) {
   const delta = f.delta;
   return (
-    <div className="coach-hud pointer-events-none absolute left-1/2 flex -translate-x-1/2 items-center rounded-xl bg-zinc-950/95 font-semibold text-white tabular-nums">
+    <div className="coach-hud coach-panel pointer-events-none absolute left-1/2 flex -translate-x-1/2 items-center rounded-xl font-semibold text-white tabular-nums">
       {check && (
-        <span className="coach-check absolute bottom-full left-1/2 mb-1.5 flex -translate-x-1/2 items-center gap-3 rounded-lg bg-zinc-950/95 px-3 py-1.5 font-medium whitespace-nowrap text-zinc-300">
+        <span className="coach-check coach-panel absolute bottom-full left-1/2 flex -translate-x-1/2 items-center rounded-lg font-medium whitespace-nowrap text-zinc-300">
           {check.label}
           <CheckValue check={check} />
         </span>
@@ -578,8 +583,7 @@ function Hud({
               delta < 0 ? "text-ahead" : delta > 0 && "text-behind",
             )}
           >
-            {delta > 0 ? "+" : ""}
-            {delta.toFixed(3)} s
+            {signed(delta, " s")}
           </span>
         </div>
       )}
