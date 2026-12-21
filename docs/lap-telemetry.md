@@ -42,7 +42,7 @@ Lap recordings (`.pngt`, Pits n' Giggles 5.0 beta) and the Lap telemetry tab tha
 - Scenery uses metres. Kerbs, fences, runoff, forest and poles start with `[side, from, to]`. Walls give distance, setback and paint by side. Stands, buildings and screens start with `[distance, side, setback]`. Setbacks run outwards from the white line. Gantries and brake boards use lap distance. Ridge points are absolute `[map x, map y, height]`. See `Circuit` in `cockpit/circuit.ts` for the tuples. Austria uses the game's road gates with estimated edges between them and approximate scenery.
 - Each car follows its own recorded position. The camera uses the map's validated yaw and the recorded chassis height when available. Missing yaw uses a speed-dependent look ahead, missing height uses the banked road, and missing x/z uses the centre of the road with an approximate-line notice. Rubber marks use the selected laps' paths, braking and curvature. They illustrate wear and can't identify a lock-up.
 - The ghost runs on B's clock at A's elapsed time plus the selected lead, wrapping at B's finish. The HUD compares both laps at A's distance, so changing the lead leaves the delta and pedal comparison alone.
-- Coach pauses at the three largest absolute time changes among tips and keeps, at the apex or halfway along a straight. Free plays through. Space toggles playback, left/right move two seconds, up/down jump between turns, L loops a corner, brackets change speed and G cycles the lead.
+- Coach picks up to three stops. Experiments and keeps come first, then observations, each group ranked by absolute time change. Playback pauses in lap order at the apex or halfway along a straight. Selecting any tip parks the cockpit there, even during playback. Free plays through automatically. Space toggles playback, left/right move two seconds, up/down jump between turns, L loops a corner, brackets change speed and G cycles the lead.
 
 ## Battery
 
@@ -71,6 +71,8 @@ Read `LapComparison.tips` in lap order. `LapTip.strength` narrows the action fie
 - `keep` (`kind: "keep"`) has the same fields. It needs three distinct comparable player attempts including A that beat the same player reference B with the same move over the same distances. Pass all prepared attempts as `loadedLaps`. The viewer reads previously loaded traces from the query cache when selecting a pair. It deduplicates copies of the same lap by `context.attemptId`, falling back to `context.key`. A pair alone never earns a keep.
 
 `LapTipCheck` is `{ channel: "gapChange", fromM: number, toM: number, compare: "atMost", value: number, unit: "s", label: string }`. Display `label` during the interval. At `toM`, success means `G(toM) - G(fromM) <= value`, where `G` is elapsed seconds on the attempt minus B at the same lap distance. Use the analysis's ±20 m average on the 2 m grid with exact endpoints. The chart uses wider smoothing. An experiment's label names the time to recover from A's loss. For an 80 ms loss, "Gain ≥ 0.080 s" means improve on A by 80 ms to match B, so the target against B is zero. A keep has a negative target to preserve A's advantage over B. Both ignore any deficit carried into the stretch.
+
+Coach and Free show the running change for every check, including ones outside the three stops. Green means the current change meets the target. An early gain can turn into a loss. At a shared gate the closing check gets the final sample before the next check starts.
 
 ## Picking and showing laps
 

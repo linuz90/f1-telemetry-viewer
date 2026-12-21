@@ -1,4 +1,6 @@
 import {
+  buildTipGapAt,
+  type LapTip,
   lowerBound,
   valueAt,
   type LapSeriesSet,
@@ -32,21 +34,55 @@ export function roadSection(edges: RoadEdges, m: number) {
   };
 }
 
+export function tipDistance(tip: LapTip, units: LapComparison["units"]) {
+  const unit = units.find((u) => u.index === tip.unitIndex);
+  return unit?.kind === "corner" ? unit.apexD : (tip.from + tip.to) / 2;
+}
+
 export function coachStops(comparison: LapComparison | null) {
   if (!comparison) return [];
-  return comparison.tips
-    .filter((t) => t.kind !== "note")
-    .sort((a, b) => Math.abs(b.timeS) - Math.abs(a.timeS))
+  return [...comparison.tips]
+    .sort(
+      (a, b) =>
+        Number(a.strength === "observation") -
+          Number(b.strength === "observation") ||
+        Math.abs(b.timeS) - Math.abs(a.timeS),
+    )
     .slice(0, 3)
-    .map((tip) => {
-      const unit = comparison.units.find((u) => u.index === tip.unitIndex);
-      return {
-        tip,
-        distance:
-          unit?.kind === "corner" ? unit.apexD : (tip.from + tip.to) / 2,
-      };
-    })
+    .map((tip) => ({ tip, distance: tipDistance(tip, comparison.units) }))
     .sort((a, b) => a.distance - b.distance);
+}
+
+export interface CoachCheck {
+  label: string;
+  changeS: number;
+  met: boolean;
+  complete: boolean;
+}
+
+/** Checks use every actionable stretch, including those outside the three
+ * stops. Reading in lap order gives the closing stretch its final sample
+ * when two checks share a gate. Recompute on seek, never latch an early gain. */
+export function buildCoachChecks(
+  series: LapSeriesSet,
+  tips: readonly LapTip[],
+) {
+  const checks = tips.flatMap((tip) => (tip.check ? [tip.check] : []));
+  if (!series.gaps.length || !checks.length)
+    return { ends: [], at: () => null };
+  const gapAt = buildTipGapAt(series);
+  function at(distance: number): CoachCheck | null {
+    const check = checks.find((c) => distance >= c.fromM && distance <= c.toM);
+    if (!check) return null;
+    const changeS = gapAt(distance) - gapAt(check.fromM);
+    return {
+      label: check.label,
+      changeS,
+      met: changeS <= check.value,
+      complete: distance === check.toM,
+    };
+  }
+  return { ends: checks.map((check) => check.toM), at };
 }
 
 // The game reports the chassis reference point above the pavement.

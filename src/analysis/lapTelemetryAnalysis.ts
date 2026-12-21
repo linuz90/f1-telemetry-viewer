@@ -2435,6 +2435,11 @@ function compareContext(
 
 function timingPair(a: PreparedLap, b: PreparedLap) {
   const set = buildLapSeries([a, b]);
+  return { set, gapAt: buildTipGapAt(set) };
+}
+
+/** The tips and the cockpit must judge a stretch on the same clock. */
+export function buildTipGapAt(set: LapSeriesSet): GapAt {
   const gap = set.gaps[0];
   const unitGap = gapSeries(
     set.laps[0].time,
@@ -2442,13 +2447,12 @@ function timingPair(a: PreparedLap, b: PreparedLap) {
     GRID_STEP_M,
     UNIT_GAP_HALF_WINDOW_M,
   );
-  const gapAt = (x: number) =>
+  return (x: number) =>
     x <= 0
       ? 0
       : x >= set.trackLengthM
         ? gap.totalS
         : valueAt(set.grid, unitGap, x);
-  return { set, gapAt };
 }
 
 function measureCorner<T extends DetectedUnit>(

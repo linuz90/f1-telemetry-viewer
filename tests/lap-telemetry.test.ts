@@ -1,4 +1,9 @@
-import { buildLapCoach, roadSection } from "../src/analysis/lapCoach";
+import {
+  buildLapCoach,
+  roadSection,
+  coachStops,
+  buildCoachChecks,
+} from "../src/analysis/lapCoach";
 import { buildLapLine, buildTrackMapGeometry } from "../src/analysis/trackMap";
 import austria from "../src/assets/track-maps/spielberg.json";
 import cockpit from "../src/assets/cockpit/spielberg.json";
@@ -12,6 +17,8 @@ import {
   TIP_FLOOR_S,
   valueAt,
   type LapContext,
+  type LapTip,
+  type LapTipCheck,
   type PreparedLap,
 } from "../src/analysis/lapTelemetryAnalysis";
 import {
@@ -1513,4 +1520,122 @@ test("height survives preparation and resampling independently of heading", () =
   ).car;
   assert.ok(Math.abs(car.y + 22.138) < 0.001);
   assert.ok(Math.abs(car.heading - austria.rotation) < 0.001);
+});
+
+function coachTip(
+  from: number,
+  timeS: number,
+  strength: LapTip["strength"],
+  to = from + 100,
+): LapTip {
+  const base = {
+    id: String(from),
+    title: "Test corner",
+    marker: "",
+    category: "Exit" as const,
+    summary: "",
+    headline: "",
+    evidence: "",
+    from,
+    to,
+    timeS,
+    unitIndex: 0,
+  };
+  const check: LapTipCheck = {
+    channel: "gapChange",
+    compare: "atMost",
+    unit: "s",
+    fromM: from,
+    toM: to,
+    value: Math.min(0, timeS),
+    label: "Gain by the next corner",
+  };
+  if (strength === "observation") return { ...base, strength, kind: "note" };
+  if (strength === "experiment")
+    return {
+      ...base,
+      strength,
+      kind: "tip",
+      advice: "Try an earlier pickup",
+      check,
+    };
+  return {
+    ...base,
+    strength,
+    kind: "keep",
+    advice: "Keep the earlier pickup",
+    check,
+  };
+}
+
+test("Coach prioritises experiments and keeps together, fills from observations, then plays in lap order", () => {
+  const tips = [
+    coachTip(100, 0.6, "observation"),
+    coachTip(300, -0.045, "keep"),
+    coachTip(500, -0.7, "observation"),
+    coachTip(700, 0.08, "experiment"),
+  ];
+  const comparison = { ...compareLaps(lap("a"), lap("b")), units: [], tips };
+  assert.deepEqual(
+    coachStops(comparison).map((s) => s.distance),
+    [350, 550, 750],
+  );
+  tips.push(coachTip(900, -0.06, "keep"), coachTip(1100, 0.04, "experiment"));
+  assert.deepEqual(
+    coachStops(comparison).map((s) => s.distance),
+    [350, 750, 950],
+  );
+  assert.deepEqual(
+    tips.map((t) => t.from),
+    [100, 300, 500, 700, 900, 1100],
+  );
+});
+
+test("live checks measure only the current stretch, use the tips’ 20 m average and re-evaluate at the finish", () => {
+  const series = buildLapSeries([lap("a"), lap("b")]);
+  const [a, b] = series.laps;
+  series.grid.forEach((m, i) => {
+    b.time[i] = m / 64;
+    a.time[i] =
+      b.time[i] + 0.5 + (m === 150 ? -0.21 : m >= 180 && m <= 230 ? 0.125 : 0);
+  });
+  const experiment = coachTip(100, 0.125, "experiment", 200);
+  const keep = coachTip(200, -0.125, "keep", 300);
+  const { at: read, ends } = buildCoachChecks(series, [
+    coachTip(0, 0.1, "observation"),
+    experiment,
+    keep,
+  ]);
+  assert.deepEqual(ends, [200, 300]);
+  assert.equal(read(99), null);
+  assert.equal(read(100)?.changeS, 0);
+  const mid = read(150)!;
+  assert.ok(Math.abs(mid.changeS + 0.01) < 0.00001);
+  assert.equal(mid.met, true);
+  assert.equal(mid.complete, false);
+  // Finishing a check takes precedence at a shared gate.
+  assert.deepEqual(read(200), {
+    label: experiment.check!.label,
+    changeS: 0.125,
+    met: false,
+    complete: true,
+  });
+  assert.equal(read(220)?.met, false);
+  assert.deepEqual(read(300), {
+    label: keep.check!.label,
+    changeS: -0.125,
+    met: true,
+    complete: true,
+  });
+  assert.equal(read(301), null);
+  assert.equal(
+    buildCoachChecks({ ...series, gaps: [] }, [experiment]).at(150),
+    null,
+  );
+  series.gaps[0].totalS = -0.1;
+  const line = buildCoachChecks(series, [
+    coachTip(0, -0.1, "keep", TRACK_LENGTH),
+  ]);
+  assert.equal(line.at(TRACK_LENGTH)?.changeS, -0.1);
+  assert.equal(line.at(TRACK_LENGTH)?.met, true);
 });

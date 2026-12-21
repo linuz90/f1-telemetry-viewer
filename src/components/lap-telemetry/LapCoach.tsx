@@ -1,5 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import {
+  Check,
+  X,
   ChevronLeft,
   ChevronRight,
   Maximize,
@@ -18,6 +20,7 @@ import {
 } from "react";
 import {
   buildLapCoach,
+  type CoachCheck,
   type CoachFrame,
   type coachStops,
 } from "../../analysis/lapCoach";
@@ -31,6 +34,7 @@ import type { Circuit } from "./cockpit/circuit";
 import type { createRenderer as rendererFactory } from "./cockpit/renderer";
 import { useHoverDistance, type HoverStore } from "./hoverStore";
 import { useLapFullScreen } from "./LapTelemetryFrame";
+import { signed } from "./LapTipsList";
 import { PlaybackControls } from "./PlaybackControls";
 import type { LapPlayback } from "./useLapPlayback";
 import "./cockpit/coach.css";
@@ -56,6 +60,8 @@ interface Props {
   mode: Mode;
   setMode: (mode: Mode) => void;
   stops: ReturnType<typeof coachStops>;
+  picked: ReturnType<typeof coachStops>[number] | null;
+  checkAt: (distance: number) => CoachCheck | null;
   corners: Corner[];
   loop: Range | null;
   setLoop: (loop: Range | null) => void;
@@ -103,6 +109,8 @@ function Cockpit({
   mode,
   setMode,
   stops,
+  picked,
+  checkAt,
   corners,
   loop,
   setLoop,
@@ -125,9 +133,12 @@ function Cockpit({
   const [from, to] = loop ?? range;
   const d = useHoverDistance(store) ?? from;
   const frame = model.sample(d, lead);
+  const check = checkAt(d);
   const stop =
     !playback.playing && mode === "Coach" && store.getPlayhead() === d
-      ? stops.find((stop) => stop.distance === d)
+      ? picked?.distance === d
+        ? picked
+        : stops.find((stop) => stop.distance === d)
       : null;
   const renderer = useRef<ReturnType<typeof createRenderer> | null>(null);
   const latest = useRef(frame);
@@ -350,18 +361,34 @@ function Cockpit({
             Approximate line · {missing.join(" & ")}
           </div>
         )}
-        <Hud frame={frame} name={name} />
+        <Hud frame={frame} name={name} check={stop?.tip.check ? null : check} />
         {stop && (
           <button
             type="button"
             className="coach-tip absolute rounded-xl bg-zinc-950/95 px-4 py-3 text-left text-xs shadow-lg"
             onClick={playback.toggle}
           >
-            <span className="mb-1 flex items-center justify-between gap-4 font-medium text-zinc-400">
-              {stop.tip.title}
-              <span className="text-2xs text-zinc-300">Continue · Space</span>
+            <span className="mb-1 flex items-baseline justify-between gap-4">
+              <span className="font-medium">{stop.tip.title}</span>
+              <span className="text-2xs text-zinc-400 capitalize">
+                {stop.tip.strength}
+              </span>
             </span>
-            {stop.tip.headline}
+            {stop.tip.advice ? (
+              <strong className="block font-semibold">{stop.tip.advice}</strong>
+            ) : (
+              <span className="text-zinc-300">{stop.tip.summary}</span>
+            )}
+            {stop.tip.check && (
+              <span className="mt-1 flex items-center justify-between gap-3 text-zinc-300 tabular-nums">
+                {stop.tip.check.label}
+                {check && <CheckValue check={check} />}
+              </span>
+            )}
+            <span className="mt-2 block text-2xs text-zinc-400">
+              Continue
+              <span className="hidden pointer-fine:inline"> · Space</span>
+            </span>
           </button>
         )}
         {error && (
@@ -432,10 +459,43 @@ function Cockpit({
   );
 }
 
-function Hud({ frame: f, name }: { frame: CoachFrame; name: string }) {
+function CheckValue({ check }: { check: CoachCheck }) {
+  return (
+    <span
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1 font-semibold tabular-nums",
+        check.met ? "text-ahead" : "text-behind",
+      )}
+    >
+      {check.complete &&
+        (check.met ? (
+          <Check aria-label="Target met" className="size-3.5" />
+        ) : (
+          <X aria-label="Target missed" className="size-3.5" />
+        ))}
+      {signed(check.changeS, " s")}
+    </span>
+  );
+}
+
+function Hud({
+  frame: f,
+  name,
+  check,
+}: {
+  frame: CoachFrame;
+  name: string;
+  check: CoachCheck | null;
+}) {
   const delta = f.delta;
   return (
     <div className="coach-hud pointer-events-none absolute left-1/2 flex -translate-x-1/2 items-center rounded-xl bg-zinc-950/95 font-semibold text-white tabular-nums">
+      {check && (
+        <span className="coach-check absolute bottom-full left-1/2 mb-1.5 flex -translate-x-1/2 items-center gap-3 rounded-lg bg-zinc-950/95 px-3 py-1.5 font-medium whitespace-nowrap text-zinc-300">
+          {check.label}
+          <CheckValue check={check} />
+        </span>
+      )}
       {f.battery !== null && (
         <div className="relative grid size-[3.2em] place-items-center">
           <svg

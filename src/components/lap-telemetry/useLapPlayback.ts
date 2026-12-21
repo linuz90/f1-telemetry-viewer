@@ -20,6 +20,7 @@ export function useLapPlayback({
   time,
   range,
   stops,
+  checkEnds,
   loop,
 }: {
   store: HoverStore;
@@ -28,6 +29,7 @@ export function useLapPlayback({
   time: Float32Array;
   range: [number, number];
   stops?: readonly { distance: number }[];
+  checkEnds?: readonly number[];
   loop?: [number, number] | null;
 }) {
   const playing = useSyncExternalStore(
@@ -60,7 +62,13 @@ export function useLapPlayback({
       // Distance -> lap time -> advance -> distance; both maps are the same
       // monotonic piecewise-linear clock, so the round trip is exact enough.
       const t = valueAt(grid, time, head) + dt * speed;
-      const next = Math.min(valueAt(time, grid, t), to);
+      const target = Math.min(valueAt(time, grid, t), to);
+      // A frame can step over the exact gate that decides a check. Show
+      // that sample, then carry unused time into the next frame.
+      const gate = checkEnds?.find((d) => d > head && d < target);
+      const next = gate ?? target;
+      if (gate !== undefined)
+        last -= ((t - valueAt(grid, time, gate)) * 1000) / speed;
       const stop = stops?.find(
         ({ distance }) => distance > head && distance <= next,
       );
@@ -79,7 +87,7 @@ export function useLapPlayback({
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [playing, speed, store, grid, time, from, to, stops, loop]);
+  }, [playing, speed, store, grid, time, from, to, stops, checkEnds, loop]);
 
   return {
     playing,

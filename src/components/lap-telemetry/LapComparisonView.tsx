@@ -1,6 +1,10 @@
 import { CircleHelp, View, X } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { coachStops } from "../../analysis/lapCoach";
+import {
+  coachStops,
+  tipDistance,
+  buildCoachChecks,
+} from "../../analysis/lapCoach";
 import { LapCoach, hasCockpit } from "./LapCoach";
 import { buildEnergyLedger } from "../../analysis/lapEnergy";
 import {
@@ -261,6 +265,10 @@ export function LapComparisonView({
     () => coachStops(cockpit ? comparison : null),
     [cockpit, comparison],
   );
+  const checks = useMemo(
+    () => buildCoachChecks(series, cockpit ? (comparison?.tips ?? []) : []),
+    [series, comparison, cockpit],
+  );
   const corners = useMemo(
     () => (track ? getTrackCorners(track, trackLengthM) : []),
     [track, trackLengthM],
@@ -276,6 +284,7 @@ export function LapComparisonView({
     range: domain,
     loop: ready ? loop : null,
     stops: ready && mode === "Coach" ? stops : undefined,
+    checkEnds: ready ? checks.ends : undefined,
   });
   // A stored preference can hide every pane these laps can draw, e.g. Gap
   // alone and then a single lap; fall back to the defaults.
@@ -318,9 +327,6 @@ export function LapComparisonView({
           : best,
       undefined,
     );
-  const restUnit = comparison?.units.find(
-    (unit) => unit.index === restTip?.unitIndex,
-  );
   // A linked incident in view holds the cursor until a tip is picked.
   const restOnIncident =
     incidentD !== undefined &&
@@ -329,17 +335,12 @@ export function LapComparisonView({
     incidentD <= viewTo;
   const restDistance = restOnIncident
     ? incidentD
-    : !restTip
-      ? null
-      : Math.min(
+    : restTip && comparison
+      ? Math.min(
           viewTo,
-          Math.max(
-            viewFrom,
-            restUnit?.kind === "corner"
-              ? restUnit.apexD
-              : (restTip.from + restTip.to) / 2,
-          ),
-        );
+          Math.max(viewFrom, tipDistance(restTip, comparison.units)),
+        )
+      : null;
   useEffect(() => hoverStore.setRest(restDistance), [hoverStore, restDistance]);
   const comparisonSlot = slots[1];
   const comparisonName = !comparisonSlot
@@ -364,7 +365,12 @@ export function LapComparisonView({
     // until the pointer moves again, such as the click on a map pill that
     // the map then glides away from.
     hoverStore.set(null);
-    if (!hoverStore.isPlaying()) hoverStore.seek(null);
+    if (cockpit && tip && comparison) {
+      // A manual selection can be outside the three automatic stops. Park
+      // the shared head even when playback was already running.
+      hoverStore.setPlaying(false);
+      hoverStore.seek(tipDistance(tip, comparison.units));
+    } else if (!hoverStore.isPlaying()) hoverStore.seek(null);
     if (!tip) {
       setZoom(null);
       return;
@@ -594,6 +600,12 @@ export function LapComparisonView({
           loop={loop}
           setLoop={setLoop}
           stops={stops}
+          checkAt={checks.at}
+          picked={
+            selectedTip && restDistance !== null
+              ? { tip: selectedTip, distance: restDistance }
+              : null
+          }
           corners={corners}
           onLeaveZoom={() => setZoomPreset("all")}
         />
