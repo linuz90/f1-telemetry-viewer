@@ -1789,7 +1789,6 @@ interface Verdict {
   // A repeatable move by the winner. The loser can try it, the winner
   // must demonstrate it on independent laps before being told to keep it.
   move?: string;
-  trial?: string;
   costJ?: number;
 }
 
@@ -1948,9 +1947,9 @@ function energyEvent(
     ]),
     detail,
     costJ: Math.max(0, -extra),
-    trial:
+    move:
       supports && knownMode
-        ? `Try matching lap B’s ${boost ? "Boost" : "deployment"} timing`
+        ? `matching lap B’s ${boost ? "Boost" : "deployment"} timing`
         : undefined,
   };
 }
@@ -2159,8 +2158,6 @@ function verdict(
       ) < ENERGY_DIFF_J;
     const stronger =
       advantage >= SPEED_DIFF_KMH && !changedLine && matchedPower;
-    // A faster exit that briefly drew level later is a controlled trial
-    // only. Never count that reversal as proof that the shift won time.
     const holdsHigher = higher.held && lower.last === higher.held;
     const winnerHigher = (h.first - g.first) * sign > 0;
     const sameBoost =
@@ -2181,30 +2178,23 @@ function verdict(
       (holdsHigher || flare || p.correction)
         ? `holding ${gearName(higher.held)}${timing}`
         : undefined;
-    // A lower gear is a candidate for a repeat win only. Never suggest
-    // shifting down from a single pair or across a throttle mismatch.
+    // Describe the winning sequence independently of which lap is A.
+    // A short downshift through the minimum is different from holding
+    // that gear on exit. Match the pickup before isolating either move.
     const lowerWin =
       stronger &&
-      !cancelled &&
       !winnerHigher &&
-      lower.held &&
       higher.held &&
       Math.abs(pickup) < THROTTLE_POINT_DIFF_M &&
       full !== null &&
       Math.abs(full) < THROTTLE_POINT_DIFF_M;
-    const move =
-      taller ??
-      (lowerWin && sign < 0
-        ? `holding ${gearName(lower.first)}${timing}`
-        : undefined);
-    const trial =
-      stronger &&
-      !winnerHigher &&
-      holdsHigher &&
-      sign < 0 &&
-      min <= -SPEED_DIFF_KMH
-        ? `Try holding ${gearName(higher.first)}${timing}`
-        : undefined;
+    let move = taller;
+    if (lowerWin) {
+      if (holdsHigher && sign * min >= SPEED_DIFF_KMH)
+        move = `${gearName(lower.first)}, then ${gearName(lower.last)}${timing}`;
+      else if (lower.held && !cancelled)
+        move = `holding ${gearName(lower.held)}${timing}`;
+    }
     return {
       category: "Mid-corner",
       summary: factLine([
@@ -2223,7 +2213,6 @@ function verdict(
         .filter(Boolean)
         .join(" "),
       move,
-      trial,
     };
   }
 
@@ -2616,12 +2605,14 @@ export function compareLaps(
     if (
       advice &&
       !wash &&
-      (outcome.move || outcome.trial) &&
+      outcome.move &&
       stable(gapAt, Math.sign(net)) &&
       (outcome.costJ === undefined ||
         availableBudget(a, from, reservedJ + outcome.costJ))
     ) {
       reservedJ += outcome.costJ ?? 0;
+      // The label quotes how much to recover from A's loss or preserve
+      // from A's win. The machine target is always relative to B.
       const value = Math.min(net, 0);
       const check: LapTipCheck = {
         channel: "gapChange",
@@ -2630,20 +2621,16 @@ export function compareLaps(
         compare: "atMost",
         value,
         unit: "s",
-        label: `${value < 0 ? `Gain ≥ ${fmtS(value)}` : "Lose no time"} by ${finish}`,
+        label: `Gain ≥ ${fmtS(net)} by ${finish}`,
       };
-      if (outcome.trial || net > 0) {
+      if (net > 0) {
         action = {
           kind: "tip",
           strength: "experiment",
-          advice: outcome.trial ?? `Try ${outcome.move}`,
+          advice: `Try ${outcome.move}`,
           check,
         };
-      } else if (
-        outcome.move &&
-        attempts.length >= KEEP_WINS - 1 &&
-        b.context.isPlayer
-      ) {
+      } else if (attempts.length >= KEEP_WINS - 1 && b.context.isPlayer) {
         // Re-use the exact gates and comparison lap. Re-detecting turns on
         // every pair can move a gate and give credit for a different corner.
         let wins = 1;
