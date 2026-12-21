@@ -78,6 +78,9 @@ function lap(
       lapNumber: 1,
       lapTimeMs,
       compound: "Soft",
+      formula: "F1 26",
+      weather: "Clear",
+      valid: true,
       ...context,
     },
     TRACK_LENGTH,
@@ -236,8 +239,8 @@ test("braking 25 m earlier into a corner yields one braking tip there", () => {
   const [tip] = comparison.tips;
   assert.equal(tip.kind, "tip");
   assert.equal(tip.category, "Braking");
-  assert.equal(tip.headline, "Brake later into the 1.00 km corner");
-  assert.match(tip.evidence, /came off the throttle 2[4-6] m earlier/);
+  assert.match(tip.advice ?? "", /braking later/);
+  assert.match(tip.evidence, /braked 2[4-6] m earlier/);
 });
 
 test("turn markers name corners, complexes and flat-out stretches", () => {
@@ -275,13 +278,13 @@ test("tips name the official turn, or lap distance when no marker is near", () =
   const a = lap("a", {
     corners: [{ apex: 1000, minKmh: 120, brakeFor: 175 }, CORNERS[1]],
   });
-  const headline = (distanceM: number) =>
+  const title = (distanceM: number) =>
     compareLaps(a, lap("b"), { corners: [{ number: 7, distanceM }] }).tips[0]
-      .headline;
-  assert.equal(headline(985), "Brake later into Turn 7");
+      .title;
+  assert.equal(title(985), "Turn 7 entry");
   // 110 m past the slowest point: outside the corner, still the nearest turn.
-  assert.equal(headline(1110), "Brake later into Turn 7");
-  assert.equal(headline(1400), "Brake later into the 1.00 km corner");
+  assert.equal(title(1110), "Turn 7 entry");
+  assert.equal(title(1400), "1.00 km corner entry");
 });
 
 /** Elapsed seconds at `x` metres on a clean recorded clock. */
@@ -481,14 +484,8 @@ test("running out of battery on a straight is blamed on battery, not driving", (
     assert.equal(comparison.tips.length, 1);
     const [tip] = comparison.tips;
     assert.equal(tip.category, "Battery");
-    assert.equal(
-      tip.headline,
-      "Arrive at the straight out of the 2.50 km corner with more battery",
-    );
-    assert.match(
-      tip.evidence,
-      /^You arrived with 19% battery against 38%, ran dry 4[45]\d m sooner/,
-    );
+    assert.equal(tip.strength, "observation");
+    assert.match(tip.evidence, /ran dry 4[45]\d m sooner/);
   }
 });
 
@@ -507,7 +504,7 @@ test("a store percentage becomes energy with the session's capacity, else 4 MJ",
   assert.ok(session.channels.ersMj.every((mj) => mj === 0.5));
 });
 
-test("deploying less after a faster exit is still blamed on battery", () => {
+test("a power reversal separates the faster exit from the later loss", () => {
   // A exits the 2.5 km corner 5 km/h faster but deploys half as much along the
   // straight and ends up slower. A faster entry cannot explain a loss, so
   // battery must not be ruled out by it (or the stretch called car or tow).
@@ -521,9 +518,10 @@ test("deploying less after a faster exit is still blamed on battery", () => {
   const comparison = compareLaps(a, lap("b", { battery: drain(1000) }));
   assert.equal(comparison.tips.length, 1);
   assert.equal(comparison.tips[0].category, "Battery");
+  assert.equal(comparison.tips[0].strength, "observation");
   assert.match(
     comparison.tips[0].evidence,
-    /deployed 15% less battery .* despite entering 5 km\/h faster/,
+    /gained .* before .* lost .* after/,
   );
 });
 
@@ -550,10 +548,9 @@ test("a flat-out difference with equal battery gets no driving advice", () => {
   const comparison = compareLaps(a, lap("b"));
   assert.equal(comparison.tips.length, 1);
   assert.equal(comparison.tips[0].kind, "note");
-  // Both laps are in the same car, so the car cannot be the difference.
-  assert.match(comparison.tips[0].evidence, /setup, tow or wind/);
+  assert.equal(comparison.tips[0].category, "Straight");
   const rival = compareLaps(a, lap("b", {}, { team: "Ferrari '26" }));
-  assert.match(rival.tips[0].evidence, /car, setup or tow/);
+  assert.equal(rival.tips[0].strength, "observation");
 });
 
 test("a slower straight after a corner never puts the corner's time down to the car", () => {
@@ -564,7 +561,7 @@ test("a slower straight after a corner never puts the corner's time down to the 
   });
   const [tip] = compareLaps(a, lap("b")).tips;
   assert.doesNotMatch(tip.evidence, /no driving fix/);
-  assert.match(tip.evidence, /plus 0\.1[56]\d s on the way in/);
+  assert.match(tip.evidence, /0\.1[56]\d s lost on the way in/);
 });
 
 test("a fast corner taken with a lift is a corner, and a late pick-up is blamed there", () => {
@@ -589,8 +586,8 @@ test("a fast corner taken with a lift is a corner, and a late pick-up is blamed 
   assert.ok(unit && Math.abs(unit.from - 1700) <= 4, `from ${unit?.from}`);
   assert.equal(comparison.tips.length, 1);
   const [tip] = comparison.tips;
-  assert.equal(tip.headline, "Get back on the throttle sooner through Turn 4");
-  assert.match(tip.evidence, /^Full throttle came 30 m later/);
+  assert.match(tip.advice ?? "", /earlier throttle pickup/);
+  assert.match(tip.summary, /full throttle 30 m later/i);
 });
 
 test("a corner names the later turn when the time goes on its exit", () => {
@@ -626,19 +623,13 @@ test("time won on the brakes and handed back on the exit still gets a note", () 
   const [tip] = comparison.tips;
   assert.ok(Math.abs(tip.timeS) < TIP_FLOOR_S, `net ${tip.timeS}`);
   assert.equal(tip.kind, "note");
-  assert.match(
-    tip.headline,
-    /^Gained 0\.\d{3} s braking into the 1\.00 km corner, offset in the same corner$/,
-  );
-  assert.match(
-    tip.evidence,
-    /0\.\d{3} s gained, 0\.\d{3} s given back after\.$/,
-  );
+  assert.equal(tip.strength, "observation");
+  assert.match(tip.evidence, /gained on the way in.*lost/);
   // The gap is stored as 32-bit floats, good to about a microsecond.
   assert.ok(Math.abs(sumOfParts(comparison) - comparison.totalS) < 1e-5);
 });
 
-test("battery kept by a slow exit is linked to the straight it pays back on", () => {
+test("a saving and a later depletion are observations, not proof of a transfer", () => {
   // A is slower through the 1 km corner and spends 0.4 MJ less out of it. On
   // the straight after the 2.5 km corner that energy keeps A from running dry.
   const store = (keptJ: number) => (d: number) => {
@@ -657,21 +648,10 @@ test("battery kept by a slow exit is linked to the straight it pays back on", ()
     speedLoss: (d) => (d > 3550 ? Math.min(10, (d - 3550) * 0.03) : 0),
   });
   const { tips } = compareLaps(a, b);
-  assert.deepEqual(
-    tips.map((tip) => [tip.kind, tip.category]),
-    [
-      ["tip", "Mid-corner"],
-      ["keep", "Battery"],
-    ],
-  );
-  assert.match(
-    tips[0].evidence,
-    /The battery saved here won 0\.\d{3} s on the straight out of the 2\.50 km corner\.$/,
-  );
-  assert.match(
-    tips[1].evidence,
-    /Most of that came from the 1\.00 km corner, where you used 10% less battery\.$/,
-  );
+  assert.equal(tips.length, 2);
+  assert.ok(tips.every((t) => t.strength === "observation"));
+  assert.match(tips[0].evidence, /less battery/);
+  assert.match(tips[1].evidence, /Lap B ran dry/);
 });
 
 test("another driver's lap A is described, not advised", () => {
@@ -687,15 +667,368 @@ test("another driver's lap A is described, not advised", () => {
     lap("b"),
   );
   assert.equal(comparison.advice, false);
-  assert.match(
-    comparison.tips[0].headline,
-    /^Lost 0\.\d{3} s braking into the 1\.00 km corner$/,
-  );
-  assert.match(comparison.tips[0].evidence, /^Leclerc came off the throttle/);
+  assert.equal(comparison.tips[0].strength, "observation");
+  assert.match(comparison.tips[0].evidence, /^Leclerc braked/);
   assert.deepEqual(
     comparison.comparability.find((item) => item.id === "car"),
     { id: "car", label: "Ferrari '26 vs Mercedes '26", tone: "differs" },
   );
+});
+
+test("only three distinct comparable wins support keeping a brake mark", () => {
+  const early = lap("early", {
+    corners: [{ ...CORNERS[0], brakeFor: 175 }, CORNERS[1]],
+  });
+  const a = lap("a");
+  const b = lap("b");
+  const c = lap("c");
+  const check = (...loadedLaps: PreparedLap[]) =>
+    compareLaps(a, early, { loadedLaps }).tips[0];
+  assert.equal(check().strength, "observation");
+  assert.equal(
+    check(a, b, b, early, lap("wet", {}, { weather: "Rain" })).strength,
+    "observation",
+  );
+  const repeated = check(b, c);
+  assert.equal(repeated.strength, "keep");
+  assert.equal(repeated.check?.compare, "atMost");
+  assert.ok(repeated.check && repeated.check.value < 0);
+  assert.equal(compareLaps(early, a).tips[0].strength, "experiment");
+  for (const context of [
+    { valid: false },
+    { pitInLap: true },
+    { pitOutLap: true },
+    { standingStart: true },
+    { team: "Other" },
+    { formula: "F2" },
+    { compound: "Hard" },
+    { weather: undefined },
+    { restricted: true },
+    { sessionType: "Race" },
+    { setupId: "different" },
+  ]) {
+    const other = lap("other", {}, { setupId: "same", ...context });
+    early.context.setupId = "same";
+    const tip = compareLaps(early, other).tips[0];
+    assert.equal(tip.strength, "observation", JSON.stringify(context));
+    assert.equal(tip.check, undefined);
+  }
+});
+
+test("a later brake can cost more on the run than it wins on entry", () => {
+  const late = lap("late", {
+    corners: [{ ...CORNERS[0], brakeFor: 125 }, CORNERS[1]],
+    speedLoss: (d) => (d > 990 && d < 1450 ? 9 : 0),
+  });
+  const clean = lap("clean");
+  const [tip] = compareLaps(late, clean).tips;
+  assert.ok(tip.timeS > TIP_FLOOR_S);
+  assert.match(tip.advice ?? "", /earlier/i);
+  assert.equal(compareLaps(clean, late).tips[0].strength, "observation");
+});
+
+test("peak alone, a transient speed deficit and an inherited approach never prescribe a brake mark", () => {
+  const b = lap("b");
+  for (const a of [
+    lap(
+      "peak",
+      { speedLoss: (d) => (d > 900 && d < 1000 ? 10 : 0) },
+      {},
+      (c) => {
+        c.brake = c.brake.map((v) => (v === 90 ? 65 : v));
+      },
+    ),
+    lap("entry", { speedLoss: (d) => (d > 900 && d < 1000 ? 12 : 0) }),
+    lap("arrival", {
+      corners: [{ ...CORNERS[0], brakeFor: 175 }, CORNERS[1]],
+      speedLoss: (d) => (d > 720 && d < 850 ? 10 : 0),
+    }),
+  ]) {
+    assert.ok(compareLaps(a, b).tips.length);
+    assert.ok(compareLaps(a, b).tips.every((t) => !t.advice));
+  }
+});
+
+test("a downshift and early upshift can win despite a lower minimum", () => {
+  const gear = (shift: boolean) => (c: SyntheticChannels) => {
+    c.gear = c.lap_distance.map((d) => (shift && d > 965 && d < 1006 ? 3 : 4));
+  };
+  const a = lap(
+    "a",
+    {
+      speedLoss: (d) =>
+        d > 950 && d < 1010 ? 4 : d >= 1010 && d < 1290 ? -7 : 0,
+    },
+    {},
+    gear(true),
+  );
+  const b = lap("b", {}, {}, gear(false));
+  const {
+    tips: [tip],
+    units,
+  } = compareLaps(a, b, {
+    corners: [
+      { number: 1, distanceM: 1000 },
+      { number: 3, distanceM: 2500 },
+    ],
+  });
+  assert.ok(units[1].phases.in > 0 && tip.timeS < -TIP_FLOOR_S);
+  assert.equal(tip.strength, "experiment");
+  assert.match(tip.advice ?? "", /fourth/);
+  assert.doesNotMatch(tip.advice ?? "", /brake|speed/i);
+  assert.equal(tip.check?.toM, units[2].from);
+  assert.equal(tip.check?.fromM, tip.from);
+  assert.equal(tip.check?.value, tip.timeS);
+  const blip = lap(
+    "blip",
+    { speedLoss: (d) => (d >= 1010 && d < 1290 ? -7 : 0) },
+    {},
+    (c) => {
+      c.gear = c.lap_distance.map((d) => (d === 1001 ? 3 : 4));
+    },
+  );
+  assert.equal(compareLaps(blip, b).tips[0].strength, "observation");
+});
+
+test("linked turns get a single verdict with the ledger units left intact", () => {
+  const corners = [
+    { apex: 1000, minKmh: 120 },
+    { apex: 1220, minKmh: 105 },
+  ];
+  const link = (c: SyntheticChannels) => {
+    c.throttle = c.throttle.map((v, i) =>
+      c.lap_distance[i] > 1000 && c.lap_distance[i] < 1220
+        ? Math.min(v, 80)
+        : v,
+    );
+  };
+  const a = lap(
+    "a",
+    {
+      corners,
+      speedLoss: (d) =>
+        d > 900 && d < 1050 ? 5 : d > 1200 && d < 1450 ? -7 : 0,
+    },
+    {},
+    link,
+  );
+  const b = lap("b", { corners }, {}, link);
+  const result = compareLaps(a, b);
+  assert.equal(result.units.filter((u) => u.kind === "corner").length, 2);
+  assert.equal(result.tips.length, 1);
+  assert.equal(result.tips[0].to, result.units[2].to);
+  assert.equal(result.tips[0].strength, "observation");
+  assert.ok(Math.abs(sumOfParts(result) - result.totalS) < 1e-6);
+});
+
+test("brake overlap, coasting and slow throttle build require a surviving speed loss", () => {
+  const slower = { speedLoss: (d: number) => (d > 970 && d < 1250 ? 6 : 0) };
+  const b = lap("b");
+  const tail = lap("tail", slower, {}, (c) => {
+    c.brake = c.brake.map((v, i) =>
+      c.lap_distance[i] > 1000 && c.lap_distance[i] < 1010 ? 25 : v,
+    );
+  });
+  assert.match(compareLaps(tail, b).tips[0].advice ?? "", /easing|release/);
+  const coast = (c: SyntheticChannels) => {
+    c.throttle = c.throttle.map((v, i) =>
+      c.lap_distance[i] >= 1000 && c.lap_distance[i] < 1020 ? 0 : v,
+    );
+  };
+  assert.match(
+    compareLaps(lap("coast", slower, {}, coast), b).tips[0].advice ?? "",
+    /coast/,
+  );
+  const recovery = lap(
+    "regen",
+    { ...slower, battery: (d) => (d > 1000 ? 2200000 : 2000000) },
+    {},
+    coast,
+  );
+  assert.equal(compareLaps(recovery, b).tips[0].strength, "observation");
+  const ramp = lap("ramp", slower, {}, (c) => {
+    c.throttle = c.throttle.map((v, i) =>
+      c.lap_distance[i] >= 1000 && c.lap_distance[i] < 1090 ? 40 : v,
+    );
+  });
+  assert.match(compareLaps(ramp, b).tips[0].advice ?? "", /squeeze|build/);
+});
+
+test("an energy difference after most of the loss gets no spending advice", () => {
+  const a = lap("a", {
+    speedLoss: (d) => (d > 2800 && d < 3200 ? 7 : d > 3800 ? 4 : 0),
+  });
+  const b = lap("b", {
+    deployMode: (d) => (d >= 3800 ? 3 : 0),
+    battery: (d) => 2000000 - Math.max(0, d - 3800) * 1000,
+  });
+  const [tip] = compareLaps(a, b).tips;
+  assert.equal(tip.strength, "observation");
+  assert.match(tip.evidence, /before .*Boost/i);
+  assert.equal(tip.check, undefined);
+  a.ersRecorded.store = false;
+  const missing = compareLaps(a, b);
+  assert.doesNotMatch(
+    JSON.stringify(missing.tips),
+    /(same|equal|matching) (battery|charge|deployment)/i,
+  );
+  assert.equal(missing.tips[0].strength, "observation");
+});
+
+test("the deployment trial needs charge to spare, matched starts and no wing zone", () => {
+  const slower = { speedLoss: (d: number) => (d > 3000 ? 9 : 0) };
+  const b = lap("b", {
+    deployMode: (d) => (d >= 2980 ? 3 : 0),
+    battery: (d) => 2_000_000 - Math.min(250, Math.max(0, d - 2980)) * 1000,
+  });
+  const a = lap("a", slower);
+  const [tip] = compareLaps(a, b).tips;
+  assert.equal(tip.strength, "experiment");
+  assert.equal(tip.check?.toM, TRACK_LENGTH);
+  assert.equal(tip.check?.value, 0);
+  assert.equal(
+    compareLaps(a, b, { wingZones: [{ startM: 3200, endM: 100 }] }).tips[0]
+      .strength,
+    "observation",
+  );
+  for (const other of [
+    lap("empty", { ...slower, battery: (d) => (d >= 3900 ? 0 : 2_000_000) }),
+    lap("starts", { ...slower, battery: () => 2_500_000 }),
+    lap("low", {
+      ...slower,
+      battery: (d) => (d >= 3900 ? 200_000 : 2_000_000),
+    }),
+    lap("missing", slower, {}, (c) => {
+      delete c["ers.deploy_mode"];
+    }),
+  ])
+    assert.equal(
+      compareLaps(other, b).tips[0].strength,
+      "observation",
+      other.context.key,
+    );
+});
+
+test("steering unwind and the recorded path qualify a pickup experiment", () => {
+  const slower = { speedLoss: (d: number) => (d > 970 && d < 1250 ? 6 : 0) };
+  const steering = (c: SyntheticChannels) => {
+    c.steering = c.steering.map((v, i) =>
+      c.lap_distance[i] >= 1050 && c.lap_distance[i] < 1090 ? 30 : v,
+    );
+    c.throttle = c.throttle.map((v, i) =>
+      c.lap_distance[i] >= 1000 && c.lap_distance[i] < 1030 ? 10 : v,
+    );
+  };
+  const b = lap("b");
+  const a = lap("a", slower, {}, steering);
+  assert.match(compareLaps(a, b).tips[0].advice ?? "", /unwind/);
+  const position = (offset: number) => (c: SyntheticChannels) => {
+    c["motion.position.x"] = c.lap_distance;
+    c["motion.position.z"] = c.lap_distance.map(() => offset);
+  };
+  const different = lap("line", slower, {}, (c) => {
+    steering(c);
+    position(4)(c);
+  });
+  const [tip] = compareLaps(different, lap("same", {}, {}, position(0))).tips;
+  assert.equal(tip.strength, "observation");
+  assert.match(tip.evidence, /lines/);
+  assert.doesNotMatch(compareLaps(a, b).tips[0].evidence, /lines/);
+});
+
+test("missing channels, an incomplete trace and large clock drift block coaching", () => {
+  const early = { corners: [{ ...CORNERS[0], brakeFor: 175 }, CORNERS[1]] };
+  const b = lap("b");
+  const drifted = lap("drifted", early);
+  drifted.clockDriftS = 1;
+  for (const a of [
+    drifted,
+    lap("gap", early, {}, (c) => {
+      for (const key of Object.keys(c)) c[key] = c[key].slice(50);
+    }),
+    lap("missing", early, {}, (c) => {
+      c.brake.fill(NaN);
+    }),
+    lap("restricted", early, { restricted: true }),
+    lap("invalid", early, { valid: false }),
+    lap("wear", early, {}, (c) => c["tyre_wear.fl"].fill(30)),
+  ]) {
+    const comparison = compareLaps(a, b);
+    assert.ok(comparison.tips.length);
+    assert.ok(
+      comparison.tips.every((t) => t.strength === "observation" && !t.advice),
+    );
+    assert.ok(Math.abs(sumOfParts(comparison) - comparison.totalS) < 1e-6);
+  }
+});
+
+test("excess revs through pickup need a clean same-gear pull and no nearby shift", () => {
+  const gear =
+    (g: number, shift = false) =>
+    (c: SyntheticChannels) => {
+      c.gear = c.lap_distance.map((d) =>
+        shift && d > 1010 && d < 1045 ? 5 : g,
+      );
+      c.engine_rpm = c.speed.map(
+        (v, i) =>
+          v * (c.lap_distance[i] > 1000 && c.lap_distance[i] < 1040 ? 55 : 40),
+      );
+    };
+  const slow = {
+    speedLoss: (d: number) =>
+      d > 970 && d < 1250 ? 6 + Math.min(12, Math.max(0, d - 1000) * 0.55) : 0,
+  };
+  const b = lap("b", {}, {}, gear(4));
+  const [tip] = compareLaps(lap("a", slow, {}, gear(3)), b).tips;
+  assert.match(tip.evidence, /revs/i);
+  assert.match(tip.advice ?? "", /fourth/);
+  const [shift] = compareLaps(lap("shift", slow, {}, gear(3, true)), b).tips;
+  assert.doesNotMatch(shift.evidence, /revs/i);
+  assert.equal(shift.strength, "observation");
+});
+
+test("a second lift with opposite lock is distinguished from late pickup", () => {
+  const tweak = (correction: boolean) => (c: SyntheticChannels) => {
+    c.gear.fill(4);
+    if (!correction) return;
+    c.lap_distance.forEach((d, i) => {
+      if (d > 1018 && d < 1040) {
+        c.throttle[i] = 15;
+        c.steering[i] = -15;
+      }
+    });
+  };
+  const b = lap("b", {}, {}, tweak(false));
+  const slow = { speedLoss: (d: number) => (d > 1018 && d < 1250 ? 7 : 0) };
+  const [clean] = compareLaps(lap("plain", slow, {}, tweak(false)), b).tips;
+  const [corrected] = compareLaps(
+    lap("corrected", slow, {}, tweak(true)),
+    b,
+  ).tips;
+  assert.equal(clean.strength, "observation");
+  assert.match(corrected.advice ?? "", /squeeze/);
+  assert.doesNotMatch(corrected.evidence, /slide|wheelspin/i);
+});
+
+test("two deployment trials cannot both claim the same finishing charge", () => {
+  const first = (d: number) => d >= 1500 && d < 1950;
+  const last = (d: number) => d >= 3000 && d < 3450;
+  const a = lap("a", {
+    speedLoss: (d) => (first(d - 20) || last(d - 20) ? 9 : 0),
+    battery: () => 350_000,
+  });
+  const b = lap("b", {
+    deployMode: (d) => (first(d) || last(d) ? 3 : 0),
+    battery: (d) =>
+      350_000 - Math.max(0, Math.min(250, d - (d < 2200 ? 1500 : 3000))) * 1000,
+  });
+  const result = compareLaps(a, b);
+  assert.equal(result.tips.length, 2);
+  assert.deepEqual(
+    result.tips.map((t) => t.strength),
+    ["experiment", "observation"],
+  );
+  assert.ok(Math.abs(sumOfParts(result) - result.totalS) < 1e-6);
 });
 
 // --- Selection -------------------------------------------------------------

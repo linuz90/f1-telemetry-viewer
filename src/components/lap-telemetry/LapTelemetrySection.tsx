@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, CircleOff, ExternalLink } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
@@ -20,6 +21,7 @@ import {
   LAP_FOCUS_QUERY_PARAM,
   LAP_TELEMETRY_ANCHOR,
   lapAnalyzerUrl,
+  lapIdentity,
   lapRefKey,
   LAPS_QUERY_PARAM,
   manifestCandidates,
@@ -41,6 +43,12 @@ import {
   useLapTraces,
 } from "../../hooks/useLapRecordings";
 import { useSessionList } from "../../hooks/useSessionList";
+import { useTelemetry } from "../../context/TelemetryContext";
+import { lapRecordingKeys } from "../../queries/lapRecordings";
+import type {
+  LapRecordingManifest,
+  LapTrace,
+} from "../../utils/lapRecording/types";
 import { msToLapTime } from "../../utils/format";
 import { trackPath } from "../../utils/routes";
 import { getTrackDisplayName } from "../../utils/tracks";
@@ -99,6 +107,43 @@ function TraceSkeletons() {
       <Skeleton className="h-8 w-44" />
       <Skeleton className="h-96 rounded-xl" />
     </>
+  );
+}
+
+function prepareCandidate(
+  candidate: LapCandidate,
+  manifest: LapRecordingManifest,
+  trace: LapTrace,
+  sectorStarts?: [number, number],
+) {
+  const recorded = manifest.drivers
+    .find((driver) => driver.index === candidate.ref.driverIndex)
+    ?.laps.find((lap) => lap.lapNumber === candidate.ref.lapNumber);
+  return prepareLap(
+    trace,
+    {
+      key: lapRefKey(candidate.ref),
+      attemptId: lapIdentity(candidate),
+      trackName: manifest.trackName,
+      formula: manifest.formula,
+      valid: recorded?.valid,
+      pitInLap: recorded?.pitInLap,
+      pitOutLap: recorded?.pitOutLap,
+      driverName: candidate.driverName,
+      team: candidate.team,
+      isPlayer: candidate.isPlayer,
+      sessionType: candidate.recording.type,
+      recordingSlug: candidate.ref.recordingSlug,
+      lapNumber: candidate.ref.lapNumber,
+      standingStart: candidate.standingStart,
+      lapTimeMs: candidate.lapTimeMs,
+      sectorEndsMs: recorded?.sectorEndsMs,
+      compound: candidate.compound,
+      weather: manifest.weather,
+      ersMaxCapacityJ: manifest.ersMaxCapacityJ,
+    },
+    manifest.trackLengthM,
+    sectorStarts,
   );
 }
 
@@ -352,32 +397,8 @@ export function LapTelemetrySection({ scope }: { scope: LapTelemetryScope }) {
       const trace = traces[index]?.trace;
       const manifest = selectedManifests.get(candidate.ref.recordingSlug);
       if (!trace || !manifest) return null;
-      const recorded = manifest.drivers
-        .find((driver) => driver.index === candidate.ref.driverIndex)
-        ?.laps.find((lap) => lap.lapNumber === candidate.ref.lapNumber);
       try {
-        laps.push(
-          prepareLap(
-            trace,
-            {
-              key: lapRefKey(candidate.ref),
-              driverName: candidate.driverName,
-              team: candidate.team,
-              isPlayer: candidate.isPlayer,
-              sessionType: candidate.recording.type,
-              recordingSlug: candidate.ref.recordingSlug,
-              lapNumber: candidate.ref.lapNumber,
-              standingStart: candidate.standingStart,
-              lapTimeMs: candidate.lapTimeMs,
-              sectorEndsMs: recorded?.sectorEndsMs,
-              compound: candidate.compound,
-              weather: manifest.weather,
-              ersMaxCapacityJ: manifest.ersMaxCapacityJ,
-            },
-            manifest.trackLengthM,
-            sectorStarts,
-          ),
-        );
+        laps.push(prepareCandidate(candidate, manifest, trace, sectorStarts));
       } catch {
         return "failed";
       }
@@ -391,6 +412,48 @@ export function LapTelemetrySection({ scope }: { scope: LapTelemetryScope }) {
     sectorStarts,
   ]);
   const preparedLaps = prepared === "failed" ? null : prepared;
+
+  // The picker shows two traces. Count the other attempts already loaded
+  // in this data source without fetching or retaining the whole field.
+  const client = useQueryClient();
+  const { mode } = useTelemetry();
+  const loadedLaps = useMemo(() => {
+    if (!preparedLaps?.[0]?.context.isPlayer || preparedLaps.length < 2)
+      return [];
+    const others: PreparedLap[] = [];
+    for (const recording of familyRecordings) {
+      const manifest = client.getQueryData<LapRecordingManifest>(
+        lapRecordingKeys.manifest(mode, recording.id),
+      );
+      if (!manifest) continue;
+      for (const candidate of manifestCandidates(manifest, recording)) {
+        if (
+          !candidate.isPlayer ||
+          !candidate.eligible ||
+          selected.some((c) => sameLapRef(c.ref, candidate.ref))
+        )
+          continue;
+        const { driverIndex, lapNumber } = candidate.ref;
+        const trace = client.getQueryData<LapTrace>(
+          lapRecordingKeys.lap(mode, recording.id, driverIndex, lapNumber),
+        );
+        if (!trace) continue;
+        try {
+          others.push(
+            prepareCandidate(
+              candidate,
+              manifest,
+              trace,
+              manifest.sectorStartsM ?? sectorStarts,
+            ),
+          );
+        } catch {
+          // A malformed cached attempt must not hide the selected pair.
+        }
+      }
+    }
+    return others;
+  }, [client, mode, preparedLaps, familyRecordings, selected, sectorStarts]);
 
   // Scroll once per navigation, after the section has laps to show: on a
   // reload or shared link the list loads after the first render.
@@ -703,6 +766,7 @@ export function LapTelemetrySection({ scope }: { scope: LapTelemetryScope }) {
           key={`${selectionKey}@${incidentAtM ?? ""}`}
           slots={slots}
           laps={preparedLaps}
+          loadedLaps={loadedLaps}
           incidentAtM={incidentAtM}
           hideGap={lappedIncident}
           sectorStarts={sectorStarts}

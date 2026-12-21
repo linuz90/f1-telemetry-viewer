@@ -1,9 +1,16 @@
-import { isStandingStart } from "../utils/lapRecording/reader";
+import {
+  COMPLETE_LAP_TOLERANCE_M,
+  isStandingStart,
+} from "../utils/lapRecording/reader";
 import type { LapTrace } from "../utils/lapRecording/types";
 import { titleCaseName } from "../utils/format";
-import { isRaceSessionType } from "../utils/sessionTypes";
+import {
+  isQualifyingSessionType,
+  isTimeTrialSessionType,
+  isRaceSessionType,
+} from "../utils/sessionTypes";
 import type { TrackCorner } from "../utils/tracks";
-import { unwrapAngles } from "./trackMap";
+import { unwrapAngles, type TrackMapZone } from "./trackMap";
 
 /**
  * Lap-against-lap analysis for Pits n' Giggles lap recordings.
@@ -20,7 +27,7 @@ import { unwrapAngles } from "./trackMap";
  * 4. `compareLaps` measures each unit as the gap change across it, split for
  *    corners into three phases (way in, way out, run to the next unit). Units
  *    telescope, so they always add up to the official lap-time difference.
- * 5. `explainUnit` and the `explain*` rule lists turn a unit into a tip.
+ * 5. Linked units share a verdict. Only repeat wins against the same reference earn a keep.
  */
 
 // ---------------------------------------------------------------------------
@@ -62,20 +69,6 @@ export const TIP_FLOOR_S = 0.03;
  * gap moves fastest, so a phase is read less exactly than a whole unit.
  */
 const WASH_PHASE_FLOOR_S = 0.05;
-/**
- * A wash note's headline says "offset" when the corner's net is under this
- * share of the phase that moved, and "partly offset" otherwise. Judgement.
- */
-const WASH_OFFSET_NET_SHARE = 1 / 3;
-/**
- * Phases a tip's cause does not cover are itemised in its evidence from these
- * sizes up: one that went the other way sooner than one that went the same
- * way, because leaving out an offset overstates the cause. Both are below
- * what the clock resolves for a single phase, so they are shown as context,
- * never explained.
- */
-const PHASE_OFFSET_MENTION_S = 0.01;
-const PHASE_EXTRA_MENTION_S = 0.02;
 /** Half-width of the moving average applied to the charted gap. */
 const GAP_SMOOTHING_HALF_WINDOW_M = 50;
 /**
@@ -206,31 +199,35 @@ const THROTTLE_POINT_DIFF_M = 10;
  * in whole km/h, so 1–2 km/h between two laps can be rounding alone.
  */
 const SPEED_DIFF_KMH = 3;
-/**
- * Speed difference that counts through a braking zone and on arrival at one.
- * Higher than `SPEED_DIFF_KMH` because speed falls about 2 km/h per metre
- * there (lifting 7 m later read as up to 13 km/h faster), so a braking point
- * within `BRAKE_POINT_DIFF_M` already moves speed by more than 3 km/h.
- */
-const BRAKING_SPEED_DIFF_KMH = 5;
-/**
- * "Braked too late" accepts a slowest point this much lower. Looser than
- * `SPEED_DIFF_KMH` because it only supports a later braking point that was
- * already found, and never stands as a cause on its own.
- */
-const OVERSHOOT_SPEED_DIFF_KMH = 2;
-/** A peak brake this many percentage points higher reads as over-braking. */
-const PEAK_BRAKE_DIFF_PCT = 15;
-/**
- * Share of a full-throttle stretch that one lap spent off full throttle more
- * than the other, from which a tip says so.
- */
-const FLAT_SHARE_DIFF = 0.05;
-/**
- * `lateSpeedSurplus` reads the last part of a full-throttle stretch, where an
- * exit-speed lead should have faded. Judgement.
- */
-const LATE_STRETCH_SHARE = 1 / 3;
+// These are trial thresholds, not a model of the car. Compare on distance
+// for landmarks and on each driver's own clock for pedal and shift durations.
+const BRAKE_HOLD_M = 6; // Reject a single tick on the brake.
+const BOUNDARY_TEST_M = 10; // Moving the gates this far must preserve the verdict.
+const RESET_M = 40; // Matched speed and gap this long end a cancelled move.
+const RESET_GAP_S = 0.01; // About one stretch's clock uncertainty.
+const RESET_KMH = 2; // Integer speed channels can differ by rounding.
+const KEEP_WINS = 3; // Independent successful attempts against one comparison lap.
+const STEER_ON = 0.2; // Fraction of local peak for turn-in and settled running.
+const UNWOUND = 0.5; // Half steering lock on the way out.
+const RELEASE_PCT = 5; // Below this both pedals count as released.
+const RELEASE_FROM_PCT = 50; // Time the last half of the brake release.
+const TAIL_S = 0.1; // Excess brake overlap or an abrupt taper.
+const COAST_S = 0.15; // Extra time on neither pedal worth testing.
+const PICKUP_PCT = 20; // First sustained power after the throttle trough.
+const PICKUP_HOLD_M = 10; // Ignore a balancing tap.
+const BUILD_S = 0.15; // Extra time from initial pickup to 90%.
+const CORRECTION_PCT = 15; // A second lift during the build, in pedal points.
+const CORRECTION_S = 0.1; // Require a sustained lift with opposite lock.
+const EXIT_SAMPLE_M = 60; // Check acceleration beyond the shared minimum.
+const GEAR_WINDOW_M = 20; // Each side of the driver's first minimum.
+const GEAR_SHARE = 0.8; // Minimum occupancy to call a gear held.
+const GEAR_DWELL_M = 10; // Shorter gear changes may be a transient.
+const LINE_DIFF_M = 2; // Roughly a car width laterally, ignoring along-track drift.
+const PATH_TANGENT_M = 20; // Chord length for direction from sampled positions.
+const TURN_PROGRESS = 0.8; // Compare late direction change on simple bends.
+const RPM_EXCESS = 0.06; // Above the lap's clean straight RPM/speed ratio.
+const RPM_HOLD_S = 0.15; // Excess must persist through a throttle build.
+const SHIFT_MARGIN_S = 0.2; // Ignore rev transients around shifts.
 
 // --- Battery ---------------------------------------------------------------
 // Stored energy is exact in the recording (joules, or a float percentage of
@@ -260,18 +257,11 @@ const BATTERY_STRETCH_MIN_M = 100;
 const FLAT_STRETCH_MIN_SHARE = 0.9;
 /** One lap ran dry "sooner" when it emptied at least this far before the other. */
 const RAN_DRY_DIFF_M = 20;
-/**
- * Energy used over a stretch differs when it is this far apart: about a third
- * of a second of full deployment at the 2026 cars' 350 kW. Also the least an
- * earlier stretch must have spent or saved to be named as where a battery
- * difference came from.
- */
-const ENERGY_DIFF_J = 0.1 * MJ;
-/**
- * Stored energy on arrival at a stretch differs when it is this far apart;
- * below it the tip says both laps arrived with the same charge.
- */
-const ARRIVAL_ENERGY_DIFF_J = 0.05 * MJ;
+const ENERGY_DIFF_J = 0.1 * MJ; // Material extra draw or recovery.
+const ENERGY_MATCH_J = 0.05 * MJ; // Starting/finishing charge tolerance and draw signal over 100 m.
+const MODE_HOLD_M = 10; // A sustained mode difference, as in lapEnergy.
+const POWER_SPEED_M = 30; // Speed separation must last beyond a sample or shift.
+const BUDGET_ERROR_J = 0.01 * MJ; // Maximum discrepancy in the store ledger.
 
 // --- Comparability chips ---------------------------------------------------
 
@@ -291,6 +281,16 @@ export interface LapContext {
   sessionType: string;
   /** The recording the lap is from: two race laps from different races. */
   recordingSlug?: string;
+  /** Same lap in separate saves counts once. */
+  attemptId?: string;
+  trackName?: string;
+  formula?: string;
+  valid?: boolean;
+  pitInLap?: boolean;
+  pitOutLap?: boolean;
+  restricted?: boolean;
+  setupId?: string;
+  traffic?: boolean;
   lapNumber: number;
   /** Started on the grid, as recorded; a race's lap 1 counts either way. */
   standingStart?: boolean;
@@ -311,6 +311,13 @@ export interface LapContext {
 
 export interface PreparedLap {
   context: LapContext;
+  /** Availability before gap filling, including coverage at the timing lines. */
+  recorded?: {
+    inputs: boolean;
+    gear: boolean;
+    rpm: boolean;
+    steering: boolean;
+  };
   trackLengthM: number;
   /** Strictly increasing distance, 0 at the line, track length at the end. */
   d: Float64Array;
@@ -698,6 +705,14 @@ export function prepareLap(
 
   return {
     context,
+    recorded: {
+      inputs:
+        ["speed", "throttle", "brake"].every(recorded) &&
+        d.every((x, i) => i === 0 || x - d[i - 1] <= COMPLETE_LAP_TOLERANCE_M),
+      gear: recorded("gear"),
+      rpm: recorded("engine_rpm"),
+      steering: recorded("steering"),
+    },
     trackLengthM,
     d,
     t,
@@ -1168,7 +1183,7 @@ function detectCornerUnits(
 interface UnitLapEvidence {
   liftD: number | null;
   brakeD: number | null;
-  peakBrake: number;
+
   minSpeed: number;
   minSpeedD: number;
   /**
@@ -1176,8 +1191,6 @@ interface UnitLapEvidence {
    * point in a slow corner, before it in a fast one.
    */
   fullThrottleD: number | null;
-  /** Never off the throttle between the unit start and the slowest point. */
-  stayedFlat: boolean;
 }
 
 function scan(
@@ -1201,18 +1214,28 @@ function unitEvidence(
 ): UnitLapEvidence {
   let liftD: number | null = null;
   let brakeD: number | null = null;
-  scan(lap, unit.from - 5, unit.apexD, (i) => {
+  scan(lap, unit.from - BRAKE_POINT_DIFF_M, unit.apexD, (i) => {
     if (lap.throttle[i] < LIFT_PCT) {
       liftD = lap.d[i];
       return true;
     }
   });
-  scan(lap, unit.from - 5, unit.apexD + 40, (i) => {
-    if (lap.brake[i] > BRAKING_PCT) {
-      brakeD = lap.d[i];
-      return true;
-    }
-  });
+  let start: number | null = null;
+  scan(
+    lap,
+    unit.from - BRAKE_POINT_DIFF_M,
+    Math.min(unit.to, unit.apexD + BRAKE_HOLD_M),
+    (i) => {
+      if (lap.brake[i] <= BRAKING_PCT) start = null;
+      else {
+        start ??= lap.d[i];
+        if (lap.d[i] - start >= BRAKE_HOLD_M) {
+          brakeD = start;
+          return true;
+        }
+      }
+    },
+  );
   let minSpeed = Infinity;
   let minSpeedD = unit.apexD;
   scan(lap, unit.from, Math.min(unit.apexD + 120, unit.to), (i) => {
@@ -1220,14 +1243,6 @@ function unitEvidence(
       minSpeed = lap.speed[i];
       minSpeedD = lap.d[i];
     }
-  });
-  let peakBrake = 0;
-  let stayedFlat = true;
-  scan(lap, unit.from, minSpeedD, (i) => {
-    peakBrake = Math.max(peakBrake, lap.brake[i]);
-    // Same thresholds as `isOffThrottle`, which decided where the unit starts.
-    if (lap.throttle[i] < OFF_THROTTLE_PCT || lap.brake[i] > BRAKE_NOISE_PCT)
-      stayedFlat = false;
   });
   // In a fast corner the throttle is already flat at the slowest point; the
   // run in progress there began where the driver picked it back up.
@@ -1262,50 +1277,13 @@ function unitEvidence(
   return {
     liftD,
     brakeD,
-    peakBrake,
+
     minSpeed: Number.isFinite(minSpeed)
       ? minSpeed
       : valueAt(lap.d, lap.speed, unit.apexD),
     minSpeedD,
     fullThrottleD,
-    stayedFlat,
   };
-}
-
-/**
- * How much faster `fast` still is over the last third of a full-throttle
- * stretch than its higher exit speed predicts, in km/h. Two equal cars at full
- * throttle follow one speed curve shifted along the track, so a lead in exit
- * speed fades as they near top speed; one that persists is battery, car or
- * tow, not the corner.
- */
-function lateSpeedSurplus(
-  fast: PreparedLap,
-  slow: PreparedLap,
-  from: number,
-  to: number,
-): { surplus: number; delta: number } | null {
-  const exitSpeed = valueAt(fast.d, fast.speed, from);
-  let shift: number | null = null;
-  for (let x = from; x <= to; x += GRID_STEP_M) {
-    if (valueAt(slow.d, slow.speed, x) >= exitSpeed) {
-      shift = x - from;
-      break;
-    }
-  }
-  // The slower lap never reaches that speed: too short a stretch to tell.
-  if (shift === null) return null;
-  const start = to - (to - from) * LATE_STRETCH_SHARE;
-  let surplus = 0;
-  let delta = 0;
-  let count = 0;
-  for (let x = start; x <= to; x += 10) {
-    const fastSpeed = valueAt(fast.d, fast.speed, x);
-    surplus += fastSpeed - valueAt(slow.d, slow.speed, Math.min(x + shift, to));
-    delta += fastSpeed - valueAt(slow.d, slow.speed, x);
-    count += 1;
-  }
-  return count > 0 ? { surplus: surplus / count, delta: delta / count } : null;
 }
 
 function storeAt(lap: PreparedLap, x: number): number {
@@ -1333,23 +1311,6 @@ function flatShare(lap: PreparedLap, from: number, to: number): number {
   return total === 0 ? 1 : flat / total;
 }
 
-/** Largest amount by which `b` is faster than `a` over a stretch (km/h). */
-function maxSpeedDeficit(
-  a: PreparedLap,
-  b: PreparedLap,
-  from: number,
-  to: number,
-): number {
-  let worst = 0;
-  for (let x = from; x <= to; x += GRID_STEP_M) {
-    worst = Math.max(
-      worst,
-      valueAt(b.d, b.speed, x) - valueAt(a.d, a.speed, x),
-    );
-  }
-  return worst;
-}
-
 // ---------------------------------------------------------------------------
 // Tips
 // ---------------------------------------------------------------------------
@@ -1361,12 +1322,26 @@ export type TipCategory =
   | "Exit"
   | "Straight";
 
-export interface LapTip {
+/** Gap change against B over [fromM, toM], in seconds. Positive loses time. */
+export interface LapTipCheck {
+  channel: "gapChange";
+  fromM: number;
+  toM: number;
+  compare: "atMost";
+  value: number;
+  unit: "s";
+  label: string;
+}
+
+type TipAction =
+  | { strength: "observation"; kind: "note"; advice?: never; check?: never }
+  | { strength: "experiment"; kind: "tip"; advice: string; check: LapTipCheck }
+  | { strength: "keep"; kind: "keep"; advice: string; check: LapTipCheck };
+
+export type LapTip = TipAction & {
   id: string;
-  /** tip = A lost time; keep = A gained it; note = a fact with no advice to give. */
-  kind: "tip" | "keep" | "note";
   category: TipCategory;
-  /** Signed seconds for the unit: positive = A lost time. */
+  /** Signed seconds across the entire stretch: positive = A lost time. */
   timeS: number;
   /** Where on the lap, for list titles: "Turn 1 exit", "Run to Turn 1". */
   title: string;
@@ -1374,17 +1349,17 @@ export interface LapTip {
   marker: string;
   /** Compact facts: "Throttle 104 m later · 22 km/h slower onto the straight". */
   summary: string;
-  /** Imperative advice, only for the player's own lap and only on tips. */
-  advice?: string;
-  /** The advice, or a plain description with the time when there is none. */
+
+  /** Location followed by the advice or the observed difference. */
   headline: string;
   evidence: string;
+  /** First ledger unit of the stretch. */
   unitIndex: number;
   /** Stretch the chart zooms to. */
   from: number;
   to: number;
   sector?: 1 | 2 | 3;
-}
+};
 
 export type ComparabilityTone = "same" | "differs";
 
@@ -1419,53 +1394,15 @@ const fmtBattery = (joules: number, voice: Voice) =>
 interface Voice {
   /** Sentence-initial subject for A: "You" or the driver's name. */
   subject: string;
-  /** Mid-sentence subject: "you" or the driver's name. */
-  mid: string;
-  /** Matching past tense of "to be". */
-  was: string;
-  possessive: string;
-  /** Imperative advice is only written for the player's own lap. */
-  advice: boolean;
   /** A's battery size, joules, which energy is written as a share of. */
   batteryJ: number;
 }
 
 function voiceFor(a: LapContext): Voice {
-  if (a.isPlayer) {
-    return {
-      subject: "You",
-      mid: "you",
-      was: "were",
-      possessive: "Your",
-      advice: true,
-      batteryJ: ersCapacityJ(a),
-    };
-  }
-  const name = titleCaseName(a.driverName);
   return {
-    subject: name,
-    mid: name,
-    was: "was",
-    possessive: `${name}'s`,
-    advice: false,
+    subject: a.isPlayer ? "You" : titleCaseName(a.driverName),
     batteryJ: ersCapacityJ(a),
   };
-}
-
-interface Explanation {
-  category: TipCategory;
-  /** Imperative headline, when the cause has advice to give. */
-  advice?: string;
-  /** Plain headline for descriptions and causes with no advice. */
-  describe: string;
-  /** Compact "·"-joined facts, built with `factLine()`. */
-  summary: string;
-  evidence: string;
-  /**
-   * Set by battery explanations that traced the energy to an earlier unit:
-   * that unit's index, and the time the energy was worth here (A − B).
-   */
-  energy?: { fromUnit: number; alongS: number; where: string };
 }
 
 type Phase = keyof CornerUnit["phases"];
@@ -1490,154 +1427,6 @@ function factLine(
 ): string {
   return capitalize(parts.filter((part): part is string => !!part).join(" · "));
 }
-
-/**
- * Clause for the phases a tip's cause does not cover, so the evidence adds up
- * to the stretch's time and never overstates the cause: "0.034 s won back
- * after", "after losing 0.031 s on the way in", or "plus 0.056 s on the
- * straight after" for more time the same way.
- */
-function otherPhases(unit: CornerUnit, dominant: Phase): string {
-  const sign = Math.sign(unit.net);
-  const dominantAt = PHASE_ORDER.indexOf(dominant);
-  const others = PHASE_ORDER.filter((phase) => phase !== dominant);
-  const opposite = others.filter(
-    (phase) => Math.sign(unit.phases[phase]) === -sign,
-  );
-  const same = others.filter((phase) => Math.sign(unit.phases[phase]) === sign);
-  const before = opposite.filter(
-    (phase) => PHASE_ORDER.indexOf(phase) < dominantAt,
-  );
-  const after = opposite.filter(
-    (phase) => PHASE_ORDER.indexOf(phase) > dominantAt,
-  );
-  const total = (phases: Phase[]) =>
-    phases.reduce((sum, phase) => sum + unit.phases[phase], 0);
-  const words = (phases: Phase[]) =>
-    phases.map((phase) => PHASE_WORDS[phase]).join(" and ");
-  const clauses: string[] = [];
-  if (Math.abs(total(before)) >= PHASE_OFFSET_MENTION_S) {
-    clauses.push(
-      `after ${sign > 0 ? "gaining" : "losing"} ${fmtS(total(before))} ${words(before)}`,
-    );
-  }
-  if (Math.abs(total(after)) >= PHASE_OFFSET_MENTION_S) {
-    clauses.push(
-      `${fmtS(total(after))} ${sign > 0 ? "won back" : "given back"} after`,
-    );
-  }
-  if (Math.abs(total(same)) >= PHASE_EXTRA_MENTION_S) {
-    clauses.push(`plus ${fmtS(total(same))} ${words(same)}`);
-  }
-  return clauses.length > 0 ? `, ${clauses.join(", ")}` : "";
-}
-
-interface EnergySource {
-  unitIndex: number;
-  name: string;
-  extraJ: number;
-}
-
-interface UnitFacts {
-  unit: CornerUnit;
-  a: PreparedLap;
-  b: PreparedLap;
-  eA: UnitLapEvidence;
-  eB: UnitLapEvidence;
-  /** Extra battery A spent over the whole unit (J); positive = A spent more. */
-  extraSpendJ: number;
-  /**
-   * The earlier units where A spent the most extra battery and saved the most,
-   * for battery tips; `extraJ` is positive where A spent more.
-   */
-  earlierSpend?: EnergySource;
-  earlierSaving?: EnergySource;
-  /** Either lap is a race's lap 1, so the opening stretch includes the launch. */
-  standingStart: boolean;
-  /** The unit before this one, which a straight inherits its entry speed from. */
-  previousName?: string;
-}
-
-/**
- * Plain list of the input differences above noise, for a time change no
- * single cause explains. Never claims inputs match without checking them.
- */
-function inputDifferences(
-  facts: UnitFacts,
-  voice: Voice,
-  /** A's speed minus B's at the unit start (km/h), for the way in. */
-  arrival = 0,
-): string {
-  const d = inputDeltas(facts, arrival);
-  const clauses: string[] = [];
-  if (d.arrival !== null) {
-    clauses.push(
-      `${voice.mid} arrived ${fmtKmh(d.arrival)} ${d.arrival > 0 ? "faster" : "slower"}`,
-    );
-  }
-  if (d.brake !== null) {
-    clauses.push(
-      `${clauses.length > 0 ? "" : `${voice.mid} `}braked ${fmtM(d.brake)} ${d.brake < 0 ? "earlier" : "later"}`,
-    );
-  }
-  if (d.min !== null) {
-    clauses.push(
-      `the slowest point was ${fmtKmh(d.min)} ${d.min < 0 ? "lower" : "higher"}`,
-    );
-  }
-  if (d.throttle !== null) {
-    clauses.push(
-      `full throttle came ${fmtM(d.throttle)} ${d.throttle > 0 ? "later" : "sooner"}`,
-    );
-  }
-  if (clauses.length === 0) {
-    return "Braking point, slowest point and full throttle are all within a few metres and km/h, so no single input explains it.";
-  }
-  const listed =
-    clauses.length === 1
-      ? clauses[0]
-      : `${clauses.slice(0, -1).join(", ")} and ${clauses[clauses.length - 1]}`;
-  return `${capitalize(listed)}, but none of it accounts for the time on its own.`;
-}
-
-/** Input differences above noise (A − B), null where within noise. */
-function inputDeltas(facts: UnitFacts, arrival: number) {
-  const { eA, eB } = facts;
-  const brake =
-    eA.brakeD !== null && eB.brakeD !== null ? eA.brakeD - eB.brakeD : null;
-  const min = eA.minSpeed - eB.minSpeed;
-  const throttle =
-    eA.fullThrottleD !== null && eB.fullThrottleD !== null
-      ? eA.fullThrottleD - eB.fullThrottleD
-      : null;
-  return {
-    arrival: Math.abs(arrival) >= BRAKING_SPEED_DIFF_KMH ? arrival : null,
-    brake:
-      brake !== null && Math.abs(brake) >= BRAKE_POINT_DIFF_M ? brake : null,
-    min: Math.abs(min) >= SPEED_DIFF_KMH ? min : null,
-    throttle:
-      throttle !== null && Math.abs(throttle) >= THROTTLE_POINT_DIFF_M
-        ? throttle
-        : null,
-  };
-}
-
-/** `inputDifferences()` as compact facts; empty when inputs match. */
-function inputFacts(facts: UnitFacts, arrival = 0): string[] {
-  const d = inputDeltas(facts, arrival);
-  return [
-    d.arrival !== null &&
-      `arrived ${fmtKmh(d.arrival)} ${d.arrival > 0 ? "faster" : "slower"}`,
-    d.brake !== null &&
-      `braked ${fmtM(d.brake)} ${d.brake < 0 ? "earlier" : "later"}`,
-    d.min !== null &&
-      `slowest point ${fmtKmh(d.min)} ${d.min < 0 ? "lower" : "higher"}`,
-    d.throttle !== null &&
-      `throttle ${fmtM(d.throttle)} ${d.throttle > 0 ? "later" : "sooner"}`,
-  ].filter((part): part is string => !!part);
-}
-
-const NO_SINGLE_INPUT = "No single input explains it";
 
 /** Name for the full-throttle stretch of a unit. */
 function stretchName(unit: CornerUnit): string {
@@ -1669,565 +1458,859 @@ function tipTitle(unit: CornerUnit, category: TipCategory): string {
   return `${place(unit.name)} ${part}`;
 }
 
-/**
- * Battery as the cause on a full-throttle stretch, or null when it is not.
- * All of these must hold:
- * - the stretch is `BATTERY_STRETCH_MIN_M` long and both laps are flat for
- *   `FLAT_STRETCH_MIN_SHARE` of it;
- * - entry speed does not already explain the direction of the change;
- * - one lap ran dry clearly sooner, or deployed `ENERGY_DIFF_J` less;
- * - the speed difference along it reached `SPEED_DIFF_KMH`.
- *
- * A loss is advice: arrive with more, or deploy more. A gain is only worth
- * keeping when A arrived with more; a gain from spending more is a note,
- * because that energy is missing later in the lap.
- */
-function explainBattery(facts: UnitFacts, voice: Voice): Explanation | null {
-  const { unit, a, b } = facts;
-  // A store that was not recorded reads as empty, which is not "ran dry".
-  if (!a.ersRecorded.store || !b.ersRecorded.store) return null;
-  const from = unit.flatD;
-  const to = unit.to;
-  if (to - from < BATTERY_STRETCH_MIN_M) return null;
-  const lost = unit.net > 0;
-  // Entering the stretch slower (for a loss) or faster (for a gain) is the
-  // simpler explanation; battery is only blamed when entry speed is not.
-  const entryDelta = valueAt(a.d, a.speed, from) - valueAt(b.d, b.speed, from);
-  if ((lost ? 1 : -1) * entryDelta <= -SPEED_DIFF_KMH) return null;
-  if (
-    flatShare(a, from, to) < FLAT_STRETCH_MIN_SHARE ||
-    flatShare(b, from, to) < FLAT_STRETCH_MIN_SHARE
-  )
-    return null;
+function eligible(a: PreparedLap, b: PreparedLap) {
+  const x = a.context,
+    y = b.context;
+  return (
+    x.isPlayer &&
+    a.trackLengthM === b.trackLengthM &&
+    x.trackName === y.trackName &&
+    x.formula === y.formula &&
+    x.sessionType === y.sessionType &&
+    x.team === y.team &&
+    x.weather === y.weather &&
+    x.compound === y.compound &&
+    (!x.setupId || !y.setupId || x.setupId === y.setupId) &&
+    (a.wearStartPct === undefined ||
+      b.wearStartPct === undefined ||
+      Math.abs(a.wearStartPct - b.wearStartPct) <= TYRE_WEAR_SAME_PCT) &&
+    [a, b].every((lap) => {
+      const c = lap.context;
+      return (
+        c.valid &&
+        !c.untimed &&
+        c.lapTimeMs > 0 &&
+        !c.pitInLap &&
+        !c.pitOutLap &&
+        !c.restricted &&
+        !c.traffic &&
+        !isStandingStart(c, c.sessionType) &&
+        (isQualifyingSessionType(c.sessionType) ||
+          isTimeTrialSessionType(c.sessionType)) &&
+        [c.team, c.formula, c.compound, c.weather].every(
+          (v) => v && v !== "Unknown",
+        ) &&
+        lap.recorded?.inputs &&
+        lap.clockDriftS !== undefined &&
+        Math.abs(lap.clockDriftS) <= CLOCK_DRIFT_LIMIT_S
+      );
+    })
+  );
+}
 
-  const startA = storeAt(a, from);
-  const startB = storeAt(b, from);
-  const usedA = startA - storeAt(a, to);
-  const usedB = startB - storeAt(b, to);
-  const emptyA = firstEmpty(a, from, to);
-  const emptyB = firstEmpty(b, from, to);
-  const [early, late] = lost ? [emptyA, emptyB] : [emptyB, emptyA];
-  const ranDryBy =
-    early !== null && (late === null || late - early >= RAN_DRY_DIFF_M)
-      ? (late ?? to) - early
-      : null;
-  const deployGap = lost ? usedB - usedA : usedA - usedB;
-  if (ranDryBy === null && deployGap < ENERGY_DIFF_J) return null;
-  const swing = lost
-    ? maxSpeedDeficit(a, b, from, to)
-    : maxSpeedDeficit(b, a, from, to);
-  if (swing < SPEED_DIFF_KMH) return null;
+type GapAt = (x: number) => number;
+function speedAt(lap: PreparedLap, d: number) {
+  return valueAt(lap.d, lap.speed, d);
+}
 
-  const where = stretchName(unit);
-  const arrivedDiff = startA - startB;
-  const arrived =
-    Math.abs(arrivedDiff) >= ARRIVAL_ENERGY_DIFF_J
-      ? `${voice.subject} arrived with ${fmtBattery(startA, voice)} battery against ${fmtBattery(startB, voice)}`
-      : `${voice.subject} arrived with the same ${fmtBattery(startA, voice)} battery`;
-  const how =
-    ranDryBy === null
-      ? `deployed ${fmtBattery(deployGap, voice)} ${lost ? "less" : "more"} battery`
-      : late === null
-        ? lost
-          ? `ran dry with ${fmtM(ranDryBy)} to go where lap B never did`
-          : `still had charge where lap B ran dry with ${fmtM(ranDryBy)} to go`
-        : `ran dry ${fmtM(ranDryBy)} ${lost ? "sooner" : "later"}`;
-  const despite =
-    Math.abs(entryDelta) > SPEED_DIFF_KMH
-      ? ` despite entering ${fmtKmh(entryDelta)} ${entryDelta > 0 ? "faster" : "slower"}`
-      : "";
-  const speed = `${voice.was} up to ${fmtKmh(swing)} ${lost ? "slower" : "faster"}${despite}`;
-  // Only the full-throttle part of a corner unit is battery; its way in and
-  // out are itemised so the tip's time is not all pinned on the battery.
-  const alongS = unit.kind === "corner" ? unit.phases.run : unit.net;
-  const rest = unit.kind === "corner" ? otherPhases(unit, "run") : "";
-  const cost = rest
-    ? `: ${fmtS(alongS)} ${lostOrGained(alongS)} along it${rest}`
-    : "";
-  // The battery on arrival is the sum of what each earlier stretch spent, so
-  // the biggest contributor can be named; "most" only when it is most.
-  const source =
-    arrivedDiff < -ARRIVAL_ENERGY_DIFF_J
-      ? facts.earlierSpend
-      : arrivedDiff > ARRIVAL_ENERGY_DIFF_J
-        ? facts.earlierSaving
-        : undefined;
-  const cite = source
-    ? ` ${Math.abs(source.extraJ) >= 0.5 * Math.abs(arrivedDiff) ? "Most" : "The largest part"} of that came from ${source.name}, where ${voice.mid} used ${fmtBattery(source.extraJ, voice)} ${source.extraJ > 0 ? "more" : "less"} battery.`
-    : "";
-  const energy = source && { fromUnit: source.unitIndex, alongS, where };
-  const describe = `${capitalize(lostOrGained(alongS))} ${fmtS(alongS)} on battery along ${where}`;
-  const summary = factLine([
-    Math.abs(arrivedDiff) >= ARRIVAL_ENERGY_DIFF_J &&
-      `arrived with ${fmtBattery(arrivedDiff, voice)} ${arrivedDiff > 0 ? "more" : "less"} battery`,
-    how,
-    `up to ${fmtKmh(swing)} ${lost ? "slower" : "faster"}`,
-  ]);
+// A kink taken flat doesn't start an independent corner. Two successive
+// lifts belong together if neither car had a settled stretch in between.
+function settled(lap: PreparedLap, unit: CornerUnit) {
+  let peak = 0;
+  scan(lap, unit.from, unit.to, (i) => {
+    peak = Math.max(peak, Math.abs(lap.steering[i]));
+  });
+  let start: number | undefined;
+  let found = false;
+  scan(lap, unit.apexD, unit.to, (i) => {
+    if (
+      lap.throttle[i] < FULL_THROTTLE_PCT ||
+      Math.abs(lap.steering[i]) > STEER_ON * peak
+    )
+      start = undefined;
+    else {
+      start ??= lap.d[i];
+      if (lap.d[i] - start >= SUSTAINED_THROTTLE_M) return (found = true);
+    }
+  });
+  return found;
+}
 
-  if (lost) {
-    return {
-      category: "Battery",
-      advice:
-        ranDryBy !== null || arrivedDiff < -ARRIVAL_ENERGY_DIFF_J
-          ? `Arrive at ${where} with more battery`
-          : `Deploy more battery along ${where}`,
-      describe,
-      summary,
-      evidence: `${arrived}, ${how} and ${speed}${cost}.${cite}`,
-      energy,
-    };
+function stretches(units: CornerUnit[], a: PreparedLap, b: PreparedLap) {
+  const groups: CornerUnit[][] = [];
+  for (const unit of units) {
+    const group = groups.at(-1),
+      prev = group?.at(-1);
+    if (
+      group &&
+      prev &&
+      (unit.kind === "straight" ||
+        (prev.kind === "corner" && !settled(a, prev) && !settled(b, prev)))
+    )
+      group.push(unit);
+    else groups.push([unit]);
   }
-  // A gain from spending more is not something to repeat blindly: that
-  // energy is missing later. Only arriving with more is worth keeping.
+  return groups;
+}
+
+function gearName(gear: number) {
+  return (
+    [
+      "neutral",
+      "first",
+      "second",
+      "third",
+      "fourth",
+      "fifth",
+      "sixth",
+      "seventh",
+      "eighth",
+    ][gear] ?? `gear ${gear}`
+  );
+}
+
+function throughMinimum(lap: PreparedLap, e: UnitLapEvidence) {
+  if (!lap.recorded?.gear) return;
+  const from = e.minSpeedD - GEAR_WINDOW_M,
+    to = e.minSpeedD + GEAR_WINDOW_M;
+  const gears = new Map<number, number>();
+  const sequence: number[] = [];
+  scan(lap, from, to, (i) => {
+    const g = lap.gear[i];
+    if (g <= 0) return;
+    if (g !== sequence.at(-1)) sequence.push(g);
+    gears.set(
+      g,
+      (gears.get(g) ?? 0) + Math.min(to - lap.d[i], lap.d[i + 1] - lap.d[i]),
+    );
+  });
+  const held = [...gears].find(([, m]) => m >= GEAR_SHARE * (to - from))?.[0];
+  const sustained = sequence.filter((g) => (gears.get(g) ?? 0) >= GEAR_DWELL_M);
+  if (!held && sustained.length !== 2) return;
+  const rpm = lap.recorded.rpm
+    ? Math.round(valueAt(lap.d, lap.rpm, e.minSpeedD))
+    : undefined;
+  return { held, first: held ?? sustained[0], last: held ?? sustained[1], rpm };
+}
+
+// Compare RPM with this car's own straight pulls. Neither a shift nor high
+// revs in a shorter gear establish traction loss.
+function revFlare(lap: PreparedLap, unit: CornerUnit) {
+  if (!lap.recorded?.rpm || !lap.recorded.gear) return false;
+  const pulls = new Map<number, number[]>();
+  const shifts: number[] = [];
+  for (let i = 1; i < lap.d.length; i++)
+    if (lap.gear[i] !== lap.gear[i - 1]) shifts.push(lap.t[i]);
+  const clean = (i: number) =>
+    !lap.surface?.[i] &&
+    lap.speed[i] > 0 &&
+    (shifts[lowerBound(shifts, lap.t[i] - SHIFT_MARGIN_S)] ?? Infinity) >
+      lap.t[i] + SHIFT_MARGIN_S;
+  scan(lap, 0, lap.trackLengthM, (i) => {
+    if (lap.throttle[i] < FULL_THROTTLE_PCT || !clean(i)) return;
+    const g = lap.gear[i],
+      values = pulls.get(g) ?? [];
+    values.push(lap.rpm[i] / lap.speed[i]);
+    pulls.set(g, values);
+  });
+  const baseline = new Map(
+    [...pulls].map(([g, values]) => [
+      g,
+      values.sort((a, b) => a - b)[Math.floor(values.length / 2)],
+    ]),
+  );
+  let start: number | undefined,
+    found = false;
+  scan(lap, unit.apexD, unit.flatD, (i) => {
+    const ratio = baseline.get(lap.gear[i]);
+    if (
+      !ratio ||
+      !clean(i) ||
+      lap.rpm[i] / lap.speed[i] <= ratio * (1 + RPM_EXCESS)
+    )
+      start = undefined;
+    else {
+      start ??= i;
+      if (
+        lap.t[i] - lap.t[start] >= RPM_HOLD_S &&
+        lap.throttle[i] > lap.throttle[start] &&
+        lap.speed[i] - lap.speed[start] < SPEED_DIFF_KMH
+      )
+        return (found = true);
+    }
+  });
+  return found;
+}
+
+function pedalEvidence(lap: PreparedLap, u: CornerUnit, e: UnitLapEvidence) {
+  const end = Math.min(u.to, Math.max(u.flatD, u.apexD) + EXIT_SAMPLE_M);
+  let peak = 0,
+    trough = lowerBound(lap.d, u.from),
+    peakIndex = trough;
+  scan(lap, u.from, end, (i) => {
+    if (Math.abs(lap.steering[i]) > peak) {
+      peak = Math.abs(lap.steering[i]);
+      peakIndex = i;
+    }
+    if (lap.throttle[i] < lap.throttle[trough]) trough = i;
+  });
+  let release = u.from,
+    overlap = 0,
+    coast = 0,
+    unwind: number | undefined,
+    half: number | undefined,
+    taper: number | undefined;
+  let onset: number | undefined,
+    pickup: number | undefined,
+    full: number | undefined,
+    high: number | undefined;
+  let lift: number | undefined,
+    correction = false,
+    clean = true,
+    maxThrottle = 0;
+  scan(lap, u.from, end, (i) => {
+    const dt = lap.t[i] - lap.t[Math.max(0, i - 1)],
+      throttle = lap.throttle[i],
+      brake = lap.brake[i];
+    if (brake >= RELEASE_PCT) release = lap.d[i];
+    if (brake >= RELEASE_FROM_PCT) {
+      half = lap.t[i];
+      taper = undefined;
+    }
+    if (brake < RELEASE_PCT && half !== undefined) taper ??= lap.t[i] - half;
+    if (brake >= RELEASE_PCT && Math.abs(lap.steering[i]) > peak * STEER_ON)
+      overlap += dt;
+    if (brake < RELEASE_PCT && throttle < RELEASE_PCT) coast += dt;
+    if (i > peakIndex && peak && Math.abs(lap.steering[i]) <= peak * UNWOUND)
+      unwind ??= lap.d[i];
+    if (i < trough) return;
+    if (throttle < PICKUP_PCT) onset = undefined;
+    else {
+      onset ??= i;
+      if (lap.d[i] - lap.d[onset] >= PICKUP_HOLD_M) pickup ??= onset;
+    }
+    if (throttle < LIFT_PCT) high = undefined;
+    else {
+      high ??= i;
+      if (lap.d[i] - lap.d[high] >= PICKUP_HOLD_M) full ??= high;
+    }
+    if (pickup === undefined || lap.d[i] > u.flatD) return;
+    if (lap.surface?.[i] || lap.gear[i] !== lap.gear[pickup]) clean = false;
+    maxThrottle = Math.max(maxThrottle, throttle);
+    if (throttle <= maxThrottle - CORRECTION_PCT) {
+      lift ??= i;
+      if (
+        lap.t[i] - lap.t[lift] >= CORRECTION_S &&
+        lap.steering[i] * Math.sign(lap.steering[peakIndex]) < -peak * STEER_ON
+      )
+        correction = true;
+    } else lift = undefined;
+  });
+  return {
+    release,
+    overlap,
+    coast,
+    unwind,
+    taper,
+    correction: clean && correction,
+    pickup: pickup === undefined ? e.fullThrottleD : lap.d[pickup],
+    build:
+      pickup !== undefined && full !== undefined
+        ? lap.t[full] - lap.t[pickup]
+        : undefined,
+  };
+}
+
+// Project separation onto the normal to the driven path. An along-track
+// offset in the game's distance channel alone is not a different line.
+function pathEvidence(lap: PreparedLap, other: PreparedLap, u: CornerUnit) {
+  const p = lap.position,
+    q = other.position;
+  if (!p || !q) return;
+  let offset = 0,
+    angle = 0,
+    previous: number | undefined;
+  const turns: { d: number; angle: number }[] = [];
+  const end = Math.min(u.to, Math.max(u.flatD, u.apexD + EXIT_SAMPLE_M));
+  for (let d = u.from; d <= end; d += GRID_STEP_M) {
+    const dx = valueAt(lap.d, p.x, d + PATH_TANGENT_M) - valueAt(lap.d, p.x, d);
+    const dz = valueAt(lap.d, p.z, d + PATH_TANGENT_M) - valueAt(lap.d, p.z, d);
+    const length = Math.hypot(dx, dz);
+    if (!length) return;
+    const x = valueAt(other.d, q.x, d) - valueAt(lap.d, p.x, d);
+    const z = valueAt(other.d, q.z, d) - valueAt(lap.d, p.z, d);
+    offset = Math.max(offset, Math.abs(x * dz - z * dx) / length);
+    const heading = Math.atan2(dx, dz);
+    if (previous !== undefined)
+      angle += Math.atan2(
+        Math.sin(heading - previous),
+        Math.cos(heading - previous),
+      );
+    turns.push({ d, angle });
+    previous = heading;
+  }
+  // A direction change has no single rotation landmark.
+  const simple = turns.every(
+    (t) => t.angle / angle >= 0 && t.angle / angle <= 1,
+  );
+  const progress = simple
+    ? turns.find((t) => t.angle / angle >= TURN_PROGRESS)?.d
+    : undefined;
+  return { offset, progress };
+}
+
+function storeMovements(lap: PreparedLap, from: number, to: number) {
+  let last = storeAt(lap, from),
+    draw = 0,
+    rise = 0;
+  const add = (now: number) => {
+    draw += Math.max(0, last - now);
+    rise += Math.max(0, now - last);
+    last = now;
+  };
+  scan(lap, from, to, (i) => {
+    add(lap.ersJ[i]);
+  });
+  add(storeAt(lap, to));
+  return { draw, rise };
+}
+
+// Store movement includes harvesting under power. Never spend the same
+// saving twice or assume it could be moved through a full or empty store:
+// the only deployment trial offered here uses unused qualifying charge.
+function availableBudget(lap: PreparedLap, from: number, cost: number) {
+  const { draw, rise } = storeMovements(lap, 0, lap.trackLengthM);
+  const end = lap.ersJ.at(-1)!;
+  return (
+    isQualifyingSessionType(lap.context.sessionType) &&
+    Math.abs(lap.ersJ[0] + rise - draw - end) <= BUDGET_ERROR_J &&
+    end > ENERGY_DIFF_J &&
+    lap.ersJ.every(
+      (j, i) =>
+        j >= (lap.d[i] >= from ? cost : 0) && j <= ersCapacityJ(lap.context),
+    )
+  );
+}
+
+interface Verdict {
+  category: TipCategory;
+  summary: string;
+  detail?: string;
+  // A repeatable move by the winner. The loser can try it, the winner
+  // must demonstrate it on independent laps before being told to keep it.
+  move?: string;
+  trial?: string;
+  costJ?: number;
+}
+
+function energyEvent(
+  a: PreparedLap,
+  b: PreparedLap,
+  u: CornerUnit,
+  gap: GapAt,
+  set: LapSeriesSet,
+  zones: readonly TrackMapZone[],
+  voice: Voice,
+): Verdict | undefined {
+  const from = u.flatD,
+    to = u.to;
+  if (
+    !a.ersRecorded.store ||
+    !b.ersRecorded.store ||
+    to - from < BATTERY_STRETCH_MIN_M ||
+    [a, b].some((l) => flatShare(l, from, to) < FLAT_STRETCH_MIN_SHARE)
+  )
+    return;
+  const [x, y] = set.laps.map((l) => l.channels);
+  const start = lowerBound(set.grid, from),
+    end = lowerBound(set.grid, to);
+  const modes = a.ersRecorded.mode && b.ersRecorded.mode;
+  let modeStart: number | undefined,
+    split: number | undefined,
+    drawSplit: number | undefined;
+  // Look back a full window from each sample. Locate the first drop in
+  // the direction of the excess, not the beginning of a quiet lead-in.
+  let left = start,
+    diff = 0;
+  const drop = (i: number) =>
+    Math.max(0, x.ersMj[i] - x.ersMj[i + 1]) -
+    Math.max(0, y.ersMj[i] - y.ersMj[i + 1]);
+  for (let i = start; i < end; i++) {
+    if (modes && x.ersMode[i] !== y.ersMode[i]) {
+      modeStart ??= i;
+      if (set.grid[i + 1] - set.grid[modeStart] >= MODE_HOLD_M)
+        split ??= modeStart;
+    } else modeStart = undefined;
+    diff += drop(i);
+    while (set.grid[i + 1] - set.grid[left] > BATTERY_STRETCH_MIN_M)
+      diff -= drop(left++);
+    if (drawSplit === undefined && Math.abs(diff) * MJ >= ENERGY_MATCH_J) {
+      while (left < i && drop(left) * diff <= 0) diff -= drop(left++);
+      drawSplit = left;
+    }
+  }
+  const emptyA = firstEmpty(a, from, to) ?? to,
+    emptyB = firstEmpty(b, from, to) ?? to;
+  const ranDry = Math.abs(emptyA - emptyB) >= RAN_DRY_DIFF_M;
+  const first = Math.min(
+    split ?? end,
+    drawSplit ?? end,
+    ranDry ? lowerBound(set.grid, Math.min(emptyA, emptyB)) : end,
+  );
+  // A mode is a step, while interpolating the store can place its first
+  // drop one grid point earlier. Use the actual switch for the same event.
+  const at =
+    split !== undefined && set.grid[split] - set.grid[first] <= MODE_HOLD_M
+      ? split
+      : first;
+  if (at === end) {
+    const recovery =
+      storeMovements(a, from, to).rise - storeMovements(b, from, to).rise;
+    if (Math.abs(recovery) >= ENERGY_DIFF_J)
+      return {
+        category: "Battery",
+        summary: `${fmtBattery(recovery, voice)} ${recovery > 0 ? "more" : "less"} charge recovered at full throttle`,
+      };
+    return;
+  }
+  const d = set.grid[at],
+    before = gap(d) - gap(u.from),
+    after = gap(to) - gap(d);
+  const da = storeMovements(a, d, to),
+    db = storeMovements(b, d, to);
+  const extra = da.draw - db.draw;
+  if (!ranDry && Math.abs(extra) < ENERGY_DIFF_J && split === undefined) return;
+  const sign = Math.sign(u.net);
+  let speedStart: number | undefined,
+    separated = false,
+    shift = false;
+  for (let i = at; i < end; i++) {
+    if ((y.speed[i] - x.speed[i]) * sign >= SPEED_DIFF_KMH) {
+      speedStart ??= i;
+      if (set.grid[i + 1] - set.grid[speedStart] >= POWER_SPEED_M)
+        separated = true;
+    } else speedStart = undefined;
+    if (x.gear[i] !== y.gear[i]) shift = true;
+  }
+  // Most mode changes overlap a shift or a speed difference the cars
+  // already carried out of the corner. Keep a material draw or depletion
+  // visible, but do not let an incidental switch take over the verdict.
+  if (
+    !ranDry &&
+    Math.abs(extra) < ENERGY_DIFF_J &&
+    (!separated || Math.abs(after) < TIP_FLOOR_S)
+  )
+    return;
+  const knownMode = split === at;
+  const boost =
+    knownMode &&
+    (x.ersMode[at] === 3 || y.ersMode[at] === 3) &&
+    a.context.formula === "F1 26";
+  const event = boost
+    ? "Boost timing differed"
+    : knownMode
+      ? "deployment modes differed"
+      : "battery draw diverged";
+  const wing = zones.some((z) =>
+    z.startM <= z.endM
+      ? z.startM < to && z.endM > d
+      : z.startM < to || z.endM > d,
+  );
+  const empty = ranDry
+    ? `Lap ${emptyA < emptyB ? "A" : "B"} ran dry ${fmtM(emptyA - emptyB)} sooner.`
+    : "";
+  const bothEmpty = [a, b].every((l) => l.ersJ.at(-1)! <= BATTERY_EMPTY_J);
+  const recovery = da.rise - db.rise;
+  const detail = [
+    `${voice.subject} ${lostOrGained(before)} ${fmtS(before)} before ${event} and ${lostOrGained(after)} ${fmtS(after)} after.`,
+    empty,
+    Math.abs(extra) >= ENERGY_DIFF_J
+      ? `${voice.subject} drew ${fmtBattery(extra, voice)} ${extra < 0 ? "less" : "more"} battery after that point.`
+      : "",
+    Math.abs(recovery) >= ENERGY_DIFF_J
+      ? `${voice.subject} recovered ${fmtBattery(recovery, voice)} ${recovery < 0 ? "less" : "more"} battery.`
+      : "",
+    wing ? "A wing zone overlaps this run. Wing position is unknown." : "",
+    bothEmpty ? "Both laps finished empty." : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const matched =
+    Math.abs(x.speed[at] - y.speed[at]) <= SPEED_DIFF_KMH &&
+    Math.abs(a.ersJ[0] - b.ersJ[0]) <= ENERGY_MATCH_J;
+  const supports =
+    x.ersMode[at] < y.ersMode[at] &&
+    matched &&
+    separated &&
+    !wing &&
+    !shift &&
+    a.recorded?.gear &&
+    b.recorded?.gear &&
+    modes &&
+    after >= TIP_FLOOR_S &&
+    u.net > 0 &&
+    (extra <= -ENERGY_DIFF_J || emptyB - emptyA >= RAN_DRY_DIFF_M);
   return {
     category: "Battery",
-    advice:
-      arrivedDiff > ARRIVAL_ENERGY_DIFF_J
-        ? `Keep saving battery for ${where}`
+    summary: factLine([
+      `${fmtS(before)} ${lostOrGained(before)} before ${boost ? "Boost" : "deployment"} differed`,
+      `${fmtS(after)} ${lostOrGained(after)} after`,
+    ]),
+    detail,
+    costJ: Math.max(0, -extra),
+    trial:
+      supports && knownMode
+        ? `Try matching lap B’s ${boost ? "Boost" : "deployment"} timing`
         : undefined,
-    describe,
-    summary,
-    evidence:
-      arrivedDiff > ARRIVAL_ENERGY_DIFF_J
-        ? `${arrived}, ${how} and ${speed}${cost}.${cite}`
-        : `${arrived}, ${how} and ${speed}${cost}; that energy was not there for later in the lap.`,
-    energy,
   };
 }
 
-/**
- * Full-throttle stretch: a straight, the lead stretch, or a corner's run to
- * the next unit. First match wins:
- * 1. Lead stretch with a race's lap 1 involved: the launch, not comparable.
- * 2. Battery, by `explainBattery`.
- * 3. After a corner, a slower or faster exit speed, named by what changed the
- *    exit: the throttle point, then the slowest-point speed, else the listed
- *    differences. Adds a caveat when the speed lead is still there late on.
- * 4. A loss with more of the stretch off full throttle: stay flat.
- * 5. A straight entered slower or faster: inherited from the unit before.
- * 6. Entry speed, battery use or throttle differ: listed, never divided up.
- * 7. Nothing differs: car, setup or tow, so no driving advice.
- */
-function explainRun(facts: UnitFacts, voice: Voice): Explanation {
-  const { unit, a, b, eA, eB } = facts;
-  const lost = unit.net > 0;
-  const sign = lost ? 1 : -1;
-  if (unit.kind === "lead" && facts.standingStart) {
-    return {
-      category: "Straight",
-      describe: `${capitalize(lostOrGained(unit.net))} ${fmtS(unit.net)} on ${unit.name}`,
-      summary: "Includes the launch from the grid",
-      evidence:
-        "This stretch includes the launch from the grid, and grid slots differ, so it is not a like-for-like comparison.",
-    };
-  }
-  const battery = explainBattery(facts, voice);
-  if (battery) return battery;
-
-  const where = unit.name;
-  const back = otherPhases(unit, "run");
-  const verb = lostOrGained(unit.net);
-  const exitDelta =
-    valueAt(a.d, a.speed, unit.flatD) - valueAt(b.d, b.speed, unit.flatD);
-  if (unit.kind === "corner" && sign * exitDelta <= -SPEED_DIFF_KMH) {
-    // A left the corner slower (loss) or faster (gain) and it compounded
-    // down the straight; name the input that changed the exit.
-    const onto = `${voice.mid} ${voice.was} ${fmtKmh(exitDelta)} ${exitDelta < 0 ? "slower" : "faster"} onto the straight`;
-    const ontoFact = `${fmtKmh(exitDelta)} ${exitDelta < 0 ? "slower" : "faster"} onto the straight`;
-    const cost = `${fmtS(unit.phases.run)} ${lostOrGained(unit.phases.run)} by the next corner${back}`;
-    // An exit-speed lead fades down a straight. If it is still there late on,
-    // the corner is not the whole story and the tip must say so.
-    const late = lost
-      ? lateSpeedSurplus(b, a, unit.flatD, unit.to)
-      : lateSpeedSurplus(a, b, unit.flatD, unit.to);
-    const straightLine =
-      late && late.surplus >= SPEED_DIFF_KMH
-        ? ` ${voice.subject} ${voice.was} still ${fmtKmh(late.delta)} ${lost ? "slower" : "faster"} late on the straight, more than exit speed explains, so part of this is battery, car or tow.`
-        : "";
-    const spend = `${straightLine}${
-      Math.abs(facts.extraSpendJ) >= ENERGY_DIFF_J
-        ? ` ${voice.subject} used ${fmtBattery(facts.extraSpendJ, voice)} ${facts.extraSpendJ > 0 ? "more" : "less"} battery through here.`
-        : ""
-    }`;
-    const throttleDelta =
-      eA.fullThrottleD !== null && eB.fullThrottleD !== null
-        ? eA.fullThrottleD - eB.fullThrottleD
-        : null;
+function resetAfter(a: PreparedLap, b: PreparedLap, u: CornerUnit, gap: GapAt) {
+  const baseline = gap(u.from);
+  let matched: number | undefined,
+    diverged = false;
+  for (let d = u.apexD; d < u.to; d += GRID_STEP_M) {
     if (
-      throttleDelta !== null &&
-      sign * throttleDelta >= THROTTLE_POINT_DIFF_M
+      Math.abs(gap(d) - baseline) > RESET_GAP_S ||
+      Math.abs(speedAt(a, d) - speedAt(b, d)) > RESET_KMH
     ) {
-      return {
-        category: "Exit",
-        advice: lost
-          ? `Get on the throttle sooner out of ${where}`
-          : `Keep the early throttle out of ${where}`,
-        describe: `${capitalize(verb)} ${fmtS(unit.net)} out of ${where}`,
-        summary: factLine([
-          `throttle ${fmtM(throttleDelta)} ${throttleDelta > 0 ? "later" : "sooner"}`,
-          ontoFact,
-        ]),
-        evidence: `Full throttle came ${fmtM(throttleDelta)} ${throttleDelta > 0 ? "later" : "sooner"} and ${onto}: ${cost}.${spend}`,
-      };
+      matched = undefined;
+      diverged = true;
+    } else if (diverged) {
+      matched ??= d;
+      if (d - matched >= RESET_M) return true;
     }
-    const minDelta = eA.minSpeed - eB.minSpeed;
-    if (sign * minDelta <= -SPEED_DIFF_KMH) {
-      return {
-        category: "Mid-corner",
-        advice: lost
-          ? `Carry more speed through ${where}`
-          : `Keep the corner speed through ${where}`,
-        describe: `${capitalize(verb)} ${fmtS(unit.net)} out of ${where}`,
-        summary: factLine([
-          `slowest point ${fmtKmh(minDelta)} ${minDelta < 0 ? "lower" : "higher"}`,
-          ontoFact,
-        ]),
-        evidence: `${voice.possessive} slowest point was ${fmtKmh(minDelta)} ${minDelta < 0 ? "lower" : "higher"} (${Math.round(eA.minSpeed)} vs ${Math.round(eB.minSpeed)} km/h) and ${onto}: ${cost}.${spend}`,
-      };
-    }
-    return {
-      category: "Exit",
-      describe: `${capitalize(verb)} ${fmtS(unit.net)} out of ${where}`,
-      summary: factLine([ontoFact, ...inputFacts(facts)]),
-      evidence: `${capitalize(onto)}: ${cost}. ${inputDifferences(facts, voice)}${spend}`,
-    };
   }
-
-  const flatA = flatShare(a, unit.flatD, unit.to);
-  const flatB = flatShare(b, unit.flatD, unit.to);
-  if (lost && flatB - flatA >= FLAT_SHARE_DIFF) {
-    return {
-      category: "Straight",
-      advice: `Stay flat along ${stretchName(unit)}`,
-      describe: `Lost ${fmtS(unit.net)} along ${stretchName(unit)}`,
-      summary: `${fmtM((flatB - flatA) * (unit.to - unit.flatD))} more off full throttle`,
-      evidence: `${voice.subject} ${voice.was} off full throttle for ${fmtM((flatB - flatA) * (unit.to - unit.flatD))} more: ${fmtS(unit.phases.run)} lost${back}.`,
-    };
-  }
-  // "Car, setup or tow" only once entry speed, throttle and battery use are
-  // checked to match; otherwise say what differed without dividing it up.
-  const usedDiff =
-    storeAt(a, unit.flatD) -
-    storeAt(a, unit.to) -
-    (storeAt(b, unit.flatD) - storeAt(b, unit.to));
-  if (unit.kind !== "corner" && sign * exitDelta <= -SPEED_DIFF_KMH) {
-    return {
-      category: "Straight",
-      describe: `${capitalize(verb)} ${fmtS(unit.net)} along ${stretchName(unit)}`,
-      summary:
-        unit.kind === "lead"
-          ? `Crossed the line ${fmtKmh(exitDelta)} ${exitDelta < 0 ? "slower" : "faster"}`
-          : `Entered ${fmtKmh(exitDelta)} ${exitDelta < 0 ? "slower" : "faster"}`,
-      evidence: `${capitalize(voice.mid)} entered it ${fmtKmh(exitDelta)} ${exitDelta < 0 ? "slower" : "faster"}${
-        facts.previousName
-          ? `, carried over from ${facts.previousName}`
-          : unit.kind === "lead"
-            ? ", carried across the line from the previous lap"
-            : ""
-      }, and the gap grew at full throttle.`,
-    };
-  }
-  const differences: string[] = [];
-  const differenceFacts: string[] = [];
-  if (Math.abs(exitDelta) > SPEED_DIFF_KMH) {
-    const fact = `entered it ${fmtKmh(exitDelta)} ${exitDelta < 0 ? "slower" : "faster"}`;
-    differences.push(`${voice.mid} ${fact}`);
-    differenceFacts.push(fact.replace("entered it", "entered"));
-  }
-  if (Math.abs(usedDiff) >= ENERGY_DIFF_J) {
-    const fact = `deployed ${fmtBattery(usedDiff, voice)} ${usedDiff > 0 ? "more" : "less"} battery`;
-    differences.push(`${voice.mid} ${fact}`);
-    differenceFacts.push(fact);
-  }
-  if (Math.abs(flatA - flatB) >= FLAT_SHARE_DIFF) {
-    const offThrottle = `${fmtM((flatA - flatB) * (unit.to - unit.flatD))} ${flatA < flatB ? "more" : "less"} off full throttle`;
-    differences.push(`${voice.mid} spent ${offThrottle}`);
-    differenceFacts.push(offThrottle);
-  }
-  // On a corner unit these rules judge the straight only; `back` itemises the
-  // corner's own time so it is never put down to the car.
-  const runS = unit.phases.run;
-  if (differences.length > 0) {
-    const listed =
-      differences.length === 1
-        ? differences[0]
-        : `${differences.slice(0, -1).join(", ")} and ${differences[differences.length - 1]}`;
-    return {
-      category: "Straight",
-      describe: `${capitalize(verb)} ${fmtS(unit.net)} along ${stretchName(unit)}`,
-      summary: factLine(differenceFacts),
-      evidence: `${capitalize(listed)}; the recording cannot say how much of the ${fmtS(runS)} each accounts for${back}.`,
-    };
-  }
-  const notDriving =
-    a.context.team && a.context.team === b.context.team
-      ? "setup, tow or wind"
-      : "car, setup or tow";
-  const cornerS = unit.phases.in + unit.phases.out;
-  if (Math.abs(cornerS) >= PHASE_EXTRA_MENTION_S) {
-    return {
-      category: "Straight",
-      describe: `${capitalize(verb)} ${fmtS(unit.net)} along ${stretchName(unit)}`,
-      summary: factLine([
-        `${fmtS(runS)} on the straight: ${notDriving}`,
-        `${fmtS(cornerS)} ${lostOrGained(cornerS)} in the corner`,
-      ]),
-      evidence: `Same entry speed, throttle and battery use down the straight, so its ${fmtS(runS)} is ${notDriving}${back}.`,
-    };
-  }
-  return {
-    category: "Straight",
-    describe: `${capitalize(verb)} ${fmtS(unit.net)} along ${stretchName(unit)} at full throttle`,
-    summary: `Same inputs, so ${notDriving}`,
-    evidence: `Same entry speed, throttle and battery use, so this is ${notDriving}; there is no driving fix here.`,
-  };
+  return false;
 }
 
-/**
- * Way in, from the lift to the slowest point. First match wins:
- * 1. Lifted or braked earlier (later) and slower (faster) all the way in:
- *    the braking point.
- * 2. One lap never came off the throttle: flat against a lift.
- * 3. Fast corner, both back on full throttle before the slowest point but at
- *    different places: the throttle pick-up.
- * 4. Slowest point lower or higher: corner speed.
- * 5. A loss with a much higher peak brake: over-braking.
- * 6. Otherwise the differences are listed, arrival speed included, and no
- *    cause is claimed.
- */
-function explainEntry(facts: UnitFacts, voice: Voice): Explanation {
-  const { unit, a, b, eA, eB } = facts;
-  const lost = unit.net > 0;
-  const sign = lost ? 1 : -1;
-  const where = unit.name;
-  const back = otherPhases(unit, "in");
-  const verb = lostOrGained(unit.net);
-  const liftDelta =
-    eA.liftD !== null && eB.liftD !== null ? eA.liftD - eB.liftD : null;
-  const brakeDelta =
+function verdict(
+  a: PreparedLap,
+  b: PreparedLap,
+  u: CornerUnit,
+  eA: UnitLapEvidence,
+  eB: UnitLapEvidence,
+  gap: GapAt,
+  set: LapSeriesSet,
+  zones: readonly TrackMapZone[],
+  voice: Voice,
+  finish: string,
+): Verdict {
+  const energy = energyEvent(a, b, u, gap, set, zones, voice);
+  const min = eA.minSpeed - eB.minSpeed;
+  const arrival = speedAt(a, u.from) - speedAt(b, u.from);
+  const exit = speedAt(a, u.flatD) - speedAt(b, u.flatD);
+  const brake =
     eA.brakeD !== null && eB.brakeD !== null ? eA.brakeD - eB.brakeD : null;
-  const earlierBy =
-    liftDelta !== null &&
-    (brakeDelta === null || Math.abs(liftDelta) >= Math.abs(brakeDelta))
-      ? { what: "came off the throttle", by: liftDelta }
-      : brakeDelta !== null
-        ? { what: "braked", by: brakeDelta }
-        : null;
-  const swing = lost
-    ? maxSpeedDeficit(a, b, unit.from, unit.apexD)
-    : maxSpeedDeficit(b, a, unit.from, unit.apexD);
-  const inCost = `${fmtS(unit.phases.in)} ${lostOrGained(unit.phases.in)}`;
-
-  // Braked or lifted earlier and slower all the way in (or the mirror image).
-  if (
-    earlierBy &&
-    sign * earlierBy.by <= -BRAKE_POINT_DIFF_M &&
-    swing >= BRAKING_SPEED_DIFF_KMH
-  ) {
-    return {
-      category: "Braking",
-      advice: lost
-        ? `Brake later into ${where}`
-        : `Keep the late braking into ${where}`,
-      describe: `${capitalize(verb)} ${fmtS(unit.net)} braking into ${where}`,
-      summary: factLine([
-        `${earlierBy.what === "braked" ? "braked" : "lifted"} ${fmtM(earlierBy.by)} ${earlierBy.by < 0 ? "earlier" : "later"}`,
-        `up to ${fmtKmh(swing)} ${lost ? "slower" : "faster"} on the way in`,
-      ]),
-      evidence: `${voice.subject} ${earlierBy.what} ${fmtM(earlierBy.by)} ${earlierBy.by < 0 ? "earlier" : "later"} and ${voice.was} up to ${fmtKmh(swing)} ${lost ? "slower" : "faster"} on the way in: ${inCost}${back}.`,
-    };
-  }
-  // One lap lifted where the other never came off the throttle.
-  const [lifter, flat] = lost ? [eA, eB] : [eB, eA];
-  if (flat.stayedFlat && !lifter.stayedFlat && swing >= SPEED_DIFF_KMH) {
-    return {
-      category: "Mid-corner",
-      advice: lost
-        ? `Stay flat through ${where}`
-        : `Keep it flat through ${where}`,
-      describe: `${capitalize(verb)} ${fmtS(unit.net)} through ${where}`,
-      summary: factLine([
-        lost
-          ? "lifted where lap B stayed flat"
-          : "stayed flat where lap B lifted",
-        `up to ${fmtKmh(swing)} ${lost ? "slower" : "faster"}`,
-      ]),
-      evidence: `${voice.subject} ${lost ? "lifted where lap B stayed flat" : "stayed flat where lap B lifted"} and ${voice.was} up to ${fmtKmh(swing)} ${lost ? "slower" : "faster"}: ${inCost} by the slowest point${back}.`,
-    };
-  }
-  // In a fast corner the throttle is back before the slowest point, so a late
-  // pick-up costs on the way in, not on the way out.
-  const pickUpA = eA.fullThrottleD;
-  const pickUpB = eB.fullThrottleD;
-  if (
-    pickUpA !== null &&
-    pickUpB !== null &&
-    Math.max(pickUpA, pickUpB) <= unit.apexD &&
-    sign * (pickUpA - pickUpB) >= THROTTLE_POINT_DIFF_M
-  ) {
-    return {
-      category: "Exit",
-      advice: lost
-        ? `Get back on the throttle sooner through ${where}`
-        : `Keep the early throttle through ${where}`,
-      describe: `${capitalize(verb)} ${fmtS(unit.net)} through ${where}`,
-      summary: factLine([
-        `throttle ${fmtM(pickUpA - pickUpB)} ${pickUpA > pickUpB ? "later" : "sooner"}`,
-        `up to ${fmtKmh(swing)} ${lost ? "slower" : "faster"}`,
-      ]),
-      evidence: `Full throttle came ${fmtM(pickUpA - pickUpB)} ${pickUpA > pickUpB ? "later" : "sooner"} and ${voice.mid} ${voice.was} up to ${fmtKmh(swing)} ${lost ? "slower" : "faster"}: ${inCost} by the slowest point${back}.`,
-    };
-  }
-  const minDelta = eA.minSpeed - eB.minSpeed;
-  if (sign * minDelta <= -SPEED_DIFF_KMH) {
-    return {
-      category: "Mid-corner",
-      advice: lost
-        ? `Carry more speed to the slowest point of ${where}`
-        : `Keep the corner speed through ${where}`,
-      describe: `${capitalize(verb)} ${fmtS(unit.net)} into ${where}`,
-      summary: `Slowest point ${fmtKmh(minDelta)} ${minDelta < 0 ? "lower" : "higher"} · ${Math.round(eA.minSpeed)} vs ${Math.round(eB.minSpeed)} km/h`,
-      evidence: `${voice.possessive} slowest point was ${fmtKmh(minDelta)} ${minDelta < 0 ? "lower" : "higher"} (${Math.round(eA.minSpeed)} vs ${Math.round(eB.minSpeed)} km/h): ${inCost} on the way in${back}.`,
-    };
-  }
-  if (lost && eA.peakBrake - eB.peakBrake >= PEAK_BRAKE_DIFF_PCT) {
-    return {
-      category: "Braking",
-      advice: `Brake less hard into ${where}`,
-      describe: `Lost ${fmtS(unit.net)} braking into ${where}`,
-      summary: `Peak brake ${Math.round(eA.peakBrake)}% vs ${Math.round(eB.peakBrake)}%`,
-      evidence: `${voice.possessive} peak brake was ${Math.round(eA.peakBrake)}% against ${Math.round(eB.peakBrake)}%: ${inCost} on the way in${back}.`,
-    };
-  }
-  // Arriving faster or slower is inherited from the stretch before: it moves
-  // time through the braking zone without the driver doing anything here.
-  const arrival =
-    valueAt(a.d, a.speed, unit.from) - valueAt(b.d, b.speed, unit.from);
-  return {
-    category: "Braking",
-    describe: `${capitalize(verb)} ${fmtS(unit.net)} on the way into ${where}`,
-    summary: factLine(inputFacts(facts, arrival)) || NO_SINGLE_INPUT,
-    evidence: `${inCost} on the way in${back}. ${inputDifferences(facts, voice, arrival)}`,
-  };
-}
-
-/**
- * Way out, from the slowest point to where both laps are flat. First match
- * wins:
- * 1. A loss after braking later, with the slowest point later or lower:
- *    braked too late.
- * 2. Full throttle later or sooner. With more speed carried to the slowest
- *    point as well, the corner was overdriven (slow a little more);
- *    otherwise it is the throttle point itself.
- * 3. Slowest point lower or higher: corner speed.
- * 4. Otherwise the differences are listed and no cause is claimed.
- */
-function explainExit(facts: UnitFacts, voice: Voice): Explanation {
-  const { unit, eA, eB } = facts;
-  const lost = unit.net > 0;
-  const sign = lost ? 1 : -1;
-  const where = unit.name;
-  const back = otherPhases(unit, "out");
-  const verb = lostOrGained(unit.net);
-  const brakeDelta =
-    eA.brakeD !== null && eB.brakeD !== null ? eA.brakeD - eB.brakeD : null;
-  const throttleDelta =
+  const full =
     eA.fullThrottleD !== null && eB.fullThrottleD !== null
       ? eA.fullThrottleD - eB.fullThrottleD
       : null;
-  const minDelta = eA.minSpeed - eB.minSpeed;
-  const apexShift = eA.minSpeedD - eB.minSpeedD;
-  const outCost = `${fmtS(unit.phases.out)} ${lostOrGained(unit.phases.out)} on the way out`;
-
-  // Braked too late: gained going in, but the slowest point came later or
-  // lower and the exit cost more than the entry won.
+  const braking = brake !== null && Math.abs(brake) >= BRAKE_POINT_DIFF_M;
+  const brakeFact = braking
+    ? `braked ${fmtM(brake)} ${brake < 0 ? "earlier" : "later"}`
+    : "";
+  const facts = factLine([
+    Math.abs(arrival) >= SPEED_DIFF_KMH &&
+      `arrived ${fmtKmh(arrival)} ${arrival < 0 ? "slower" : "faster"}`,
+    brakeFact,
+    Math.abs(min) >= SPEED_DIFF_KMH &&
+      `minimum ${fmtKmh(min)} ${min < 0 ? "lower" : "higher"}`,
+    full !== null &&
+      Math.abs(full) >= THROTTLE_POINT_DIFF_M &&
+      `full throttle ${fmtM(full)} ${full > 0 ? "later" : "sooner"}`,
+  ]);
+  const run =
+    Math.abs(u.phases.run) >
+    Math.max(Math.abs(u.phases.in), Math.abs(u.phases.out));
+  const dominant = PHASE_ORDER.reduce((best, p) =>
+    Math.abs(u.phases[p]) > Math.abs(u.phases[best]) ? p : best,
+  );
+  const fallback: Verdict = {
+    category: run ? "Straight" : braking ? "Braking" : "Mid-corner",
+    summary:
+      facts ||
+      `${fmtS(u.phases[dominant])} ${lostOrGained(u.phases[dominant])} ${PHASE_WORDS[dominant]}`,
+    detail:
+      run && !energy && (!a.ersRecorded.store || !b.ersRecorded.store)
+        ? "Battery data is incomplete."
+        : undefined,
+  };
   if (
-    lost &&
-    unit.phases.in < -PHASE_OFFSET_MENTION_S &&
-    brakeDelta !== null &&
-    brakeDelta >= BRAKE_POINT_DIFF_M &&
-    (apexShift >= BRAKE_POINT_DIFF_M || minDelta <= -OVERSHOOT_SPEED_DIFF_KMH)
-  ) {
+    !a.recorded?.inputs ||
+    !b.recorded?.inputs ||
+    a.context.restricted ||
+    b.context.restricted
+  )
     return {
-      category: "Braking",
-      advice: `Brake a touch earlier into ${where}`,
-      describe: `Lost ${fmtS(unit.net)} through ${where} after braking later`,
-      summary: factLine([
-        `braked ${fmtM(brakeDelta)} later`,
-        `slowest point ${fmtM(apexShift)} ${apexShift >= 0 ? "later" : "sooner"}`,
-      ]),
-      evidence: `${voice.subject} braked ${fmtM(brakeDelta)} later and gained ${fmtS(unit.phases.in)} going in, but the slowest point came ${fmtM(apexShift)} ${apexShift >= 0 ? "later" : "sooner"} and the exit cost ${fmtS(unit.phases.out + unit.phases.run)}.`,
+      category: fallback.category,
+      summary: "Incomplete pedal or speed data",
     };
-  }
-  if (throttleDelta !== null && sign * throttleDelta >= THROTTLE_POINT_DIFF_M) {
-    if (sign * minDelta >= SPEED_DIFF_KMH) {
+  if (u.kind !== "corner") {
+    if (
+      u.kind === "lead" &&
+      [a, b].some((l) => isStandingStart(l.context, l.context.sessionType))
+    ) {
       return {
-        category: "Mid-corner",
-        // For a gain this branch means A carried less speed and got on the
-        // throttle sooner: the throttle is what to keep.
-        advice: lost
-          ? `Slow a little more for ${where}`
-          : `Keep the early throttle out of ${where}`,
-        describe: `${capitalize(verb)} ${fmtS(unit.net)} through ${where}`,
-        summary: factLine([
-          `${fmtKmh(minDelta)} ${minDelta > 0 ? "more" : "less"} at the slowest point`,
-          `throttle ${fmtM(throttleDelta)} ${throttleDelta > 0 ? "later" : "sooner"}`,
-        ]),
-        evidence: `${voice.subject} carried ${fmtKmh(minDelta)} ${minDelta > 0 ? "more" : "less"} to the slowest point (${Math.round(eA.minSpeed)} vs ${Math.round(eB.minSpeed)} km/h) but full throttle came ${fmtM(throttleDelta)} ${throttleDelta > 0 ? "later" : "sooner"}: ${outCost}${back}.`,
+        category: "Straight",
+        summary: "Standing start and run to the first brake",
       };
     }
-    return {
-      category: "Exit",
-      advice: lost
-        ? `Get on the throttle sooner out of ${where}`
-        : `Keep the early throttle out of ${where}`,
-      describe: `${capitalize(verb)} ${fmtS(unit.net)} out of ${where}`,
-      summary: `Throttle ${fmtM(throttleDelta)} ${throttleDelta > 0 ? "later" : "sooner"}`,
-      evidence: `Full throttle came ${fmtM(throttleDelta)} ${throttleDelta > 0 ? "later" : "sooner"}: ${outCost}${back}.`,
-    };
+    return energy ?? fallback;
   }
-  if (sign * minDelta <= -SPEED_DIFF_KMH) {
+  const approach = Math.abs(arrival) <= SPEED_DIFF_KMH;
+  const sign = Math.sign(u.net);
+  const [loser, winner] = sign > 0 ? [a, b] : [b, a];
+  const [slow, fast] = sign > 0 ? [eA, eB] : [eB, eA];
+  const p = pedalEvidence(loser, u, slow),
+    q = pedalEvidence(winner, u, fast);
+  const pickup =
+    p.pickup !== null && q.pickup !== null ? p.pickup - q.pickup : 0;
+  const path = pathEvidence(loser, winner, u),
+    reference = pathEvidence(winner, loser, u);
+  const changedLine = path && path.offset >= LINE_DIFF_M;
+  const rotation =
+    path?.progress !== undefined && reference?.progress !== undefined
+      ? path.progress - reference.progress
+      : undefined;
+  const unwind =
+    p.unwind !== undefined && q.unwind !== undefined ? p.unwind - q.unwind : 0;
+  const delayed = (rotation ?? unwind) >= THROTTLE_POINT_DIFF_M;
+  const powerReversal =
+    energy && sign * (gap(u.flatD) - gap(u.from)) <= -TIP_FLOOR_S;
+  const cancelled = resetAfter(a, b, u, gap);
+  const sameMark = brake !== null && Math.abs(brake) < BRAKE_POINT_DIFF_M;
+  const exitLoss = -sign * exit >= SPEED_DIFF_KMH;
+  const minLoss = -sign * min >= SPEED_DIFF_KMH;
+  const delayedPickup =
+    pickup >= THROTTLE_POINT_DIFF_M ||
+    (full ?? 0) * sign >= THROTTLE_POINT_DIFF_M;
+  if (changedLine)
+    fallback.detail = `The recorded lines were up to ${path.offset.toFixed(1)} m apart through the corner.`;
+  if (!approach || powerReversal) return energy ?? fallback;
+
+  // Orient the entire test to the later braker, before looking at which
+  // phase was biggest. A lost exit can dominate hundreds of metres later.
+  if (braking && !cancelled) {
+    const direction = Math.sign(brake);
+    const laterLost = direction === sign;
+    const compromised =
+      slow.minSpeedD - fast.minSpeedD >= BRAKE_POINT_DIFF_M || minLoss;
+    const penalty =
+      pickup * (laterLost ? 1 : -1) >= THROTTLE_POINT_DIFF_M ||
+      direction * min <= -SPEED_DIFF_KMH ||
+      direction * exit <= -SPEED_DIFF_KMH ||
+      (full ?? 0) * direction >= THROTTLE_POINT_DIFF_M ||
+      (rotation ?? unwind) * (laterLost ? 1 : -1) >= THROTTLE_POINT_DIFF_M;
+    const independentLift =
+      eA.liftD !== null &&
+      eB.liftD !== null &&
+      Math.abs(eA.liftD - eB.liftD) >= BRAKE_POINT_DIFF_M &&
+      [eA, eB].some(
+        (e) =>
+          e.liftD !== null &&
+          e.brakeD !== null &&
+          e.brakeD - e.liftD >= BRAKE_POINT_DIFF_M,
+      );
+    const approachD = Math.max(0, u.from - RESET_M);
+    const powerBefore =
+      a.ersRecorded.mode &&
+      b.ersRecorded.mode &&
+      a.ersMode[lowerBound(a.d, approachD)] !==
+        b.ersMode[lowerBound(b.d, approachD)];
+    const wonEntry = -direction * u.phases.in >= TIP_FLOOR_S;
+    const overran =
+      (compromised && (delayedPickup || exitLoss)) ||
+      (sign * min >= SPEED_DIFF_KMH && delayed && delayedPickup);
+    const supported =
+      wonEntry &&
+      !powerBefore &&
+      !independentLift &&
+      !changedLine &&
+      (laterLost ? overran : !penalty);
+    if (!changedLine && (supported || !energy))
+      return {
+        category: "Braking",
+        summary: facts,
+        detail: `${voice.subject} ${brakeFact}.`,
+        move: supported
+          ? laterLost
+            ? "braking earlier"
+            : "braking later"
+          : undefined,
+      };
+  }
+
+  const g = throughMinimum(a, eA),
+    h = throughMinimum(b, eB);
+  if (
+    sameMark &&
+    g &&
+    h &&
+    Math.abs(g.first - h.first) === 1 &&
+    (g.held || h.held)
+  ) {
+    const label = (gear: typeof g) =>
+      gear.held
+        ? gearName(gear.held)
+        : `${gearName(gear.first)} to ${gearName(gear.last)}`;
+    const speedD = u.apexD + EXIT_SAMPLE_M;
+    if (speedD >= u.to) return energy ?? fallback;
+    const advantage = (speedAt(b, speedD) - speedAt(a, speedD)) * sign;
+    const flare = revFlare(loser, u);
+    const higher = g.first > h.first ? g : h,
+      lower = g.first > h.first ? h : g;
+    const matchedPower =
+      a.ersRecorded.store &&
+      b.ersRecorded.store &&
+      Math.abs(
+        storeMovements(a, u.from, speedD).draw -
+          storeMovements(b, u.from, speedD).draw,
+      ) < ENERGY_DIFF_J;
+    const stronger =
+      advantage >= SPEED_DIFF_KMH && !changedLine && matchedPower;
+    // A faster exit that briefly drew level later is a controlled trial
+    // only. Never count that reversal as proof that the shift won time.
+    const holdsHigher = higher.held && lower.last === higher.held;
+    const winnerHigher = (h.first - g.first) * sign > 0;
+    const sameBoost =
+      a.ersRecorded.mode &&
+      b.ersRecorded.mode &&
+      a.context.formula === "F1 26" &&
+      set.laps.some((l) =>
+        l.channels.ersMode
+          .subarray(lowerBound(set.grid, u.apexD), lowerBound(set.grid, u.to))
+          .includes(3),
+      );
+    const timing = sameBoost ? " with the same Boost timing" : "";
+    const taller =
+      !cancelled &&
+      stronger &&
+      winnerHigher &&
+      higher.held &&
+      (holdsHigher || flare || p.correction)
+        ? `holding ${gearName(higher.held)}${timing}`
+        : undefined;
+    // A lower gear is a candidate for a repeat win only. Never suggest
+    // shifting down from a single pair or across a throttle mismatch.
+    const lowerWin =
+      stronger &&
+      !cancelled &&
+      !winnerHigher &&
+      lower.held &&
+      higher.held &&
+      Math.abs(pickup) < THROTTLE_POINT_DIFF_M &&
+      full !== null &&
+      Math.abs(full) < THROTTLE_POINT_DIFF_M;
+    const move =
+      taller ??
+      (lowerWin && sign < 0
+        ? `holding ${gearName(lower.first)}${timing}`
+        : undefined);
+    const trial =
+      stronger &&
+      !winnerHigher &&
+      holdsHigher &&
+      sign < 0 &&
+      min <= -SPEED_DIFF_KMH
+        ? `Try holding ${gearName(higher.first)}${timing}`
+        : undefined;
     return {
       category: "Mid-corner",
-      advice: lost
-        ? `Carry more speed through ${where}`
-        : `Keep the corner speed through ${where}`,
-      describe: `${capitalize(verb)} ${fmtS(unit.net)} through ${where}`,
-      summary: `Slowest point ${fmtKmh(minDelta)} ${minDelta < 0 ? "lower" : "higher"} · ${Math.round(eA.minSpeed)} vs ${Math.round(eB.minSpeed)} km/h`,
-      evidence: `${voice.possessive} slowest point was ${fmtKmh(minDelta)} ${minDelta < 0 ? "lower" : "higher"} (${Math.round(eA.minSpeed)} vs ${Math.round(eB.minSpeed)} km/h): ${outCost}${back}.`,
+      summary: factLine([
+        `${label(g)} vs ${label(h)}`,
+        `${Math.round(eA.minSpeed)} vs ${Math.round(eB.minSpeed)} km/h`,
+      ]),
+      detail: [
+        g.rpm && h.rpm ? `At the minimum, ${g.rpm} vs ${h.rpm} rpm.` : "",
+        advantage >= SPEED_DIFF_KMH
+          ? `The ${winnerHigher ? "higher" : "lower"} gear lap was ${fmtKmh(advantage)} faster ${EXIT_SAMPLE_M} m later and gained ${fmtS(u.net)} by ${finish}.`
+          : "",
+        flare ? "Revs rose unusually fast for the speed in that gear." : "",
+        cancelled ? "The gap briefly returned to level." : "",
+        fallback.detail,
+      ]
+        .filter(Boolean)
+        .join(" "),
+      move,
+      trial,
     };
   }
-  return {
-    category: "Exit",
-    describe: `${capitalize(verb)} ${fmtS(unit.net)} out of ${where}`,
-    summary: factLine(inputFacts(facts)) || NO_SINGLE_INPUT,
-    evidence: `${capitalize(outCost)}${back}. ${inputDifferences(facts, voice)}`,
-  };
-}
 
-/**
- * Explains one unit. Straights and the lead stretch go to `explainRun`; a
- * corner goes to the phase that moved furthest in the direction of its net
- * change, and its other phases are itemised in the evidence.
- *
- * Each `explain*` function is an ordered list of rules where the first match
- * wins, so the order is the policy: a cause the recording can check directly
- * (braking point, throttle point) comes before a symptom (slowest-point
- * speed), and the last rule lists what differed without claiming a cause.
- * To add a cause, add a rule at the right place in the order, give it a
- * regression test on a synthetic lap, and check the census does not move
- * tips it should not.
- */
-function explainUnit(facts: UnitFacts, voice: Voice): Explanation {
-  const { unit } = facts;
-  if (unit.kind !== "corner") return explainRun(facts, voice);
-  const sign = unit.net > 0 ? 1 : -1;
-  const dominant = PHASE_ORDER.reduce((best, phase) =>
-    sign * unit.phases[phase] > sign * unit.phases[best] ? phase : best,
-  );
-  if (dominant === "in") return explainEntry(facts, voice);
-  if (dominant === "out") return explainExit(facts, voice);
-  return explainRun(facts, voice);
+  if (energy) {
+    // When the gap came mostly from the corner, keep the energy split
+    // as context. The timing of an unrelated mode switch isn't the cause.
+    if (!run && facts && Math.abs(u.phases.run) < TIP_FLOOR_S)
+      return { ...fallback, detail: energy.detail };
+    return energy;
+  }
+  if (changedLine || cancelled) return fallback;
+  const slowerLap = sign > 0 ? "Lap A" : "Lap B";
+  if (sameMark && (minLoss || exitLoss)) {
+    const harvest =
+      loser.ersRecorded.store &&
+      winner.ersRecorded.store &&
+      storeMovements(loser, u.from, u.flatD).rise -
+        storeMovements(winner, u.from, u.flatD).rise >=
+        ENERGY_DIFF_J;
+    if (harvest)
+      return {
+        category: "Battery",
+        summary: `${slowerLap} recovered more charge through the corner`,
+      };
+    if (
+      p.overlap - q.overlap >= TAIL_S &&
+      p.release - q.release >= BRAKE_POINT_DIFF_M
+    )
+      return {
+        category: "Braking",
+        summary: `${slowerLap} held the brake longer while turning`,
+        move: "easing off the brake sooner",
+      };
+    if (
+      p.taper !== undefined &&
+      p.taper < TAIL_S &&
+      q.taper !== undefined &&
+      q.taper >= TAIL_S &&
+      delayed
+    )
+      return {
+        category: "Braking",
+        summary: `${slowerLap} released the brake faster and turned later`,
+        move: "a gentler brake release",
+      };
+    if (
+      p.coast - q.coast >= COAST_S &&
+      loser.ersRecorded.store &&
+      winner.ersRecorded.store
+    )
+      return {
+        category: "Braking",
+        summary: `${slowerLap} coasted longer before pickup`,
+        move: "a shorter coast",
+      };
+  }
+  if (exitLoss && (delayedPickup || p.correction)) {
+    if (delayed)
+      return {
+        category: "Exit",
+        summary:
+          rotation === undefined
+            ? `${slowerLap} unwound the steering and picked up later`
+            : `${slowerLap} changed direction and picked up later`,
+        move: "unwinding earlier before adding power",
+      };
+    if (
+      p.correction ||
+      (Math.abs(pickup) < THROTTLE_POINT_DIFF_M &&
+        p.build !== undefined &&
+        q.build !== undefined &&
+        p.build - q.build >= BUILD_S)
+    )
+      return {
+        category: "Exit",
+        summary: p.correction
+          ? `${slowerLap} lifted again while correcting the steering`
+          : `${slowerLap} built throttle more slowly`,
+        move: "one progressive squeeze on exit",
+      };
+    return {
+      category: "Exit",
+      summary: facts || `${slowerLap} picked up the throttle later`,
+      move: "an earlier throttle pickup",
+    };
+  }
+  return fallback;
 }
 
 function compareContext(
@@ -2270,7 +2353,12 @@ function compareContext(
     });
   }
   // A store that was not recorded reads as zero, which is not "the same".
-  if (a.ersRecorded.store && b.ersRecorded.store) {
+  if (
+    a.ersRecorded.store &&
+    b.ersRecorded.store &&
+    a.ersJ.some((j) => j > 0) &&
+    b.ersJ.some((j) => j > 0)
+  ) {
     const startA = a.ersJ[0];
     const startB = b.ersJ[0];
     const endA = a.ersJ[a.ersJ.length - 1];
@@ -2283,7 +2371,7 @@ function compareContext(
     items.push({
       id: "battery",
       label: sameBattery
-        ? `Same battery (${fmtBattery(startA, voice)} → ${fmtBattery(endA, voice)})`
+        ? `Similar charge (${fmtBattery(startA, voice)} → ${fmtBattery(endA, voice)})`
         : Math.abs(usedDiff) > BATTERY_SAME_J
           ? `${voice.subject} used ${fmtBattery(usedDiff, voice)} ${usedDiff > 0 ? "more" : "less"} battery`
           : `${voice.subject} started with ${fmtBattery(startDiff, voice)} ${startDiff > 0 ? "more" : "less"} battery`,
@@ -2347,6 +2435,46 @@ function compareContext(
   return items;
 }
 
+function timingPair(a: PreparedLap, b: PreparedLap) {
+  const set = buildLapSeries([a, b]);
+  const gap = set.gaps[0];
+  const unitGap = gapSeries(
+    set.laps[0].time,
+    set.laps[1].time,
+    GRID_STEP_M,
+    UNIT_GAP_HALF_WINDOW_M,
+  );
+  const gapAt = (x: number) =>
+    x <= 0
+      ? 0
+      : x >= set.trackLengthM
+        ? gap.totalS
+        : valueAt(set.grid, unitGap, x);
+  return { set, gapAt };
+}
+
+function measureCorner<T extends DetectedUnit>(
+  unit: T,
+  eA: UnitLapEvidence,
+  eB: UnitLapEvidence,
+  gapAt: GapAt,
+) {
+  const flatD = Math.min(
+    unit.to,
+    Math.max(
+      unit.apexD,
+      eA.fullThrottleD ?? unit.apexD,
+      eB.fullThrottleD ?? unit.apexD,
+    ),
+  );
+  const phases = {
+    in: gapAt(unit.apexD) - gapAt(unit.from),
+    out: gapAt(flatD) - gapAt(unit.apexD),
+    run: gapAt(unit.to) - gapAt(flatD),
+  };
+  return { ...unit, flatD, phases, net: phases.in + phases.out + phases.run };
+}
+
 /**
  * Compare lap A with one comparison lap: units, tips in lap order, the
  * remainder below the floor, and how comparable the two laps are.
@@ -2358,17 +2486,11 @@ export function compareLaps(
     sectorStarts?: [number, number];
     /** Official turns of the layout, for naming; see `getTrackCorners()`. */
     corners?: readonly TrackCorner[];
+    loadedLaps?: readonly PreparedLap[];
+    wingZones?: readonly TrackMapZone[];
   } = {},
 ): LapComparison {
-  const set = buildLapSeries([a, b]);
-  const gap = set.gaps[0];
-  const unitGap = gapSeries(
-    set.laps[0].time,
-    set.laps[1].time,
-    GRID_STEP_M,
-    UNIT_GAP_HALF_WINDOW_M,
-  );
-  const gapAt = (x: number) => valueAt(set.grid, unitGap, x);
+  const { set, gapAt } = timingPair(a, b);
   const voice = voiceFor(a.context);
 
   const detected = detectCornerUnits(set, options.sectorStarts);
@@ -2387,20 +2509,7 @@ export function compareLaps(
       };
     }
     const { eA, eB } = evidence[i];
-    const flatD = Math.min(
-      unit.to,
-      Math.max(
-        unit.apexD,
-        eA.fullThrottleD ?? unit.apexD,
-        eB.fullThrottleD ?? unit.apexD,
-      ),
-    );
-    const phases = {
-      in: gapAt(unit.apexD) - gapAt(unit.from),
-      out: gapAt(flatD) - gapAt(unit.apexD),
-      run: gapAt(unit.to) - gapAt(flatD),
-    };
-    return { ...unit, flatD, phases, net: phases.in + phases.out + phases.run };
+    return measureCorner(unit, eA, eB, gapAt);
   });
   const { names, markers } = nameUnits(measured, options.corners ?? []);
   const units: CornerUnit[] = measured.map((unit, i) => ({
@@ -2409,130 +2518,206 @@ export function compareLaps(
     marker: markers[i],
   }));
 
-  // No spend is attributed when either lap's store was not recorded.
-  const bothStores = a.ersRecorded.store && b.ersRecorded.store;
-  const extraSpend = units.map((unit) =>
-    bothStores
-      ? storeAt(a, unit.from) -
-        storeAt(a, unit.to) -
-        (storeAt(b, unit.from) - storeAt(b, unit.to))
-      : 0,
+  const advice = eligible(a, b);
+  const identity = (lap: PreparedLap) =>
+    lap.context.attemptId ?? lap.context.key;
+  const loaded = new Map(
+    (options.loadedLaps ?? []).map((lap) => [identity(lap), lap]),
   );
-
-  const tips: LapTip[] = [];
-  const explained: { tip: LapTip; explanation: Explanation }[] = [];
-  let remainderS = 0;
-  let remainderCount = 0;
-  units.forEach((unit, i) => {
-    // Under the floor a corner is still shown when one phase moved clearly:
-    // that phase is explained as if it were the stretch, and the evidence
-    // lists what offset it. The tip keeps the true net, so tips still add up.
-    let view = unit;
-    const wash = Math.abs(unit.net) < TIP_FLOOR_S;
-    if (wash) {
-      const largest = PHASE_ORDER.reduce((best, phase) =>
-        Math.abs(unit.phases[phase]) > Math.abs(unit.phases[best])
-          ? phase
-          : best,
-      );
-      if (
-        unit.kind !== "corner" ||
-        Math.abs(unit.phases[largest]) < WASH_PHASE_FLOOR_S
-      ) {
-        remainderS += unit.net;
-        remainderCount += 1;
-        return;
-      }
-      view = { ...unit, net: unit.phases[largest] };
-    }
-    const earlier = units
-      .slice(0, i)
-      .map((other, j) => ({
-        unitIndex: other.index,
-        name: other.name,
-        extraJ: extraSpend[j],
-      }))
-      .sort((x, y) => y.extraJ - x.extraJ);
-    const spender = earlier[0];
-    const saver = earlier[earlier.length - 1];
-    const explanation = explainUnit(
-      {
-        unit: view,
-        a,
-        b,
-        ...evidence[i],
-        extraSpendJ: extraSpend[i],
-        earlierSpend: spender?.extraJ >= ENERGY_DIFF_J ? spender : undefined,
-        earlierSaving: saver?.extraJ <= -ENERGY_DIFF_J ? saver : undefined,
-        previousName: units[i - 1]?.name,
-        standingStart: [a, b].some((lap) =>
-          isStandingStart(lap.context, lap.context.sessionType),
-        ),
-      },
-      voice,
-    );
-    const lost = unit.net > 0;
-    const tip: LapTip = {
-      id: `unit-${unit.index}`,
-      kind: wash || !explanation.advice ? "note" : lost ? "tip" : "keep",
-      category: explanation.category,
-      timeS: unit.net,
-      title: tipTitle(unit, explanation.category),
-      marker: unit.marker,
-      summary: wash
-        ? factLine([explanation.summary, "offset in the same corner"])
-        : explanation.summary,
-      advice: !wash && voice.advice ? explanation.advice : undefined,
-      headline: wash
-        ? `${explanation.describe}, ${
-            Math.abs(unit.net) < Math.abs(view.net) * WASH_OFFSET_NET_SHARE
-              ? ""
-              : "partly "
-          }offset in the same corner`
-        : voice.advice && explanation.advice
-          ? explanation.advice
-          : explanation.describe,
-      evidence: explanation.evidence,
-      unitIndex: unit.index,
-      from: unit.from,
-      to: unit.to,
-      sector: unit.sector,
-    };
-    tips.push(tip);
-    explained.push({ tip, explanation });
-  });
-  // Energy is a budget: battery kept by a slow exit comes back on a later
-  // straight. Say so on the earlier tip too, and drop its advice when the
-  // battery was worth more, so "get on the throttle sooner" never stands
-  // beside "keep saving battery" as if the two were unrelated.
-  for (const { explanation } of explained) {
-    const { energy } = explanation;
-    if (!energy) continue;
-    const source = explained.find(
-      (entry) => entry.tip.unitIndex === energy.fromUnit,
-    );
-    if (!source || Math.sign(source.tip.timeS) === Math.sign(energy.alongS))
-      continue;
-    source.tip.evidence += ` The battery ${energy.alongS < 0 ? "saved here won" : "spent here cost"} ${fmtS(energy.alongS)} on ${energy.where}.`;
-    if (
-      source.tip.kind !== "note" &&
-      Math.abs(energy.alongS) >= Math.abs(source.tip.timeS)
-    ) {
-      source.tip.kind = "note";
-      source.tip.advice = undefined;
-      source.tip.headline = source.explanation.describe;
-    }
+  loaded.delete(identity(a));
+  loaded.delete(identity(b));
+  const attempts = [...loaded.values()].filter(
+    (l) => eligible(l, b) && eligible(l, a),
+  );
+  const measuredAttempts = new Map<
+    PreparedLap,
+    ReturnType<typeof timingPair>
+  >();
+  function lapPair(lap: PreparedLap) {
+    const cached = measuredAttempts.get(lap);
+    if (cached) return cached;
+    const pair = timingPair(lap, b);
+    measuredAttempts.set(lap, pair);
+    return pair;
   }
-  // Units are built in lap order, so tips read like driving the lap and their
-  // numbers run around the track map in order.
-
+  const tips: LapTip[] = [];
+  let reservedJ = 0;
+  let remainderS = 0,
+    remainderCount = 0;
+  for (const group of stretches(units, a, b)) {
+    const first = group[0],
+      last = group.at(-1)!;
+    const { from, index } = first,
+      { to } = last;
+    const net = gapAt(to) - gapAt(from);
+    const wash = Math.abs(net) < TIP_FLOOR_S;
+    if (
+      wash &&
+      !group.some(
+        (u) =>
+          u.kind === "corner" &&
+          [u.net, ...Object.values(u.phases)].some(
+            (v) => Math.abs(v) >= WASH_PHASE_FLOOR_S,
+          ),
+      )
+    ) {
+      remainderS += net;
+      remainderCount += group.length;
+      continue;
+    }
+    const next = units[last.index + 1];
+    const finish = next
+      ? next.marker.split("–")[0] || `${km(to)} km`
+      : "the line";
+    const corners = group.filter((u) => u.kind === "corner");
+    const linked = corners.length > 1;
+    const lastCorner = corners.at(-1);
+    const marker =
+      linked && first.marker && lastCorner?.marker
+        ? `${first.marker.split("–")[0]}–${lastCorner.marker.split("–").at(-1)!.replace("T", "")}`
+        : first.marker;
+    const unit = {
+      ...first,
+      to,
+      net,
+      marker,
+      phases: { ...first.phases, run: gapAt(to) - gapAt(first.flatD) },
+    };
+    const { eA, eB } = evidence[index];
+    const outcome: Verdict = linked
+      ? {
+          category: "Mid-corner",
+          summary: factLine(
+            group.map(
+              (u) =>
+                `${fmtS(u.net)} ${lostOrGained(u.net)} at ${u.marker || u.name}`,
+            ),
+          ),
+        }
+      : verdict(
+          a,
+          b,
+          unit,
+          eA,
+          eB,
+          gapAt,
+          set,
+          options.wingZones ?? [],
+          voice,
+          finish,
+        );
+    const stable = (gap: GapAt, sign: number) =>
+      [-BOUNDARY_TEST_M, BOUNDARY_TEST_M].every((start) =>
+        [-BOUNDARY_TEST_M, BOUNDARY_TEST_M].every(
+          (end) => sign * (gap(to + end) - gap(from + start)) >= TIP_FLOOR_S,
+        ),
+      );
+    let action: TipAction = { kind: "note", strength: "observation" };
+    if (
+      advice &&
+      !wash &&
+      (outcome.move || outcome.trial) &&
+      stable(gapAt, Math.sign(net)) &&
+      (outcome.costJ === undefined ||
+        availableBudget(a, from, reservedJ + outcome.costJ))
+    ) {
+      reservedJ += outcome.costJ ?? 0;
+      const value = Math.min(net, 0);
+      const check: LapTipCheck = {
+        channel: "gapChange",
+        fromM: from,
+        toM: to,
+        compare: "atMost",
+        value,
+        unit: "s",
+        label: `${value < 0 ? `Gain ≥ ${fmtS(value)}` : "Lose no time"} by ${finish}`,
+      };
+      if (outcome.trial || net > 0) {
+        action = {
+          kind: "tip",
+          strength: "experiment",
+          advice: outcome.trial ?? `Try ${outcome.move}`,
+          check,
+        };
+      } else if (
+        outcome.move &&
+        attempts.length >= KEEP_WINS - 1 &&
+        b.context.isPlayer
+      ) {
+        // Re-use the exact gates and comparison lap. Re-detecting turns on
+        // every pair can move a gate and give credit for a different corner.
+        let wins = 1;
+        for (const lap of attempts) {
+          const { set: pair, gapAt: read } = lapPair(lap);
+          if (!stable(read, -1)) continue;
+          const e = unitEvidence(lap, unit);
+          const other = measureCorner(unit, e, eB, read);
+          if (
+            other.net <= -TIP_FLOOR_S &&
+            verdict(
+              lap,
+              b,
+              other,
+              e,
+              eB,
+              read,
+              pair,
+              options.wingZones ?? [],
+              voice,
+              finish,
+            ).move === outcome.move
+          )
+            wins++;
+        }
+        if (wins >= KEEP_WINS)
+          action = {
+            kind: "keep",
+            strength: "keep",
+            advice: `Keep ${outcome.move}`,
+            check,
+          };
+      }
+    }
+    const summary = factLine([
+      outcome.summary,
+      wash && "offset in the same stretch",
+    ]);
+    const breakdown = group
+      .flatMap((u) =>
+        PHASE_ORDER.filter(
+          (phase) => Number(Math.abs(u.phases[phase]).toFixed(3)) > 0,
+        ).map((phase) => {
+          const t = u.phases[phase];
+          return `${linked ? (u.marker || u.name) + " " : ""}${fmtS(t)} ${lostOrGained(t)} ${PHASE_WORDS[phase]}`;
+        }),
+      )
+      .join(", ");
+    const title = linked
+      ? `${first.name} to ${lastCorner!.name}`
+      : tipTitle(unit, outcome.category);
+    tips.push({
+      ...action,
+      id: `unit-${index}`,
+      category: outcome.category,
+      timeS: net,
+      title,
+      marker,
+      summary,
+      headline: `${title} · ${action.advice ?? summary}`,
+      evidence: [outcome.detail, `${breakdown}.`].filter(Boolean).join(" "),
+      unitIndex: index,
+      from,
+      to,
+      sector: first.sector,
+    });
+  }
   return {
-    totalS: gap.totalS,
+    totalS: set.gaps[0].totalS,
     units,
     tips,
     remainderS,
     remainderCount,
     comparability: compareContext(a, b, voice),
-    advice: voice.advice,
+    advice,
   };
 }
