@@ -122,6 +122,7 @@ function Cockpit({
   const tag = useRef<HTMLSpanElement>(null);
   const [drive, setDrive] = useState(false);
   const [lead, setLead] = useState(1);
+  const [showLines, setShowLines] = useState(true);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
   const close = useCallback(() => setDrive(false), []);
@@ -141,15 +142,15 @@ function Cockpit({
         : stops.find((stop) => stop.distance === d)
       : null;
   const renderer = useRef<ReturnType<typeof createRenderer> | null>(null);
-  const latest = useRef(frame);
+  const latest = useRef({ frame, showLines });
   useLayoutEffect(() => {
-    latest.current = frame;
+    latest.current = { frame, showLines };
     draw();
   });
   function draw() {
     const view = renderer.current;
     if (!view || !tag.current) return;
-    const marker = view.draw(latest.current);
+    const marker = view.draw(latest.current.frame, latest.current.showLines);
     const el = tag.current;
     el.hidden = !marker;
     if (marker) {
@@ -287,6 +288,10 @@ function Cockpit({
         if (!name) return;
         cycle();
         break;
+      case "r":
+        if (!model.traced.length) return;
+        setShowLines(!showLines);
+        break;
       default:
         return;
     }
@@ -353,6 +358,28 @@ function Cockpit({
                 >
                   <span className="size-1.5 rounded-full bg-chart-compare" />
                   Ghost +{lead} s
+                </button>
+              )}
+              {model.traced.length > 0 && (
+                <button
+                  className="coach-button"
+                  onClick={() => setShowLines(!showLines)}
+                  aria-pressed={showLines}
+                  title="Show racing lines (R)"
+                >
+                  <span className="flex gap-0.5">
+                    {model.traced.map((i) => (
+                      <span
+                        key={i}
+                        className={cn(
+                          "h-2.5 w-0.5 rounded-full",
+                          i ? "bg-chart-compare" : "bg-chart-you",
+                          !showLines && "opacity-35",
+                        )}
+                      />
+                    ))}
+                  </span>
+                  Lines
                 </button>
               )}
             </div>
@@ -448,7 +475,7 @@ function Cockpit({
         <span className="coach-readout w-14 shrink-0 text-right text-xs text-zinc-400 tabular-nums">
           {Math.round(d)} m
         </span>
-        <Tooltip text="Space play/pause · ← → 2 s · ↑ ↓ corner · L loop · [ ] speed · G ghost">
+        <Tooltip text="Space play/pause · ← → 2 s · ↑ ↓ corner · L loop · [ ] speed · G ghost · R lines">
           <button
             className={cn(iconButton, "coach-help")}
             aria-label="Keyboard shortcuts"

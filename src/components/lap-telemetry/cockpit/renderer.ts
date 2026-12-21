@@ -5,6 +5,7 @@ import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js"
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { buildCircuit, type Circuit } from "./circuit";
 import { makeCar } from "./car";
+import { racingLines } from "./lines";
 import type { CoachFrame, CoachModel } from "../../../analysis/lapCoach";
 
 export function createRenderer(
@@ -21,15 +22,13 @@ export function createRenderer(
   scene.add(sun, new T.HemisphereLight("#cedfff", "#344361", 1.58));
   buildCircuit(scene, track, coach);
   const style = getComputedStyle(canvas);
-  const car = makeCar(
-    false,
-    style.getPropertyValue("--color-chart-you").trim(),
+  const colors = ["--color-chart-you", "--color-chart-compare"].map((name) =>
+    style.getPropertyValue(name).trim(),
   );
-  const ghost = makeCar(
-    true,
-    style.getPropertyValue("--color-chart-compare").trim(),
-  );
-  scene.add(car.root, ghost.root);
+  const car = makeCar(false, colors[0]);
+  const ghost = makeCar(true, colors[1]);
+  const lines = racingLines(coach, colors);
+  scene.add(car.root, ghost.root, lines);
   camera.position.set(0, 1.15, 0);
   camera.rotation.x = -T.MathUtils.degToRad(6.4);
   car.root.add(camera);
@@ -55,7 +54,8 @@ export function createRenderer(
       );
       camera.updateProjectionMatrix();
     },
-    draw(frame: CoachFrame) {
+    draw(frame: CoachFrame, showLines: boolean) {
+      lines.visible = showLines;
       car.update(frame.car);
       const other = frame.ghost;
       ghost.root.visible = false;

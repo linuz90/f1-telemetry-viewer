@@ -103,7 +103,7 @@ export function buildLapCoach(
     const line = lines[index];
     let station = d * scale;
     let road = roadSection(edges, station);
-    if (!line.recorded) return { ...road, offset: 0 };
+    if (!line.recorded) return { ...road, ground: road.y, offset: 0 };
     const x = valueAt(grid, line.x, d),
       z = valueAt(grid, line.y, d);
     // Distance and gate fraction can disagree by several metres. Project along
@@ -113,11 +113,11 @@ export function buildLapCoach(
       road = roadSection(edges, station);
     }
     const offset = (x - road.x) * road.nx + (z - road.z) * road.nz;
+    // The rendered road's surface under the car, for paint on the asphalt.
+    const ground = road.y + offset * road.bank;
     const height = laps[index].position?.y;
-    const y = height
-      ? valueAt(grid, height, d) - CHASSIS_HEIGHT_M
-      : road.y + offset * road.bank;
-    return { ...road, x, y, z, offset };
+    const y = height ? valueAt(grid, height, d) - CHASSIS_HEIGHT_M : ground;
+    return { ...road, x, y, z, ground, offset };
   }
   function pose(index: number, d: number) {
     const p = point(index, d);
@@ -211,7 +211,15 @@ export function buildLapCoach(
       ),
     };
   }
-  return { sample, wear };
+  return {
+    sample,
+    wear,
+    trackLengthM,
+    /** Laps with a recorded position, whose driven line can be painted. */
+    traced: lines.flatMap((line, i) => (line.recorded ? [i] : [])),
+    /** Where a lap's car ran at `d`, on the road surface. */
+    trace: point,
+  };
 }
 export type CoachModel = ReturnType<typeof buildLapCoach>;
 export type CoachFrame = ReturnType<CoachModel["sample"]>;
