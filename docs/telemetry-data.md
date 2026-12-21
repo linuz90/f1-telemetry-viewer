@@ -71,6 +71,7 @@ How to read Pits n' Giggles (PnG) session JSON: identity, units, and the exporte
 ## Rivals
 
 - Online race summaries may carry `SessionSummary.rivals`, keyed by normalized `driver-name`. Qualifying and offline-AI sessions skip the roster to keep summaries slim.
-- Rival facts appear in context: the Results driver drawer (`DriverPanel`: races together, average matched pace), ⌘K driver search, and the rival's own view of the session (`?as=`).
+- Rival facts appear in context: the Results driver drawer (`DriverPanel`: races together, shared finishes, average matched pace), ⌘K driver search, and the rival's own view of the session (`?as=`).
+- “You finished ahead” needs two distinct online races in the current scope where both drivers have a `FINISHED` result and distinct valid places. Only compare named humans. Skip ambiguous identities, spectator saves and missing roster data. The broader race count and pace comparison can include retirements.
 - A rival on Restricted telemetry (`isRestrictedTelemetry()`, which reads `telemetry-settings` or `participant-data.telemetry-setting`) exports detailed tyre sets as `Unknown` and car status, damage and ERS as made-up values; lap times, positions, pit stops and race-control events stay real. Every consumer of wear, damage, detailed compounds or ERS skips them.
 - Hidden online names can repeat ("Ferrari" twice): resolve a driver by car index first (`findStintResult()`, `penaltiesForDriver()`, `vehicle-index`), by name only when it is unique in the session.
