@@ -1,5 +1,5 @@
 import * as T from "three";
-import type { CoachModel, roadSection } from "../../../analysis/lapCoach";
+import { roadSection, type CoachModel } from "../../../analysis/lapCoach";
 import type { Circuit } from "./circuit";
 type Gate = ReturnType<typeof roadSection>;
 
@@ -149,7 +149,7 @@ export function landscape(
   const stands = detail.stands.map(
     ([m, side, o, length, depth, height, rise]) => ({
       base: roadside(m, side, o),
-      gate: gates[m],
+      gate: roadSection(detail.edges, m),
       sign: side === "L" ? 1 : -1,
       o,
       length,
@@ -158,7 +158,7 @@ export function landscape(
       rise,
     }),
   );
-  const [a, b] = axis.map((m) => gates[m]);
+  const [a, b] = axis.map((m) => roadSection(detail.edges, m));
   const axisLength = Math.hypot(b.x - a.x, b.z - a.z);
   const positions: number[] = [],
     indices: number[] = [];

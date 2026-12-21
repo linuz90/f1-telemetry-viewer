@@ -198,7 +198,11 @@ export function buildLapCoach(
     let pressure = 0;
     for (const lap of laps)
       for (let k = -15; k <= 15; k += 5)
-        pressure += valueAt(grid, lap.channels.brake, d + k);
+        pressure += valueAt(
+          grid,
+          lap.channels.brake,
+          (d + k + trackLengthM) % trackLengthM,
+        );
     return {
       offset,
       strength: Math.min(
