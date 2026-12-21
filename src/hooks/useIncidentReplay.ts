@@ -3,6 +3,7 @@ import {
   buildCarTimeline,
   buildFrameTimelines,
   coversSpan,
+  keepNearestCars,
   PASS_SEARCH_S,
   passageNear,
   passOnTrack,
@@ -71,7 +72,7 @@ export function useIncidentReplay(
 ): IncidentReplayState {
   const ownSave = useMemo(() => [sessionSlug], [sessionSlug]);
   // Partial laps count: a car that crashed out has only part of its last lap.
-  const { manifest, pending } = useSessionRecording(ownSave, {
+  const { manifest, pending, failed } = useSessionRecording(ownSave, {
     anyLaps: true,
   });
   const plan = useMemo(() => {
@@ -99,6 +100,7 @@ export function useIncidentReplay(
 
   return useMemo((): IncidentReplayState => {
     if (event && pending) return { status: "loading" };
+    if (event && failed) return { status: "failed" };
     if (!event || !manifest || !plan) return { status: "none" };
     if (traces.some((entry) => entry.error)) return { status: "failed" };
     if (traces.some((entry) => !entry.trace)) return { status: "loading" };
@@ -109,7 +111,7 @@ export function useIncidentReplay(
         (lapNumber): RawLap => ({ lapNumber, trace: traces[next++].trace! }),
       ),
     );
-    const byFrame =
+    const frameTimelines =
       plan.frame !== undefined &&
       lapsOf.flat().every(({ trace }) => trace.frame_id)
         ? buildFrameTimelines(lapsOf, {
@@ -122,7 +124,9 @@ export function useIncidentReplay(
             trackLengthM: manifest.trackLengthM,
           })
         : undefined;
-    const cars = plan.cars.map((car, carIndex): ReplayCar => {
+    // Frames whose length can't be measured fall back to race time.
+    const byFrame = frameTimelines?.some(Boolean) ? frameTimelines : undefined;
+    const planned = plan.cars.map((car, carIndex): ReplayCar => {
       if (byFrame) return { ...car, timeline: byFrame[carIndex] };
       const recorded = manifest.drivers.find(
         (driver) => driver.index === car.driverIndex,
@@ -163,12 +167,12 @@ export function useIncidentReplay(
     });
     // The Replay button trusts the recording's driver list; neither car
     // recorded around the moment means there is nothing to replay.
-    if (cars.every((car) => !car.involved || !car.timeline))
+    if (planned.every((car) => !car.involved || !car.timeline))
       return { status: "none" };
     // The message's distance is its first car's, whoever the page focuses.
     const [firstIndex, secondIndex] = event["involved-drivers"];
     const timelineOf = (index: number) =>
-      cars.find((car) => car.driverIndex === index)?.timeline;
+      planned.find((car) => car.driverIndex === index)?.timeline;
     const first = timelineOf(firstIndex);
     const second = timelineOf(secondIndex);
     let messageS = 0;
@@ -191,7 +195,12 @@ export function useIncidentReplay(
       toS: momentS + REPLAY_AFTER_S,
       distanceM: plan.distanceM,
       trackLengthM: manifest.trackLengthM,
-      cars,
+      cars: keepNearestCars(
+        planned,
+        momentS,
+        plan.distanceM,
+        manifest.trackLengthM,
+      ),
       // Said only when both cars were recorded over the whole search.
       noPassFound:
         event["message-type"] === "OVERTAKE" &&
@@ -201,7 +210,7 @@ export function useIncidentReplay(
         coversSpan(first, messageS - PASS_SEARCH_S, messageS) &&
         coversSpan(second, messageS - PASS_SEARCH_S, messageS),
     };
-  }, [event, manifest, pending, plan, session, traces]);
+  }, [event, failed, manifest, pending, plan, session, traces]);
 }
 
 /**

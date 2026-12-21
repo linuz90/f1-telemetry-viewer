@@ -5,6 +5,7 @@ import {
   buildFrameTimelines,
   carStateAt,
   coversSpan,
+  keepNearestCars,
   passageNear,
   passOnTrack,
   planIncidentReplay,
@@ -70,7 +71,7 @@ const collision = {
 
 const allLaps = () => [1, 2, 3, 4];
 
-test("a replay takes the cars near the spot and their laps across the line", () => {
+test("a replay plans the cars round the spot and their laps across the line", () => {
   const plan = planIncidentReplay(session(), collision, 1, allLaps);
   assert.ok(plan);
   assert.deepEqual(
@@ -78,12 +79,41 @@ test("a replay takes the cars near the spot and their laps across the line", () 
     [
       [1, true],
       [2, true],
-      // Running with them; the leader and the lapped car are elsewhere.
+      // Running with them, then the leader about 260 m on, which only its
+      // own samples can rule in or out. The lapped car is elsewhere.
       [3, false],
+      [0, false],
     ],
   );
   // The window runs from lap 2's end into lap 3.
   assert.deepEqual(plan.cars[0].laps, [2, 3]);
+});
+
+test("the replay keeps the planned cars its samples put closest to the involved ones", () => {
+  // Involved cars at 1000 m; the others at 1240, 1100, 1300 and 3900 m, and
+  // one not recorded at the moment.
+  const at = (d: number, startS = 0) =>
+    buildCarTimeline([
+      { lapNumber: 4, startS: startS - d / 50, lap: steadyLap(4, 80) },
+    ]);
+  const car = (involved: boolean, d: number) => ({
+    involved,
+    timeline: at(d),
+  });
+  const cars = [
+    car(true, 1000),
+    car(true, 1000),
+    car(false, 1240),
+    car(false, 1100),
+    car(false, 1300),
+    car(false, 3900),
+    { involved: false, timeline: at(1000, 100) },
+  ];
+  const kept = keepNearestCars(cars, 0, 1000, TRACK_LENGTH_M);
+  assert.deepEqual(
+    kept.map((entry) => cars.indexOf(entry)),
+    [0, 1, 3, 2],
+  );
 });
 
 test("a car whose laps weren't recorded joins without laps, so the replay can say so", () => {
@@ -570,4 +600,132 @@ test("an incident after a broken lap time is planned by its frame alone", () => 
       [2, [2, 3, 4]],
     ],
   );
+});
+
+test("a lap missing from the recording is a gap, not a straight line", () => {
+  // Laps 1 and 3 of 60 s each; lap 2 was never recorded.
+  const timeline = buildCarTimeline([
+    { lapNumber: 1, startS: 0, lap: steadyLap(1, 60) },
+    { lapNumber: 3, startS: 120, lap: steadyLap(3, 60) },
+  ]);
+  assert.ok(timeline);
+  assert.equal(carStateAt(timeline, 90), null);
+  assert.equal(coversSpan(timeline, 79, 99), false);
+  assert.equal(passageNear(timeline, 2000, 90), undefined);
+  assert.equal(coversSpan(timeline, 125, 170), true);
+});
+
+test("a gap's edges count as recorded, at a span's start too", () => {
+  // Frames 1000, 1030, 1031 and 1032: a 0.6 s gap, then a frame apart.
+  const trace = {
+    frame_id: Float32Array.from([1000, 1030, 1031, 1032]),
+    lap_distance: Float32Array.from([0, 30, 31, 32]),
+    lap_time_ms: Float32Array.from([0, 600, 620, 640].map((ms) => ms + 20)),
+    speed: new Float32Array(4).fill(180),
+  };
+  const [timeline] = frameTimelines([[{ lapNumber: 2, trace }]], 1030);
+  assert.ok(timeline);
+  assert.equal(carStateAt(timeline, timeline.t[0])?.d, 0);
+  assert.equal(carStateAt(timeline, -0.3), null);
+  assert.equal(coversSpan(timeline, 0, 0.04), true);
+  assert.equal(coversSpan(timeline, -0.01, 0.04), false);
+});
+
+test("a flashback doesn't hide a stretch nobody recorded after it", () => {
+  // Undone from 1100 to the flashback at 1299, then nothing until 1325.
+  const [timeline] = frameTimelines(
+    [[frameLap(2, 1000, metres(0, 100)), frameLap(2, 1325, metres(100, 100))]],
+    1305,
+    [1299],
+  );
+  assert.ok(timeline);
+  assert.equal(carStateAt(timeline, 0), null);
+  assert.equal(coversSpan(timeline, -0.5, 0.5), false);
+  // The recording comes back 20 frames after the incident.
+  assert.equal(carStateAt(timeline, (20 * FRAME_MS) / 1000)?.d, 100);
+});
+
+test("a frame's length holds when samples are frames apart and on a short grid wait", () => {
+  // 120 fps sampled at 10 Hz: twelve frames, and 100 ms, between samples.
+  const sparse = {
+    lapNumber: 2,
+    trace: {
+      frame_id: Float32Array.from({ length: 50 }, (_, i) => 1000 + i * 12),
+      lap_distance: Float32Array.from({ length: 50 }, (_, i) => i * 5),
+      lap_time_ms: Float32Array.from({ length: 50 }, (_, i) => 1000 + i * 100),
+      speed: new Float32Array(50).fill(180),
+    },
+  };
+  const [sampled] = frameTimelines([[sparse]], 1240);
+  assert.ok(sampled);
+  // Frame 1240 is sample 20 at 100 m; a second later, sample 30.
+  assert.ok(Math.abs(carStateAt(sampled, 1)!.d - 150) < 1e-6);
+  // Nine frames at 0 on the grid, then a frame each.
+  const [grid] = frameTimelines(
+    [[frameLap(1, 1000, metres(0, 20), (i) => Math.max(0, i - 8) * FRAME_MS)]],
+    1005,
+  );
+  assert.ok(grid);
+  assert.equal(carStateAt(grid, (5 * FRAME_MS) / 1000)?.d, 10);
+});
+
+test("a timed lap recorded from mid-lap starts at its own clock", () => {
+  // The save began at 1500 m, 40 s into a 90 s lap, then 50 m/s to the line;
+  // sector 2 starts at 1200 m (before the recording) and sector 3 at 2800 m.
+  const samples = 251;
+  const trace = {
+    lap_distance: Float32Array.from(
+      { length: samples },
+      (_, i) => 1500 + i * 10,
+    ),
+    lap_time_ms: Float32Array.from(
+      { length: samples },
+      (_, i) => 40_000 + i * 200,
+    ),
+    speed: new Float32Array(samples).fill(180),
+  };
+  const lap = prepareLap(
+    trace,
+    {
+      key: "mid",
+      driverName: "Driver 1",
+      isPlayer: true,
+      sessionType: "Race",
+      lapNumber: 6,
+      lapTimeMs: 90_000,
+      sectorEndsMs: [30_000, 66_000],
+    },
+    TRACK_LENGTH_M,
+    [1200, 2800],
+  );
+  assert.ok(Math.abs(lap.t[1] - 40) < 0.01, String(lap.t[1]));
+  const at2800 = lap.d.findIndex((d) => d >= 2800);
+  assert.ok(Math.abs(lap.t[at2800] - 66) < 0.05, String(lap.t[at2800]));
+});
+
+test("a lap clock reset on the way to mid-lap is timed from the line", () => {
+  // Recorded from 800 m, but the clock reads 0.02 s there: no car is that fast.
+  const samples = 321;
+  const trace = {
+    lap_distance: Float32Array.from(
+      { length: samples },
+      (_, i) => 800 + i * 10,
+    ),
+    lap_time_ms: Float32Array.from({ length: samples }, (_, i) => 20 + i * 200),
+    speed: new Float32Array(samples).fill(180),
+  };
+  const lap = prepareLap(
+    trace,
+    {
+      key: "reset",
+      driverName: "Driver 1",
+      isPlayer: true,
+      sessionType: "Race",
+      lapNumber: 6,
+      lapTimeMs: 80_000,
+    },
+    TRACK_LENGTH_M,
+  );
+  // 800 m at 50 m/s is 16 s from the line.
+  assert.ok(Math.abs(lap.t[1] - 16) < 0.5, String(lap.t[1]));
 });

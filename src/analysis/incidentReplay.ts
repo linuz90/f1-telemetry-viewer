@@ -21,10 +21,17 @@ import { driverRaceClock, raceIncident } from "./raceIncidents";
 export const REPLAY_BEFORE_S = 10;
 /** The aftermath. */
 export const REPLAY_AFTER_S = 5;
-/** Cars within this lap distance of the spot at the moment join the replay. */
+/** Cars within this lap distance of the involved cars at the moment join the replay. */
 const NEARBY_M = 250;
-/** Beyond the two involved cars, the closest: each car costs a lap trace or two to load. */
+/** Beyond the two involved cars, the closest. */
 const MAX_NEARBY_CARS = 4;
+/**
+ * The lap history places a car only roughly (an even pace round the lap),
+ * so twice the cars, from twice as far, are loaded, and their own samples
+ * then pick the closest. Each costs a lap trace or two.
+ */
+const NEARBY_CANDIDATES = 8;
+const NEARBY_CANDIDATE_M = 500;
 /**
  * How far the first car's own passage of the spot may move the lap
  * history's estimate of the moment (pit laps put it seconds out), and so how
@@ -126,12 +133,12 @@ export function planIncidentReplay(
     }))
     .filter(
       (entry): entry is { driver: (typeof drivers)[number]; offM: number } =>
-        entry.offM !== undefined && entry.offM <= NEARBY_M,
+        entry.offM !== undefined && entry.offM <= NEARBY_CANDIDATE_M,
     )
     .sort((a, b) => a.offM - b.offM)
     .map(({ driver }) => carPlan(driver.index, false))
     .filter((car) => car.laps.length > 0)
-    .slice(0, MAX_NEARBY_CARS);
+    .slice(0, NEARBY_CANDIDATES);
 
   return {
     momentS,
@@ -139,6 +146,43 @@ export function planIncidentReplay(
     distanceM,
     cars: [...involved.map((index) => carPlan(index, true)), ...nearby],
   };
+}
+
+/**
+ * The involved cars, then the planned nearby ones that their own samples put
+ * closest to the involved cars at the moment (to the spot when neither was
+ * recorded then), up to the limit.
+ */
+export function keepNearestCars<
+  Car extends { involved: boolean; timeline: CarTimeline | null },
+>(
+  cars: readonly Car[],
+  momentS: number,
+  spotM: number,
+  trackLengthM: number,
+): Car[] {
+  const around = (d: number, from: number) => {
+    const off = Math.abs(d - from) % trackLengthM;
+    return Math.min(off, trackLengthM - off);
+  };
+  const involved = cars.filter((car) => car.involved);
+  const anchors = involved.flatMap((car) => {
+    const state = car.timeline && carStateAt(car.timeline, momentS);
+    return state ? [state.d] : [];
+  });
+  if (anchors.length === 0) anchors.push(spotM);
+  const nearby = cars
+    .filter((car) => !car.involved)
+    .flatMap((car) => {
+      const state = car.timeline && carStateAt(car.timeline, momentS);
+      if (!state) return [];
+      const offM = Math.min(...anchors.map((d) => around(state.d, d)));
+      return offM <= NEARBY_M ? [{ car, offM }] : [];
+    })
+    .sort((a, b) => a.offM - b.offM)
+    .slice(0, MAX_NEARBY_CARS)
+    .map(({ car }) => car);
+  return [...involved, ...nearby];
 }
 
 /** How far round the lap a car was from the spot at a race time, by its lap history. */
@@ -251,10 +295,10 @@ export interface RawLap {
 
 /** Longest gap between samples a car is drawn through. Judgement. */
 const MAX_FRAME_GAP_S = 0.25;
-/** A step over more frames than this is a gap, so it says nothing about how long a frame takes. */
-const MAX_STEP_FRAMES = 10;
 /** No frame takes this long: the game corrected the lap timer. */
 const MAX_FRAME_MS = 100;
+/** Nor this little (500 fps): a timer that barely moved over many frames crossed a flashback's gap. */
+const MIN_FRAME_MS = 2;
 /** The frames around the incident that frame length is measured on, about the replay's own window. */
 const FRAMES_BEFORE = 900;
 const FRAMES_AFTER = 600;
@@ -262,8 +306,8 @@ const FRAMES_AFTER = 600;
 /**
  * How long one game frame lasted around the incident, from the cars' lap
  * timers. Measured from one timer change to the next: online the timer often
- * repeats a value and then moves two frames at once, and on the grid it
- * stands at 0.
+ * repeats a value and then moves two frames at once, a low telemetry rate
+ * samples every few frames, and on the grid the timer stands at 0.
  */
 function msPerFrame(
   laps: readonly RawLap[],
@@ -280,9 +324,15 @@ function msPerFrame(
       const stepMs = timer[i] - timer[last];
       if (stepMs === 0) continue;
       const step = frames[i] - frames[last];
+      // A timer leaving 0 says nothing about the frames it stood through.
+      const fromRest = timer[last] === 0;
       last = i;
-      if (step > MAX_STEP_FRAMES) continue;
-      if (!(stepMs > 0 && stepMs <= step * MAX_FRAME_MS)) continue;
+      if (fromRest || !(step > 0)) continue;
+      // Too long, too short or backwards is a recording gap, a flashback
+      // or a timer correction, not frames going by.
+      const frameMs = stepMs / step;
+      if (stepMs > MAX_FRAME_GAP_S * 1000) continue;
+      if (!(frameMs >= MIN_FRAME_MS && frameMs <= MAX_FRAME_MS)) continue;
       ms += stepMs;
       count += step;
     }
@@ -312,11 +362,13 @@ export function buildFrameTimelines(
   if (frameMs === undefined) return cars.map(() => null);
 
   // The last frame kept before each flashback and the first one after it,
-  // over every car. Two flashbacks can share one empty stretch.
+  // over every car. Two flashbacks can share one empty stretch. Driving
+  // resumes on the frame after the message, so a later first sample is a
+  // stretch nobody recorded, and stays a gap.
   const cuts = new Map<number, number>();
   for (const flashback of flashbackFrames) {
     let before = Number.NEGATIVE_INFINITY;
-    let after = Number.POSITIVE_INFINITY;
+    let after = flashback + 1;
     for (const { trace } of allLaps) {
       const frames = trace.frame_id;
       if (!frames) continue;
@@ -324,7 +376,8 @@ export function buildFrameTimelines(
       if (next > 0) before = Math.max(before, frames[next - 1]);
       if (next < frames.length) after = Math.min(after, frames[next]);
     }
-    if (Number.isFinite(after - before)) cuts.set(before, after);
+    if (Number.isFinite(before) && after > before + 1)
+      cuts.set(before, Math.max(after, cuts.get(before) ?? after));
   }
   const played = (frame: number) => {
     let count = frame;
@@ -393,6 +446,15 @@ export interface CarState {
   gear: number;
 }
 
+/**
+ * Whether nothing was recorded between samples `i - 1` and `i`: a gap
+ * longer than the timeline allows, or a whole lap the recording lacks.
+ */
+function gapBefore(timeline: CarTimeline, i: number): boolean {
+  const { t, lap, maxGapS = Number.POSITIVE_INFINITY } = timeline;
+  return t[i] - t[i - 1] > maxGapS || lap[i] - lap[i - 1] > 1;
+}
+
 /** Where a car was at a time on its timeline; null where it was not recorded. */
 export function carStateAt(
   timeline: CarTimeline,
@@ -403,11 +465,8 @@ export function carStateAt(
   if (atS < t[0] || atS > t[n - 1]) return null;
   const j = Math.max(1, lowerBound(t, atS));
   const i = j - 1;
-  if (
-    atS < t[j] &&
-    t[j] - t[i] > (timeline.maxGapS ?? Number.POSITIVE_INFINITY)
-  )
-    return null;
+  // A sample either side of a gap is still a sample.
+  if (atS > t[i] && atS < t[j] && gapBefore(timeline, j)) return null;
   const w = t[j] === t[i] ? 0 : (atS - t[i]) / (t[j] - t[i]);
   const mix = (values: Float64Array) => values[i] + (values[j] - values[i]) * w;
   // Across the line distance runs on past the lap's end into the next lap.
@@ -457,6 +516,7 @@ export function passageNear(
   const { t, d, lap, trackLengthM } = timeline;
   let best: number | undefined;
   for (let i = 1; i < t.length; i += 1) {
+    if (gapBefore(timeline, i)) continue;
     // Across the line, distance runs on past the lap's end as in `carStateAt`.
     const crossing = lap[i] === lap[i - 1] + 1;
     if (lap[i] !== lap[i - 1] && !crossing) continue;
@@ -538,12 +598,14 @@ export function coversSpan(
   fromS: number,
   toS: number,
 ): boolean {
-  const { t, maxGapS = Number.POSITIVE_INFINITY } = timeline;
+  const { t } = timeline;
   if (t[0] > fromS || t[t.length - 1] < toS) return false;
-  // From the pair around `fromS`: a gap can already be open there.
-  const first = Math.max(1, lowerBound(t, fromS));
-  for (let i = first; i < t.length && t[i - 1] < toS; i += 1)
-    if (t[i] - t[i - 1] > maxGapS) return false;
+  // Every pair of samples that overlaps the span: a gap can already be open
+  // at `fromS`, while one that closes exactly there is behind it.
+  for (let i = Math.max(1, lowerBound(t, fromS)); i < t.length; i += 1) {
+    if (t[i - 1] >= toS) break;
+    if (t[i] > fromS && gapBefore(timeline, i)) return false;
+  }
   return true;
 }
 

@@ -249,3 +249,40 @@ test("pit-lane swaps and messages without a spot are not incidents", () => {
     null,
   );
 });
+
+test("cars either side of the line meet at the line, not a lap apart", () => {
+  // Car 5 began lap 2 at 80 s and is 2 m past the line; car 6 is a few metres
+  // short of finishing its lap 1, at 80.1 s.
+  const race = session([driver(5, [80_000]), driver(6, [80_100])]);
+  const incident = raceIncident(
+    race,
+    event({
+      "involved-drivers": [5, 6],
+      "lap-number": 2,
+      "lap-distance": 2,
+      "car-laps": [2, 1],
+    }),
+  );
+  assert.ok(
+    incident?.momentS !== undefined && Math.abs(incident.momentS - 80.1) < 0.5,
+    String(incident?.momentS),
+  );
+});
+
+test("a collision after the winner's message is not put on the last lap", () => {
+  // The leader finishes lap 4 at 240 s and wins; the message still says lap 4.
+  const race = {
+    ...session(),
+    "session-info": { "track-length": TRACK_LENGTH_M, "total-laps": 4 },
+    "race-control": [
+      event({ id: 5, "message-type": "RACE_WINNER", "involved-drivers": [0] }),
+    ],
+  } as unknown as TelemetrySession;
+  const onLastLap = event({ id: 4, "lap-number": 4, "lap-distance": 1000 });
+  assert.deepEqual(
+    raceIncident(race, onLastLap)?.laps.map((lap) => lap.lapNumber),
+    [4, 4],
+  );
+  // On the slowing-down lap, which the lap history and recording don't hold.
+  assert.equal(raceIncident(race, { ...onLastLap, id: 6 }), null);
+});

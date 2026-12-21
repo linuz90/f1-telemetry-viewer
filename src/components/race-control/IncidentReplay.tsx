@@ -200,7 +200,12 @@ function ReplayBody({
       const trail = { x: [] as number[], y: [] as number[] };
       for (let t = clock.atS - TRAIL_S; t <= clock.atS; t += TRAIL_STEP_S) {
         const past = carStateAt(car.timeline, t);
-        if (!past) continue;
+        // The trail starts after the last stretch nobody recorded.
+        if (!past) {
+          trail.x.length = 0;
+          trail.y.length = 0;
+          continue;
+        }
         const at = mapPoint(geometry, past, trackLengthM, lane);
         trail.x.push(at.x);
         trail.y.push(at.y);

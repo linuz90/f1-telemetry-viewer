@@ -123,9 +123,10 @@ export function useLapTraces(refs: readonly LapRef[]): LapTraceState[] {
 
 /**
  * A session's recording with complete laps, or with any recorded lap
- * (`anyLaps`): its summary at once, its manifest once loaded, and whether
- * either is still on the way. `sessionSlugs` takes a session's saves
- * (`sessionSaveSlugs()`), since dedupe can leave its recording on a hidden one.
+ * (`anyLaps`): its summary at once, its manifest once loaded, whether either
+ * is still on the way, and whether either failed to load. `sessionSlugs`
+ * takes a session's saves (`sessionSaveSlugs()`), since dedupe can leave its
+ * recording on a hidden one.
  */
 export function useSessionRecording(
   sessionSlugs: readonly string[],
@@ -134,16 +135,21 @@ export function useSessionRecording(
   recording?: LapRecordingSummary;
   manifest?: LapRecordingManifest;
   pending: boolean;
+  failed: boolean;
 } {
   const { mode, lapRecordingStore } = useTelemetry();
-  const { recordings, loading } = useLapRecordingList();
+  const { recordings, loading, failed: listFailed } = useLapRecordingList();
   const recording = recordings.find(
     (entry) =>
       !!entry.sessionSlug &&
       sessionSlugs.includes(entry.sessionSlug) &&
       (anyLaps || entry.completeLapCount > 0),
   );
-  const { data: manifest, isPending } = useQuery({
+  const {
+    data: manifest,
+    isPending,
+    isError,
+  } = useQuery({
     ...lapRecordingManifestQueryOptions(
       mode,
       recording?.id ?? "",
@@ -155,6 +161,7 @@ export function useSessionRecording(
     recording,
     manifest: recording ? manifest : undefined,
     pending: loading || (!!recording && isPending),
+    failed: listFailed || (!!recording && isError),
   };
 }
 

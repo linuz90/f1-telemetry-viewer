@@ -100,6 +100,12 @@ const UNIT_GAP_HALF_WINDOW_M = 20;
  */
 const CLOCK_RESYNC_WINDOW_M = 80;
 /**
+ * Faster than any car (360 km/h): a lap recorded from mid-lap whose clock
+ * says it got there sooner was reset on the way (one lap in 628 of two real
+ * races), so it is timed from the line instead.
+ */
+const FASTEST_MPS = 100;
+/**
  * A clock step that disagrees with distance over speed by more than this,
  * within the window, is a correction. Steady steps agree to a few ms;
  * corrections are 40–350 ms. Outside the window lap distance can run up to
@@ -436,6 +442,8 @@ function lapClock(
   }
   let t: Float64Array;
   let clockDriftS: number | undefined;
+  // Where and when the recording began, for a lap recorded from mid-lap.
+  let recordedFrom: [number, number] | undefined;
   if (moved < clock.length / 4) {
     t = Float64Array.from(travel);
   } else {
@@ -457,14 +465,12 @@ function lapClock(
       const gridClock = clock[start - 1] - (travel[start] - travel[1]);
       if (gridClock >= 0 && gridClock < lapTimeS) t[1] = gridClock;
     }
-    // An untimed lap recorded from mid-lap (a save that began there) starts
-    // at its own clock, not the time to drive there from the line.
-    if (
-      context.untimed &&
-      d[1] > CLOCK_RESYNC_WINDOW_M &&
-      Number.isFinite(clock[0])
-    )
+    // A lap recorded from mid-lap (a save that began there) starts at its
+    // own clock, not the time to drive there from the line.
+    if (d[1] > CLOCK_RESYNC_WINDOW_M && clock[0] >= d[1] / FASTEST_MPS) {
       t[1] = clock[0];
+      recordedFrom = [d[1], clock[0]];
+    }
     let last = 1;
     for (let i = 2; i < n - 1; i += 1) {
       // A repeated or missing value is filled in by distance below.
@@ -496,9 +502,11 @@ function lapClock(
   }
   if (context.untimed) return { t };
 
-  // Stretch each stretch between anchors onto the official time.
+  // Stretch each stretch between anchors onto the official time. A lap
+  // recorded from mid-lap keeps its own start: the anchors behind it have
+  // no samples to stretch.
   const ends = context.sectorEndsMs;
-  const anchors: [number, number][] =
+  const lapAnchors: [number, number][] =
     sectors &&
     ends &&
     0 < ends[0] &&
@@ -514,6 +522,10 @@ function lapClock(
           [0, 0],
           [trackLengthM, lapTimeS],
         ];
+  const start = recordedFrom;
+  const anchors = start
+    ? [start, ...lapAnchors.filter(([x]) => x > start[0])]
+    : lapAnchors;
   const from = anchors.map(([x]) => valueAt(d, t, x));
   const rebuilt = Float64Array.from(t);
   let k = 0;

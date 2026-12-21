@@ -3,6 +3,7 @@ import type {
   RaceControlEvent,
   TelemetrySession,
 } from "../types/telemetry";
+import { getRaceControlEvents } from "../utils/raceControl";
 import { hasCompleteLapTiming } from "../utils/stats/laps";
 
 /**
@@ -74,12 +75,44 @@ function incidentMomentS(
   const histories = laps.map((lap) =>
     timedLaps(drivers.find((driver) => driver.index === lap.driverIndex)),
   );
+  // The moment falls within each car's own lap, as far as its completed
+  // laps tell.
+  const spans = laps.map((lap, i) => {
+    const startMs = lapStartMs(histories[i].times, lap.lapNumber);
+    const lapMs = histories[i].times[lap.lapNumber - 1];
+    const endMs =
+      startMs === undefined || lapMs === undefined
+        ? undefined
+        : startMs + lapMs;
+    return { startMs, endMs };
+  });
+  const missMs = (atMs: number) =>
+    Math.max(
+      0,
+      ...spans.map(({ startMs, endMs }) =>
+        Math.max(
+          startMs === undefined ? 0 : startMs - atMs,
+          endMs === undefined ? 0 : atMs - endMs,
+        ),
+      ),
+    );
+  // The spot is the first car's distance. For the other car a lap behind it
+  // or ahead across the line, that distance is a lap later or earlier.
+  const acrossTheLine = (atMs: number, lapMs: number) =>
+    missMs(atMs) <= lapMs / 2
+      ? atMs
+      : [atMs + lapMs, atMs - lapMs].reduce(
+          (best, at) => (missMs(at) < missMs(best) ? at : best),
+          atMs,
+        );
   // A completed lap first: a borrowed time (a car that stopped on its lap)
   // can be far out.
   for (const borrow of [false, true]) {
     for (const [i, lap] of laps.entries()) {
       const atMs = passMs(histories[i], lap.lapNumber, fraction, borrow);
-      if (atMs !== undefined) return atMs / 1000;
+      const lapMs = lapDurationMs(histories[i], lap.lapNumber, borrow);
+      if (atMs !== undefined && lapMs !== undefined)
+        return acrossTheLine(atMs, lapMs) / 1000;
     }
   }
   // Neither car finished a lap to time it by (a first-lap crash out): the
@@ -158,10 +191,13 @@ function carLaps(
     timedLaps(drivers.find((driver) => driver.index === index)),
   );
   const fraction = Math.min(1, Math.max(0, distanceM / trackLengthM));
+  const finish = winnerFinish(session);
   const context: InferContext = {
     leaderLap,
     fraction,
     allTimes: drivers.map((driver) => timedLaps(driver).times),
+    notBeforeMs:
+      finish && event.id > finish.messageId ? finish.finishMs : undefined,
   };
   // A car whose lap is known pins the moment the other car is matched to,
   // from a completed lap only: a borrowed lap time is too rough to pin it.
@@ -184,6 +220,41 @@ interface InferContext {
   /** How far round the lap the incident was, 0 to 1. */
   fraction: number;
   allTimes: number[][];
+  /** Race time the message came after: the winner's finish, for one logged after it. */
+  notBeforeMs?: number;
+}
+
+const winnerFinishes = new WeakMap<
+  TelemetrySession,
+  { messageId: number; finishMs: number } | null
+>();
+
+/**
+ * The race winner's message and their finish in race time. `lap-number`
+ * stays on the last lap after the flag, so a collision on the slowing-down
+ * lap reads like one on the last lap, which the recording does hold. Only
+ * the order of messages tells them apart.
+ */
+function winnerFinish(
+  session: TelemetrySession,
+): { messageId: number; finishMs: number } | null {
+  const known = winnerFinishes.get(session);
+  if (known !== undefined) return known;
+  const message = getRaceControlEvents(session).find(
+    (event) => event["message-type"] === "RACE_WINNER",
+  );
+  const winner = (session["classification-data"] ?? []).find(
+    (driver) => driver.index === message?.["involved-drivers"]?.[0],
+  );
+  const totalLaps = session["session-info"]?.["total-laps"];
+  const { times, cutShort } = timedLaps(winner);
+  const finishMs = lapStartMs(times, times.length + 1);
+  const result =
+    message && !cutShort && times.length === totalLaps && finishMs !== undefined
+      ? { messageId: message.id, finishMs }
+      : null;
+  winnerFinishes.set(session, result);
+  return result;
 }
 
 /**
@@ -200,7 +271,7 @@ interface InferContext {
  */
 function inferLap(
   history: LapHistory,
-  { leaderLap, fraction, allTimes }: InferContext,
+  { leaderLap, fraction, allTimes, notBeforeMs }: InferContext,
   anchorMs: number | undefined,
 ): number | null {
   const firstStartMs = (lap: number) => {
@@ -212,13 +283,16 @@ function inferLap(
   const windowStart = firstStartMs(leaderLap) ?? 0;
   const windowEnd = firstStartMs(leaderLap + 1);
   const missMs = (atMs: number) =>
-    anchorMs !== undefined
-      ? Math.abs(atMs - anchorMs)
-      : atMs < windowStart
-        ? windowStart - atMs
-        : windowEnd !== undefined && atMs >= windowEnd
-          ? atMs - windowEnd
-          : 0;
+    Math.max(
+      notBeforeMs === undefined ? 0 : notBeforeMs - atMs,
+      anchorMs !== undefined
+        ? Math.abs(atMs - anchorMs)
+        : atMs < windowStart
+          ? windowStart - atMs
+          : windowEnd !== undefined && atMs >= windowEnd
+            ? atMs - windowEnd
+            : 0,
+    );
   let best: { lap: number; missMs: number } | undefined;
   // From the leader's lap down: no car is ahead of the leader, and on a tie
   // the later lap wins.
