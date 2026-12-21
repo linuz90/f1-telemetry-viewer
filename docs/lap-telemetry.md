@@ -72,7 +72,7 @@ Read `LapComparison.tips` in lap order. `LapTip.strength` narrows the action fie
 
 `LapTipCheck` is `{ channel: "gapChange", fromM: number, toM: number, compare: "atMost", value: number, unit: "s", label: string }`. Display `label` during the interval. At `toM`, success means `G(toM) - G(fromM) <= value`, where `G` is elapsed seconds on the attempt minus B at the same lap distance. Use the analysis's ±20 m average on the 2 m grid with exact endpoints. The chart uses wider smoothing. An experiment's label names the time to recover from A's loss. For an 80 ms loss, "Gain ≥ 0.080 s" means improve on A by 80 ms to match B, so the target against B is zero. A keep has a negative target to preserve A's advantage over B. Both ignore any deficit carried into the stretch.
 
-Coach and Free show the running change for every check, including ones outside the three stops. Green means the current change meets the target. An early gain can turn into a loss. At a shared gate the closing check gets the final sample before the next check starts.
+Coach and Free show every check's running result, including ones outside the three stops, in the label's own terms: `CoachCheck.marginS` is the target minus the change so far, shown as how much the gain is still short or how much is spare, so it never reads as a gap where positive means a loss. Green means the target is met so far. An early gain can turn into a loss. At a shared gate the closing check gets the final sample before the next check starts.
 
 ## Picking and showing laps
 

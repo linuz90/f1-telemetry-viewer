@@ -1608,22 +1608,23 @@ test("live checks measure only the current stretch, use the tips’ 20 m average
   ]);
   assert.deepEqual(ends, [200, 300]);
   assert.equal(read(99), null);
-  assert.equal(read(100)?.changeS, 0);
+  assert.equal(read(100)?.marginS, 0);
   const mid = read(150)!;
-  assert.ok(Math.abs(mid.changeS + 0.01) < 0.00001);
+  // A 0.01 s gain against a zero target leaves 0.01 s in hand.
+  assert.ok(Math.abs(mid.marginS - 0.01) < 0.00001);
   assert.equal(mid.met, true);
   assert.equal(mid.complete, false);
   // Finishing a check takes precedence at a shared gate.
   assert.deepEqual(read(200), {
     label: experiment.check!.label,
-    changeS: 0.125,
+    marginS: -0.125,
     met: false,
     complete: true,
   });
   assert.equal(read(220)?.met, false);
   assert.deepEqual(read(300), {
     label: keep.check!.label,
-    changeS: -0.125,
+    marginS: 0,
     met: true,
     complete: true,
   });
@@ -1636,6 +1637,6 @@ test("live checks measure only the current stretch, use the tips’ 20 m average
   const line = buildCoachChecks(series, [
     coachTip(0, -0.1, "keep", TRACK_LENGTH),
   ]);
-  assert.equal(line.at(TRACK_LENGTH)?.changeS, -0.1);
+  assert.equal(line.at(TRACK_LENGTH)?.marginS, 0);
   assert.equal(line.at(TRACK_LENGTH)?.met, true);
 });

@@ -55,7 +55,9 @@ export function coachStops(comparison: LapComparison | null) {
 
 export interface CoachCheck {
   label: string;
-  changeS: number;
+  /** Target minus the running gap change, in the label's own frame: positive
+   * is time in hand, negative is how much the gain still falls short. */
+  marginS: number;
   met: boolean;
   complete: boolean;
 }
@@ -74,11 +76,11 @@ export function buildCoachChecks(
   function at(distance: number): CoachCheck | null {
     const check = checks.find((c) => distance >= c.fromM && distance <= c.toM);
     if (!check) return null;
-    const changeS = gapAt(distance) - gapAt(check.fromM);
+    const marginS = check.value - (gapAt(distance) - gapAt(check.fromM));
     return {
       label: check.label,
-      changeS,
-      met: changeS <= check.value,
+      marginS,
+      met: marginS >= 0,
       complete: distance === check.toM,
     };
   }

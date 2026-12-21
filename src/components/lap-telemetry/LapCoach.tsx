@@ -34,7 +34,6 @@ import type { Circuit } from "./cockpit/circuit";
 import type { createRenderer as rendererFactory } from "./cockpit/renderer";
 import { useHoverDistance, type HoverStore } from "./hoverStore";
 import { useLapFullScreen } from "./LapTelemetryFrame";
-import { signed } from "./LapTipsList";
 import { PlaybackControls } from "./PlaybackControls";
 import type { LapPlayback } from "./useLapPlayback";
 import "./cockpit/coach.css";
@@ -459,21 +458,31 @@ function Cockpit({
   );
 }
 
+/**
+ * The running result in the label's own terms: how much of the gain is still
+ * short, or how much is in hand. Its slot keeps one width, so the chip
+ * centred above the HUD holds still as the words change.
+ */
 function CheckValue({ check }: { check: CoachCheck }) {
+  const ms = Math.round(Math.abs(check.marginS) * 1000);
+  const Icon = check.met ? Check : X;
   return (
     <span
       className={cn(
-        "inline-flex shrink-0 items-center gap-1 font-semibold tabular-nums",
+        "coach-check-value inline-flex shrink-0 items-center justify-end gap-[.3em] font-semibold tabular-nums",
         check.met ? "text-ahead" : "text-behind",
       )}
     >
-      {check.complete &&
-        (check.met ? (
-          <Check aria-label="Target met" className="size-3.5" />
-        ) : (
-          <X aria-label="Target missed" className="size-3.5" />
-        ))}
-      {signed(check.changeS, " s")}
+      <Icon
+        aria-label={check.met ? "Target met" : "Target missed"}
+        aria-hidden={!check.complete}
+        className={cn("size-[1.1em]", !check.complete && "invisible")}
+      />
+      {!check.met
+        ? `${(Math.max(ms, 1) / 1000).toFixed(3)} s short`
+        : ms
+          ? `${(ms / 1000).toFixed(3)} s spare`
+          : "on target"}
     </span>
   );
 }

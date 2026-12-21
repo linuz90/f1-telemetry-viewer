@@ -118,3 +118,7 @@
   font-size: clamp(11px, 0.82em, 16px);
   line-height: 1.2;
 }
+/* Wide enough for "✕ 0.000 s short", so swapping words never moves it. */
+.coach-check-value {
+  min-width: 7.9em;
+}
