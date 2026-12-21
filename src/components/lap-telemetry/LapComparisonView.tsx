@@ -276,19 +276,22 @@ export function LapComparisonView({
     [selectedTip, incidentD],
   );
   // Without a hover the cursor rests on the tip in focus, else the one worth
-  // most, so the readouts and the cars on the map open on a moment that
-  // matters, not on dashes. It rests at the corner's slowest point, inside
-  // what the map frames, or halfway down a straight. Zoomed to a sector,
-  // only tips in view count, and the resting point stays inside it.
+  // most (an observation only when nothing else is in view), so the readouts
+  // and the cars on the map open on a moment that matters, not on dashes. It
+  // rests at the corner's slowest point, inside what the map frames, or
+  // halfway down a straight. Zoomed to a sector, only tips in view count, and
+  // the resting point stays inside it.
   const [viewFrom, viewTo] = zoom ?? [0, trackLengthM];
   const restTip =
     selectedTip ??
     comparison?.tips.reduce<LapTip | undefined>(
       (best, tip) =>
-        tip.kind !== "note" &&
         tip.to > viewFrom &&
         tip.from < viewTo &&
-        (!best || Math.abs(tip.timeS) > Math.abs(best.timeS))
+        (!best ||
+          ((tip.kind === "note") === (best.kind === "note")
+            ? Math.abs(tip.timeS) > Math.abs(best.timeS)
+            : best.kind === "note"))
           ? tip
           : best,
       undefined,

@@ -1567,7 +1567,7 @@ function throughMinimum(lap: PreparedLap, e: UnitLapEvidence) {
   const sequence: number[] = [];
   scan(lap, from, to, (i) => {
     const g = lap.gear[i];
-    if (g <= 0) return;
+    if (g <= 0 || i + 1 >= lap.d.length) return;
     if (g !== sequence.at(-1)) sequence.push(g);
     gears.set(
       g,
@@ -1721,7 +1721,12 @@ function pathEvidence(lap: PreparedLap, other: PreparedLap, u: CornerUnit) {
     angle = 0,
     previous: number | undefined;
   const turns: { d: number; angle: number }[] = [];
-  const end = Math.min(u.to, Math.max(u.flatD, u.apexD + EXIT_SAMPLE_M));
+  // Stop a tangent short of the line, where the lap's end would flatten it.
+  const end = Math.min(
+    u.to,
+    lap.trackLengthM - PATH_TANGENT_M,
+    Math.max(u.flatD, u.apexD + EXIT_SAMPLE_M),
+  );
   for (let d = u.from; d <= end; d += GRID_STEP_M) {
     const dx = valueAt(lap.d, p.x, d + PATH_TANGENT_M) - valueAt(lap.d, p.x, d);
     const dz = valueAt(lap.d, p.z, d + PATH_TANGENT_M) - valueAt(lap.d, p.z, d);
