@@ -106,14 +106,23 @@ function incidentMomentS(
           atMs,
         );
   // A completed lap first: a borrowed time (a car that stopped on its lap)
-  // can be far out.
+  // can be far out. Of two, the quicker: an even pace round the lap puts
+  // the car where it was, and a slow lap was slow somewhere (a car that
+  // stopped and went on put the moment 8 s out).
   for (const borrow of [false, true]) {
-    for (const [i, lap] of laps.entries()) {
-      const atMs = passMs(histories[i], lap.lapNumber, fraction, borrow);
-      const lapMs = lapDurationMs(histories[i], lap.lapNumber, borrow);
-      if (atMs !== undefined && lapMs !== undefined)
-        return acrossTheLine(atMs, lapMs) / 1000;
-    }
+    const timed = laps
+      .map((lap, i) => ({
+        i,
+        atMs: passMs(histories[i], lap.lapNumber, fraction, borrow),
+        lapMs: lapDurationMs(histories[i], lap.lapNumber, borrow),
+      }))
+      .filter(
+        (entry): entry is { i: number; atMs: number; lapMs: number } =>
+          entry.atMs !== undefined && entry.lapMs !== undefined,
+      )
+      .sort((a, b) => a.lapMs - b.lapMs);
+    if (timed.length > 0)
+      return acrossTheLine(timed[0].atMs, timed[0].lapMs) / 1000;
   }
   // Neither car finished a lap to time it by (a first-lap crash out): the
   // field's fastest time for that lap stands in, and the replay finds the

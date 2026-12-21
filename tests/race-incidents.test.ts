@@ -286,3 +286,22 @@ test("a collision after the winner's message is not put on the last lap", () => 
   // On the slowing-down lap, which the lap history and recording don't hold.
   assert.equal(raceIncident(race, { ...onLastLap, id: 6 }), null);
 });
+
+test("the moment comes from the involved car that kept an even pace", () => {
+  // Car 7 stopped on lap 1 and took 160 s; car 8, a lap ahead, ran 60 s laps
+  // and reached 3700 m of lap 2 at 60 + 0.925 × 60 = 115.5 s.
+  const race = session([driver(7, [160_000]), driver(8, [60_000, 60_000])]);
+  const incident = raceIncident(
+    race,
+    event({
+      "involved-drivers": [7, 8],
+      "lap-distance": 3700,
+      "car-laps": [1, 2],
+    }),
+  );
+  assert.ok(
+    incident?.momentS !== undefined &&
+      Math.abs(incident.momentS - 115.5) < 0.01,
+    String(incident?.momentS),
+  );
+});
