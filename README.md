@@ -110,6 +110,7 @@ Pits n' Giggles bundles the viewer under `/save-viewer/` and serves its own sess
 | ----------------------------- | ---------------------- | ----------------------------------------------------------------------------- |
 | `VITE_BASE_PATH`              | `/save-viewer/`        | Base path for assets, API calls and routes                                    |
 | `VITE_APP_NAME`               | `Pits n' Giggles`      | Product name in labels and the upload screen                                  |
+| `VITE_APP_LOGO_URL`           | `/logo.png`            | Logo in the top bar and while loading; unset keeps the stopwatch              |
 | `VITE_THEME`                  | `dark`                 | Forces `dark` or `light` instead of the system setting (`?theme=` still wins) |
 | `VITE_EXTERNAL_LINK_TEMPLATE` | `/legacy/{slug}`       | Link from every session page to the host's view of the same save              |
 | `VITE_EXTERNAL_LINK_LABEL`    | `Legacy View`          | Label for that link                                                           |
