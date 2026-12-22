@@ -31,6 +31,7 @@ import { Tooltip } from "../Tooltip";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { Skeleton } from "../ui/Skeleton";
 import type { Circuit } from "./cockpit/circuit";
+import { clock, sessionTime } from "./cockpit/sun";
 import type { createRenderer as rendererFactory } from "./cockpit/renderer";
 import { useHoverDistance, type HoverStore } from "./hoverStore";
 import { useLapFullScreen } from "./LapTelemetryFrame";
@@ -50,6 +51,9 @@ type Mode = "Coach" | "Free";
 type Corner = { distanceM: number; number: number };
 interface Props {
   layout: string;
+  /** Lap A's session: its local time of day (minutes) and weather light the scene. */
+  timeOfDay?: number;
+  weather?: string;
   series: LapSeriesSet;
   lines: LapLine[];
   batteryMj: number;
@@ -97,6 +101,9 @@ export function LapCoach(props: Props) {
 }
 
 function Cockpit({
+  layout,
+  timeOfDay,
+  weather,
   track,
   createRenderer,
   series,
@@ -183,7 +190,11 @@ function Cockpit({
     // Defer setup until after mount, including Strict Mode's trial mount.
     const id = requestAnimationFrame(() => {
       try {
-        renderer.current = createRenderer(el, track, model);
+        renderer.current = createRenderer(el, track, model, {
+          layout,
+          timeOfDay,
+          weather,
+        });
         setError("");
         observer.observe(el);
         resize();
@@ -201,7 +212,17 @@ function Cockpit({
       renderer.current?.dispose();
       renderer.current = null;
     };
-  }, [createRenderer, model, track, store, retry, onReady]);
+  }, [
+    createRenderer,
+    model,
+    track,
+    store,
+    retry,
+    onReady,
+    layout,
+    timeOfDay,
+    weather,
+  ]);
   const cycle = () => setLead(leads[(leads.indexOf(lead) + 1) % leads.length]);
   function seek(m: number) {
     store.set(null);
@@ -304,6 +325,7 @@ function Cockpit({
   const missing = lines.flatMap((line, index) =>
     line.recorded ? [] : [index ? "B" : "A"],
   );
+  const session = sessionTime(layout, timeOfDay);
   return (
     <div
       ref={ref}
@@ -414,6 +436,19 @@ function Cockpit({
               {drive ? <Minimize /> : <Maximize />}
               {drive ? "Exit" : "Drive"}
             </button>
+            <Tooltip
+              text={
+                session.recorded
+                  ? "Lit for the session's time of day and weather"
+                  : "No time of day recorded: lit for the race's usual start"
+              }
+            >
+              <div className="rounded bg-zinc-950/70 px-2 py-1 text-2xs tabular-nums">
+                {clock(session.minutes)}
+                {session.recorded ? "" : " race time"}
+                {weather ? ` · ${weather}` : ""}
+              </div>
+            </Tooltip>
             {missing.length > 0 && (
               <div className="rounded bg-zinc-950/70 px-2 py-1 text-2xs">
                 Approximate line · {missing.join(" & ")}

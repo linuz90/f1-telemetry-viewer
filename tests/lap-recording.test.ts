@@ -402,6 +402,7 @@ test("a recording pairs with its Just_in_case session JSON", () => {
         "sector-2-lap-distance-start": "1757.05",
         "sector-3-lap-distance-start": "3178.6",
         weather: "Clear",
+        "time-of-day": 977,
       },
       "classification-data": [
         {
@@ -440,6 +441,7 @@ test("a recording pairs with its Just_in_case session JSON", () => {
     trackLengthM: 5276,
     sectorStartsM: [1757.05, 3178.6],
     weather: "Clear",
+    timeOfDay: 977,
     ersMaxCapacityJ: 4_000_000,
     lapTimings: {
       3: [

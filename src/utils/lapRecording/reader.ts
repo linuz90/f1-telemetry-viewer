@@ -110,6 +110,7 @@ interface PairableSession {
     "sector-2-lap-distance-start"?: unknown;
     "sector-3-lap-distance-start"?: unknown;
     weather?: unknown;
+    "time-of-day"?: unknown;
   };
   "classification-data"?: {
     index: number;
@@ -156,6 +157,8 @@ export function buildRecordingPairing(
     sectorStartsM:
       sector2 && sector3 && sector3 > sector2 ? [sector2, sector3] : undefined,
     weather: typeof info.weather === "string" ? info.weather : undefined,
+    // Zero in older exports and offline events that never set it.
+    timeOfDay: finitePositive(info["time-of-day"]),
     // Every car runs the same store, so the first car that reports it will do.
     ersMaxCapacityJ: drivers
       ?.map((d) => finitePositive(d["car-status"]?.["ers-max-capacity"]))
@@ -439,7 +442,7 @@ export async function openLapArchive(
  * the manifest, completeness rules, pairing, or anything else a manifest is
  * computed from changes.
  */
-export const LAP_MANIFEST_CACHE_VERSION = 4;
+export const LAP_MANIFEST_CACHE_VERSION = 5;
 
 /**
  * Open a `.pngt` and build its manifest: session metadata, drivers, and every
@@ -571,6 +574,7 @@ export async function openLapRecording(
     playerIndex: pairing?.playerIndex,
     sectorStartsM: pairing?.sectorStartsM,
     weather: pairing?.weather,
+    timeOfDay: pairing?.timeOfDay,
     ersMaxCapacityJ: pairing?.ersMaxCapacityJ,
     drivers,
   };

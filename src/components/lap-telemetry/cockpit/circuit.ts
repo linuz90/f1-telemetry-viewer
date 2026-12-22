@@ -1,6 +1,7 @@
 import * as T from "three";
 import { roadSection, type CoachModel } from "../../../analysis/lapCoach";
 import { asphalt, landscape } from "./surface";
+import type { Lighting } from "./lighting";
 
 type Side = "L" | "R";
 type Span = [Side, number, number];
@@ -109,7 +110,14 @@ function at(f: Gate, lateral: number, height = 0) {
 
 // Spatial batches let the frustum skip distant corners without one draw per
 // kerb, window, seat or tree. The world is static once the laps are selected.
-function scenery(scene: T.Scene) {
+function scenery(scene: T.Scene, light: Lighting) {
+  const graded = new Map<string, T.Color>();
+  const shade = (ink: string) => {
+    const hex = paint[ink] ?? ink;
+    let c = graded.get(hex);
+    if (!c) graded.set(hex, (c = light.grade(hex)));
+    return c;
+  };
   const batches = new Map<number, { positions: number[]; colors: number[] }>();
   const color = new T.Color();
   const cube = new T.BoxGeometry().toNonIndexed(),
@@ -131,8 +139,8 @@ function scenery(scene: T.Scene) {
     ink: string,
   ) {
     const buf = batch(a);
-    color.set(paint[ink] ?? ink);
-    if (ink === "glow") color.multiplyScalar(1.6);
+    color.copy(shade(ink));
+    if (ink === "glow") color.multiplyScalar(1 + 0.6 * light.lamps);
     for (const p of [a, b, c, a, c, d]) {
       buf.positions.push(p.x, p.y, p.z);
       buf.colors.push(color.r, color.g, color.b);
@@ -153,7 +161,7 @@ function scenery(scene: T.Scene) {
     const { position, normal } = (tree ? crown : cube).attributes;
     const cos = Math.cos(yaw),
       sin = Math.sin(yaw);
-    color.set(paint[ink] ?? ink);
+    color.copy(shade(ink));
     for (let i = 0; i < position.count; i++) {
       v.fromBufferAttribute(position, i);
       const x = v.x * w - v.y * h * tilt,
@@ -164,11 +172,11 @@ function scenery(scene: T.Scene) {
         p.z + z * cos - x * sin,
       );
       v.fromBufferAttribute(normal, i);
-      const light =
+      const shine =
         ink === "glow"
-          ? 2.4
+          ? 0.9 + 1.5 * light.lamps
           : 0.74 + 0.25 * v.y + 0.15 * (v.x * cos + v.z * sin);
-      buf.colors.push(color.r * light, color.g * light, color.b * light);
+      buf.colors.push(color.r * shine, color.g * shine, color.b * shine);
     }
   }
   function finish() {
@@ -192,11 +200,12 @@ export function buildCircuit(
   scene: T.Scene,
   detail: Circuit,
   coach: CoachModel,
+  light: Lighting,
 ) {
   const gates = detail.edges.map((_, m) => roadSection(detail.edges, m));
   const gate = (m: number) =>
     gates[m % gates.length] ?? roadSection(detail.edges, m);
-  const { face, block, finish } = scenery(scene);
+  const { face, block, finish } = scenery(scene, light);
   let seed = detail.circuit;
   const random = () => {
     seed = (seed * 1664525 + 1013904223) >>> 0;
@@ -258,8 +267,15 @@ export function buildCircuit(
     }
   };
   const len = gates.length;
-  scene.add(asphalt(gates, coach));
-  const terrainHeight = landscape(scene, detail, gates, roadside, random);
+  scene.add(asphalt(gates, coach, light));
+  const terrainHeight = landscape(
+    scene,
+    detail,
+    gates,
+    roadside,
+    random,
+    light,
+  );
   for (const s of ["L", "R"] as const) {
     strip(s, 0, len, -0.11, 0.1, 0.016, "edge");
     const reach = grassReach(gates, s, 26);

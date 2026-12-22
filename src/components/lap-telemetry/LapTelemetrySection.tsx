@@ -140,6 +140,7 @@ function prepareCandidate(
       sectorEndsMs: recorded?.sectorEndsMs,
       compound: candidate.compound,
       weather: manifest.weather,
+      timeOfDay: manifest.timeOfDay,
       ersMaxCapacityJ: manifest.ersMaxCapacityJ,
     },
     manifest.trackLengthM,

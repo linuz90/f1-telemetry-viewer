@@ -1,10 +1,11 @@
 import * as T from "three";
 import { roadSection, type CoachModel } from "../../../analysis/lapCoach";
 import type { Circuit } from "./circuit";
+import type { Lighting } from "./lighting";
 type Gate = ReturnType<typeof roadSection>;
 
 /** Along-track metres, metres across the worn line and its strength. */
-export function asphalt(gates: Gate[], coach: CoachModel) {
+export function asphalt(gates: Gate[], coach: CoachModel, light: Lighting) {
   const positions: number[] = [],
     wear: number[] = [],
     indices: number[] = [];
@@ -23,7 +24,10 @@ export function asphalt(gates: Gate[], coach: CoachModel) {
   geometry.setAttribute("position", new T.Float32BufferAttribute(positions, 3));
   geometry.setAttribute("wear", new T.Float32BufferAttribute(wear, 3));
   geometry.setIndex(indices);
-  const mat = new T.MeshBasicMaterial({ color: "#2d3d5d", side: T.DoubleSide });
+  const mat = new T.MeshBasicMaterial({
+    color: light.grade("#2d3d5d"),
+    side: T.DoubleSide,
+  });
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader =
       "attribute vec3 wear; varying vec3 vRoad;\n" +
@@ -70,21 +74,31 @@ export function landscape(
   gates: Gate[],
   roadside: (m: number, s: "L" | "R", o: number) => T.Vector3,
   random: () => number,
+  light: Lighting,
 ) {
   const sky = new T.Mesh(
     new T.SphereGeometry(5400, 32, 24),
     new T.ShaderMaterial({
       side: T.BackSide,
       depthWrite: false,
+      uniforms: {
+        top: { value: light.sky.top },
+        mid: { value: light.sky.mid },
+        horizon: { value: light.sky.horizon },
+        glow: { value: light.sky.glow },
+        sun: { value: light.sun },
+      },
       vertexShader: `varying vec3 dir;
  void main(){dir=position;gl_Position=projectionMatrix*viewMatrix*vec4(position+cameraPosition,1.);}`,
       fragmentShader: `varying vec3 dir;
+ uniform vec3 top,mid,horizon,glow,sun;
  void main(){
  vec3 n=normalize(dir);
  float h=max(0.,n.y);
- vec3 c=mix(vec3(.12,.10,.20),vec3(.019,.032,.09),smoothstep(.0,.11,h));
- c=mix(c,vec3(.002,.006,.04),smoothstep(.05,.4,h));
- c+=vec3(.07,.012,.02)*pow(max(0.,dot(n,normalize(vec3(-.5,.04,-.87)))),6.);
+ vec3 c=mix(horizon,mid,smoothstep(.0,.11,h));
+ c=mix(c,top,smoothstep(.05,.4,h));
+ vec3 toward=normalize(vec3(sun.x,.04,sun.z));
+ c+=glow*.12*pow(max(0.,dot(n,toward)),6.);
  gl_FragColor=vec4(c,1.);
  #include <colorspace_fragment>
  }`,
@@ -126,7 +140,7 @@ export function landscape(
         new T.MeshBasicMaterial({
           fog: false,
           side: T.DoubleSide,
-          color: ["#525979", "#394765", "#223449"][layer],
+          color: light.grade(["#525979", "#394765", "#223449"][layer]),
         }),
       ),
     );
@@ -232,7 +246,10 @@ export function landscape(
   const g = new T.BufferGeometry();
   g.setAttribute("position", new T.Float32BufferAttribute(positions, 3));
   g.setIndex(indices);
-  const mat = new T.MeshBasicMaterial({ side: T.DoubleSide, color: "#132636" });
+  const mat = new T.MeshBasicMaterial({
+    side: T.DoubleSide,
+    color: light.grade("#132636"),
+  });
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader =
       "varying float altitude;\n" +

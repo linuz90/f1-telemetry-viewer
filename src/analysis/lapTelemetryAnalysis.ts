@@ -305,6 +305,8 @@ export interface LapContext {
   sectorEndsMs?: [number, number];
   compound?: string;
   weather?: string;
+  /** The session's local time of day, minutes since midnight. */
+  timeOfDay?: number;
   /** Battery store size from the paired session JSON, joules. */
   ersMaxCapacityJ?: number;
 }

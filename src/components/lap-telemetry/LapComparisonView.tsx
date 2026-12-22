@@ -585,6 +585,8 @@ export function LapComparisonView({
       {cockpit && lines && (
         <LapCoach
           layout={layout}
+          timeOfDay={laps[0].context.timeOfDay}
+          weather={laps[0].context.weather}
           onReady={setReady}
           series={series}
           lines={lines}

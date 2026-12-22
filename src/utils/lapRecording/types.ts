@@ -88,6 +88,8 @@ export interface RecordingPairing {
   /** Lap distances where sectors 2 and 3 start. */
   sectorStartsM?: [number, number];
   weather?: string;
+  /** The game's local time of day for the session, minutes since midnight. */
+  timeOfDay?: number;
   /** Battery store size; 5.0.0-beta.2 records the store only as a percentage of it. */
   ersMaxCapacityJ?: number;
   /** Each driver's official timing by lap (index 0 = lap 1), keyed by driver index. */
@@ -117,6 +119,8 @@ export interface LapRecordingManifest {
   playerIndex?: number;
   sectorStartsM?: [number, number];
   weather?: string;
+  /** The game's local time of day for the session, minutes since midnight. */
+  timeOfDay?: number;
   ersMaxCapacityJ?: number;
   /** Imported into this browser (a friend's file), not read from the telemetry folder. */
   imported?: boolean;

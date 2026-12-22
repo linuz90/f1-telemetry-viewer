@@ -6,21 +6,24 @@ import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { buildCircuit, type Circuit } from "./circuit";
 import { makeCar } from "./car";
 import { racingLines } from "./lines";
+import { lightingFor } from "./lighting";
 import type { CoachFrame, CoachModel } from "../../../analysis/lapCoach";
 
 export function createRenderer(
   canvas: HTMLCanvasElement,
   track: Circuit,
   coach: CoachModel,
+  session: { layout: string; timeOfDay?: number; weather?: string },
 ) {
+  const light = lightingFor(session.layout, session.timeOfDay, session.weather);
   const renderer = new T.WebGLRenderer({ canvas, alpha: false });
   const scene = new T.Scene();
-  scene.fog = new T.FogExp2("#233450", 0.00112);
+  scene.fog = new T.FogExp2(light.fog, light.fogDensity);
   const camera = new T.PerspectiveCamera(38.5, 16 / 9, 0.11, 9000);
-  const sun = new T.DirectionalLight("#f0e2d5", 2.05);
-  sun.position.set(-0.42, 0.73, -0.52);
-  scene.add(sun, new T.HemisphereLight("#cedfff", "#344361", 1.58));
-  buildCircuit(scene, track, coach);
+  const sun = new T.DirectionalLight(light.sunColor, light.sunIntensity);
+  sun.position.copy(light.sun);
+  scene.add(sun, new T.HemisphereLight(...light.hemi));
+  buildCircuit(scene, track, coach, light);
   const style = getComputedStyle(canvas);
   const colors = ["--color-chart-you", "--color-chart-compare"].map((name) =>
     style.getPropertyValue(name).trim(),
@@ -37,7 +40,14 @@ export function createRenderer(
     new T.WebGLRenderTarget(1, 1, { type: T.HalfFloatType, samples: 4 }),
   );
   composer.addPass(new RenderPass(scene, camera));
-  composer.addPass(new UnrealBloomPass(new T.Vector2(1, 1), 0.32, 0.3, 0.82));
+  composer.addPass(
+    new UnrealBloomPass(
+      new T.Vector2(1, 1),
+      light.bloom[0],
+      0.3,
+      light.bloom[1],
+    ),
+  );
   composer.addPass(new OutputPass());
   const tag = new T.Vector3();
   return {
