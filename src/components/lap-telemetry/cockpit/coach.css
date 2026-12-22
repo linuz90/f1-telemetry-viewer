@@ -1,4 +1,4 @@
-/* Dusk and its instruments keep the viewer's dark palette in either theme. */
+/* The instruments stay dark in either theme and all session lighting. */
 .lap-coach {
   --color-tone-100: var(--color-zinc-100);
   --color-tone-300: var(--color-zinc-300);
@@ -59,6 +59,24 @@
   gap: 0.9em;
   margin-bottom: 0.45em;
   padding: 0.45em 0.85em;
+}
+/* The onboard instruments sit on the halo. Small or tall views keep the
+   HUD at the foot of the screen, clear of the mirrors and the road. */
+.coach-view {
+  container-type: size;
+}
+@container (min-width: 700px) and (min-aspect-ratio: 3/2) and (min-height: 340px) {
+  .coach-hud {
+    top: 68%;
+    bottom: auto;
+    transform: translateY(-50%);
+    font-size: clamp(11px, min(1.25cqw, 2.45cqh), 20px);
+  }
+  .coach-check {
+    top: 100%;
+    bottom: auto;
+    margin: 0.45em 0 0;
+  }
 }
 /* Wide enough for "✕ 0.000 s short", so swapping words never moves it. */
 .coach-check-value {
@@ -138,5 +156,19 @@
   }
   .coach-hud {
     font-size: min(10px, 3cqw);
+  }
+}
+/* The comparison HUD is wider than the gap between mirrors in a phone
+   preview. Give it its own row outside the picture until Drive opens. */
+@container (max-width: 450px) {
+  .coach-view:not(.lap-coach.fixed *) {
+    --hud-height: 48px;
+    margin-bottom: var(--hud-height);
+    .coach-hud {
+      top: calc(100% + var(--hud-height) / 2);
+      bottom: auto;
+      transform: translateY(-50%);
+      box-shadow: none;
+    }
   }
 }

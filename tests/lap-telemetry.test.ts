@@ -1480,6 +1480,7 @@ test("Lap Coach follows each clock through the finish and keeps the HUD at equal
     a.time[i] = d / 80;
     b.time[i] = d / 64;
     b.channels.throttle[i] = d / 40;
+    a.channels.rpm[i] = 9000 + d;
   });
   const coach = buildLapCoach(series, lines, cockpit.edges, 4);
   const start = coach.sample(0, 0);
@@ -1489,6 +1490,7 @@ test("Lap Coach follows each clock through the finish and keeps the HUD at equal
   const expected = roadSection(cockpit.edges, (768 * 4323) / 4000);
   assert.ok(Math.abs(frame.ghost!.x - expected.x) < 0.001);
   assert.equal(frame.reference?.throttle, 0.2);
+  assert.equal(frame.rpm, 9800);
   assert.equal(frame.delta, coach.sample(800, 0).delta);
   b.time.set(a.time);
   assert.ok(

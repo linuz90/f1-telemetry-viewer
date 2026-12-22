@@ -174,6 +174,7 @@ export function buildLapCoach(
         opacity: fade * fade * (3 - 2 * fade),
       },
       time,
+      rpm: valueAt(grid, a.channels.rpm, d),
       gear: a.channels.gear[Math.min(i, grid.length - 1)],
       battery: a.ersRecorded.store
         ? clamp(valueAt(grid, a.channels.ersMj, d) / batteryMj, 0, 1)

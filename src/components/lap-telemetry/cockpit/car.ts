@@ -1,15 +1,16 @@
 import * as T from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
+import { halo, monocoque, stripes } from "./bodywork";
 import type { CoachFrame } from "../../../analysis/lapCoach";
 
 // Local +x points right, -z down the nose. The eye is over the origin.
 // Tyre centres and halo height are calibrated in the 38.5° onboard view.
 export function makeCar(ghost: boolean, accent: string) {
   const root = new T.Group();
-  const carbon = "#101621",
-    graphite = "#293345",
-    ice = "#bbcfe3",
-    rubber = "#151a22";
+  const carbon = "#11161f",
+    graphite = "#313b47",
+    ice = "#d4dee8",
+    rubber = "#191b20";
   const materials = new Map<string, T.MeshPhongMaterial>();
   function part(
     g: T.BufferGeometry,
@@ -19,21 +20,43 @@ export function makeCar(ghost: boolean, accent: string) {
     z = 0,
     parent = root,
   ) {
-    let mat = materials.get(ink);
+    const painted = !ghost && !!g.attributes.color;
+    const key = painted ? "paint" : ink;
+    let mat = materials.get(key);
     if (!mat) {
-      const color = new T.Color(ink);
+      const color = new T.Color(painted ? "#ffffff" : ink);
       if (ghost)
         color
           .set(accent)
           .multiplyScalar(ink === rubber || ink === carbon ? 0.44 : 1.55);
       mat = new T.MeshPhongMaterial({
         color,
-        specular: ink === rubber ? 0x343b49 : 0x505664,
-        shininess: ink === rubber ? 10 : 48,
+        vertexColors: painted,
+        specular: ink === rubber ? 0x45454a : 0x565e68,
+        shininess: ink === rubber ? 16 : 58,
         transparent: ghost,
         emissive: ghost ? color.clone().multiplyScalar(0.38) : 0,
       });
-      materials.set(ink, mat);
+      if (!ghost && ink === rubber) {
+        // Circumferential wear bands stay legible on a spinning slick.
+        const data = new Uint8Array(256 * 4);
+        for (let i = 0; i < 256; i++) {
+          const v =
+            205 +
+            9 * Math.cos(i * 0.38) +
+            8 * Math.sin(i * 1.77) +
+            10 * Math.sin(i * 12.23);
+          data.set([v, v, v, 255], i * 4);
+        }
+        const wear = new T.DataTexture(data, 1, 256);
+        wear.magFilter = T.LinearFilter;
+        wear.minFilter = T.LinearMipmapLinearFilter;
+        wear.generateMipmaps = true;
+        wear.needsUpdate = true;
+        mat.map = wear;
+        mat.specularMap = wear;
+      }
+      materials.set(key, mat);
     }
     const mesh = new T.Mesh(g, mat);
     mesh.position.set(x, y, z);
@@ -63,7 +86,10 @@ export function makeCar(ghost: boolean, accent: string) {
     const curve = new T.CatmullRomCurve3(
       points.map((p) => new T.Vector3(...p)),
     );
-    part(new T.TubeGeometry(curve, points.length * 6, r, 10, false), ink);
+    return part(
+      new T.TubeGeometry(curve, points.length * 6, r, 12, false),
+      ink,
+    );
   }
   const wheels: T.Group[] = [];
   function wheel(x: number, z: number, w: number, front: boolean) {
@@ -75,14 +101,21 @@ export function makeCar(ghost: boolean, accent: string) {
     // A rounded slick shoulder, flat tread, recessed rim and sidewall rings.
     const profile = [
       [0, -0.5],
-      [0.29, -0.5],
-      [0.332, -0.49],
+      [0.265, -0.491],
+      [0.29, -0.505],
+      [0.32, -0.5],
+      [0.339, -0.477],
+      [0.351, -0.44],
       [0.355, -0.4],
       [0.36, -0.28],
+      [0.361, 0],
       [0.36, 0.28],
       [0.355, 0.4],
-      [0.332, 0.49],
-      [0.29, 0.5],
+      [0.351, 0.44],
+      [0.339, 0.477],
+      [0.32, 0.5],
+      [0.29, 0.505],
+      [0.265, 0.491],
       [0, 0.5],
     ];
     part(
@@ -98,9 +131,9 @@ export function makeCar(ghost: boolean, accent: string) {
     ).rotation.z = Math.PI / 2;
     for (const s of [-1, 1]) {
       for (const [r, t, ink] of [
-        [0.303, 0.009, accent],
-        [0.248, 0.008, graphite],
-        [0.32, 0.002, ice],
+        [0.303, 0.0045, accent],
+        [0.244, 0.006, graphite],
+        [0.232, 0.002, ice],
       ] as const)
         part(
           new T.TorusGeometry(r, t, 6, 56),
@@ -128,24 +161,87 @@ export function makeCar(ghost: boolean, accent: string) {
       ).rotation.z = Math.PI / 2;
     }
   }
-  // Taper the nose towards the main plane, with two narrow paint stripes.
-  function nose(x: number, y: number, w: number, h: number, ink: string) {
-    const shape = new RoundedBoxGeometry(w, h, 2.28, 5, 0.07);
-    const attr = shape.attributes.position;
-    for (let i = 0; i < attr.count; i++) {
-      const t = (attr.getZ(i) + 1.14) / 2.28;
-      attr.setXY(
-        i,
-        (x + attr.getX(i)) * (0.36 + 0.64 * t),
-        attr.getY(i) * (0.41 + 0.59 * t) + y + 0.48 * t - 0.14 * t * t,
-      );
-    }
-    shape.computeVertexNormals();
-    part(shape, ink, 0, 0, -2.13);
+  const arch = part(halo(accent), ice);
+  if (!ghost)
+    stripes(
+      arch,
+      "#ffffff",
+      [
+        [0.59, 0.023, graphite],
+        [0.628, 0.023, graphite],
+        [0.666, 0.023, graphite],
+      ],
+      (x, y) => 2 * Math.abs(x) - (y - 0.8) * 0.46,
+    );
+  const skin = monocoque(accent);
+  part(skin, ice);
+  part(skin, ice).scale.x = -1;
+  // The halo's central foot and the nose aerial on the centre line.
+  tube(
+    [
+      [0, 0.884, -1.118],
+      [0, 0.816, -1.101],
+      [0, 0.741, -1.085],
+    ],
+    0.012,
+    carbon,
+  );
+  box(0, 0.747, -1.113, 0.061, 0.025, 0.128, graphite, 0.012);
+  for (const s of [-1, 1]) {
+    part(
+      new T.CylinderGeometry(0.005, 0.006, 0.003, 12),
+      ice,
+      s * 0.017,
+      0.76,
+      -1.074,
+    );
+    part(
+      new T.CylinderGeometry(0.002, 0.002, 0.004, 6),
+      carbon,
+      s * 0.017,
+      0.76,
+      -1.074,
+    );
   }
-  nose(0, 0.255, 0.61, 0.38, ice);
-  nose(0, 0.344, 0.13, 0.224, carbon);
-  nose(0, 0.358, 0.052, 0.203, accent);
+  tube(
+    [
+      [0, 0.65, -1.59],
+      [0, 0.71, -1.59],
+      [0, 0.937, -1.59],
+    ],
+    0.0012,
+    carbon,
+  );
+  box(0, 0.672, -1.59, 0.019, 0.026, 0.05, carbon, 0.008);
+  // A flattened wishbone or mirror stay between two mounting points.
+  function blade(
+    a: Point,
+    b: Point,
+    thickness: number,
+    chord: number,
+    ink: string,
+  ) {
+    const start = new T.Vector3(...a),
+      end = new T.Vector3(...b);
+    const mid = start.clone().lerp(end, 0.5);
+    const beam = box(
+      mid.x,
+      mid.y,
+      mid.z,
+      start.distanceTo(end),
+      thickness,
+      chord,
+      ink,
+      thickness * 0.46,
+    );
+    const { x, y, z } = end.sub(start);
+    beam.rotation.set(
+      0,
+      -Math.atan2(z, x),
+      Math.atan2(y, Math.hypot(x, z)),
+      "YXZ",
+    );
+  }
   box(0, 0.13, -3.04, 1.88, 0.065, 0.51, carbon, 0.025);
   for (let i = 0; i < 3; i++)
     box(
@@ -155,115 +251,83 @@ export function makeCar(ghost: boolean, accent: string) {
       1.84,
       0.034,
       0.18,
-      i === 2 ? accent : graphite,
+      i === 2 ? graphite : carbon,
       0.014,
     ).rotation.x = -0.14;
   for (const s of [-1, 1]) {
     wheel(0.795 * s, -2.45, 0.332, true);
     wheel(0.76 * s, 1.1, 0.39, false);
     box(0.935 * s, 0.195, -3.04, 0.032, 0.245, 0.57, ice, 0.015);
-    for (const h of [0.26, 0.47]) {
-      for (const z of [-1.47, -2.61])
-        tube(
-          [
-            [0.19 * s, h + 0.065, z],
-            [0.43 * s, h + 0.032, (z - 2.45) / 2],
-            [0.71 * s, h, -2.45],
-          ],
-          0.024,
-          carbon,
-        );
+    for (const h of [0.255, 0.48]) {
+      blade(
+        [s * 0.117, h - 0.056, -2.61],
+        [s * 0.665, h, -2.45],
+        0.023,
+        0.083,
+        carbon,
+      );
+      blade(
+        [s * 0.155, h + 0.05, -1.52],
+        [s * 0.658, h, -2.45],
+        0.029,
+        0.085,
+        carbon,
+      );
     }
-    tube(
-      [
-        [0.2 * s, 0.62, -1.7],
-        [0.46 * s, 0.46, -2.055],
-        [0.71 * s, 0.31, -2.43],
-      ],
-      0.027,
+    blade(
+      [s * 0.14, 0.598, -1.645],
+      [s * 0.649, 0.274, -2.4],
+      0.023,
+      0.041,
       graphite,
     );
-    tube(
-      [
-        [0.2 * s, 0.62, -1.69],
-        [0.46 * s, 0.48, -2.055],
-        [0.71 * s, 0.33, -2.43],
-      ],
-      0.007,
-      ice,
-    );
+    box(s * 0.602, 0.454, -2.454, 0.066, 0.21, 0.223, carbon, 0.032);
+    box(s * 0.599, 0.533, -2.46, 0.088, 0.014, 0.234, graphite, 0.006);
     box(0.48 * s, 0.355, 0.38, 0.54, 0.52, 1.58, graphite, 0.17);
-    box(0.52 * s, 0.58, 0.34, 0.45, 0.116, 1.41, ice, 0.057);
-    box(0.51 * s, 0.57, -0.41, 0.4, 0.11, 0.08, carbon, 0.04);
-    tube(
-      [
-        [0.33 * s, 0.65, -0.61],
-        [0.51 * s, 0.704, -0.77],
-        [0.61 * s, 0.756, -1.02],
-      ],
-      0.018,
+    box(0.505 * s, 0.575, 0.1, 0.47, 0.126, 1.93, graphite, 0.061);
+    box(0.51 * s, 0.545, -0.84, 0.4, 0.11, 0.08, carbon, 0.04);
+    // A horizontal wing and a swept lower pylon carry the pod underneath.
+    blade(
+      [s * 0.215, 0.675, -1.137],
+      [s * 0.529, 0.667, -1.326],
+      0.014,
+      0.062,
       graphite,
     );
-    box(0.611 * s, 0.76, -1.079, 0.229, 0.084, 0.144, ice, 0.03);
-    box(0.611 * s, 0.76, -1.003, 0.197, 0.059, 0.013, graphite, 0.006);
-    box(0.611 * s, 0.757, -0.994, 0.182, 0.047, 0.006, "#384e62", 0.003);
+    blade(
+      [s * 0.354, 0.62, -0.8],
+      [s * 0.67, 0.665, -1.262],
+      0.014,
+      0.024,
+      carbon,
+    );
+    if (ghost)
+      box(s * 0.609, 0.693, -1.228, 0.27, 0.065, 0.097, ice, 0.015).rotation.y =
+        -s * 0.31;
   }
-  const mirror = (points: Point[]): Point[] => [
-    ...points
-      .slice(1)
-      .reverse()
-      .map(([x, y, z]): Point => [-x, y, z]),
-    ...points,
-  ];
-  const rim = mirror([
-    [0, 0.735, -1.001],
-    [0.182, 0.724, -0.958],
-    [0.287, 0.704, -0.779],
-    [0.35, 0.711, -0.429],
-    [0.365, 0.708, 0.24],
-  ]);
-  tube(rim, 0.078, ice);
-  tube(
-    rim.map(([x, y, z]) => [x * 0.9, y + 0.012, z * 0.952]),
-    0.055,
-    carbon,
-  );
-  tube(
-    rim.map(([x, y, z]) => [x, y + 0.074, z]),
-    0.009,
-    accent,
-  );
-  const arch = mirror([
-    [0, 0.842, -1.144],
-    [0.183, 0.827, -1.065],
-    [0.341, 0.777, -0.864],
-    [0.416, 0.723, -0.45],
-    [0.42, 0.695, 0.05],
-  ]);
-  tube(arch, 0.034, graphite);
-  tube(
-    arch.map(([x, y, z]) => [x, y + 0.022, z - 0.002]),
-    0.029,
-    ice,
-  );
-  tube(
-    arch.map(([x, y, z]) => [x * 0.985, y + 0.044, z + 0.013]),
-    0.008,
-    accent,
-  );
-  tube(
-    [
-      [0, 0.84, -1.15],
-      [0, 0.8, -1.045],
-      [0, 0.741, -0.95],
-    ],
-    0.018,
-    carbon,
-  );
-  box(0, 0.703, -0.95, 0.49, 0.141, 0.095, carbon, 0.042);
-  box(0, 0.693, -0.895, 0.322, 0.104, 0.015, graphite, 0.007);
-  for (let i = -6; i <= 6; i++)
-    box(i * 0.021, 0.747, -0.884, 0.013, 0.009, 0.009, accent);
+  if (!ghost) {
+    box(0, 0.456, -0.579, 0.515, 0.316, 1.02, carbon, 0.072);
+    box(0, 0.65, -1.027, 0.39, 0.14, 0.045, carbon, 0.02);
+    // The top of the helmet enters the frame with a taller field of view.
+    const helmet = part(
+      new T.SphereGeometry(0.157, 56, 36),
+      graphite,
+      0,
+      0.796,
+      -0.256,
+    );
+    stripes(
+      helmet,
+      carbon,
+      [
+        [0.245, 0.022, accent],
+        [0.302, 0.033, ice],
+        [0.335, 0.115, accent],
+      ],
+      (x, _, z) => (Math.abs(x) + z * 0.13) / 0.157,
+    );
+    helmet.scale.set(0.98, 1, 1.15);
+  }
   // Engine cover, diffuser, rear light and slotted wing visible on the ghost.
   box(0, 0.12, 0.15, 1.55, 0.105, 2.9, carbon, 0.044);
   box(0, 0.525, 0.59, 0.48, 0.84, 1.4, ice, 0.19);

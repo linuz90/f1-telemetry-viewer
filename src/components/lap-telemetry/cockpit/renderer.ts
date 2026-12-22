@@ -4,6 +4,8 @@ import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { buildCircuit, type Circuit } from "./circuit";
+import { addWheel } from "./wheel";
+import { addMirrors } from "./mirrors";
 import { makeCar } from "./car";
 import { racingLines } from "./lines";
 import { lightingFor } from "./lighting";
@@ -29,6 +31,8 @@ export function createRenderer(
     style.getPropertyValue(name).trim(),
   );
   const car = makeCar(false, colors[0]);
+  const mirrors = addMirrors(car.root, colors[0]);
+  const updateWheel = addWheel(car.root, colors[0]);
   const ghost = makeCar(true, colors[1]);
   const lines = racingLines(coach, colors);
   scene.add(car.root, ghost.root, lines);
@@ -58,18 +62,25 @@ export function createRenderer(
       renderer.setSize(width, height, false);
       composer.setSize(width, height);
       camera.aspect = w / h;
+      // Preserve the onboard field of view on wide screens. On narrow ones,
+      // keep both mirror tips in frame (about 0.60 m out per metre ahead).
       camera.fov = Math.max(
         38.5,
-        T.MathUtils.radToDeg(2 * Math.atan(0.48 / camera.aspect)),
+        T.MathUtils.radToDeg(2 * Math.atan(0.62 / camera.aspect)),
       );
       camera.updateProjectionMatrix();
     },
     draw(frame: CoachFrame, showLines: boolean) {
-      lines.visible = showLines;
       car.update(frame.car);
+      updateWheel(frame);
       const other = frame.ghost;
-      ghost.root.visible = false;
-      if (other && !other.behind) ghost.update(other, other.opacity);
+      if (other) ghost.update(other, other.opacity);
+      else ghost.root.visible = false;
+      // Paint racing lines only in the forward view.
+      lines.visible = false;
+      mirrors.draw(renderer, scene);
+      lines.visible = showLines;
+      if (other?.behind) ghost.root.visible = false;
       composer.render();
       if (!other) return null;
       if (other.behind) return { x: 0.94, y: 0.66, arrow: "↓", opacity: 1 };
@@ -88,11 +99,13 @@ export function createRenderer(
       scene.traverse((obj) => {
         if (obj instanceof T.Mesh) {
           obj.geometry.dispose();
-          obj.material.map?.dispose();
+          if (!obj.material.map?.isRenderTargetTexture)
+            obj.material.map?.dispose();
           obj.material.dispose();
         }
       });
       for (const pass of composer.passes) pass.dispose();
+      mirrors.dispose();
       composer.dispose();
       renderer.dispose();
     },
