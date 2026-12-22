@@ -22,8 +22,8 @@ import { fileURLToPath } from "node:url";
 
 /**
  * Track id -> F1 live-timing circuit key and a season that raced the layout
- * the game ships. Only circuits in F1 25 and F1 26, the games that record
- * laps; Madring (key 153) is not published yet.
+ * the game ships. Circuits in F1 25 and F1 26, plus the two dropped after F1 23;
+ * Madring (key 153) is not published yet.
  */
 const CIRCUITS: Record<string, [circuitKey: number, year: number]> = {
   sakhir: [63, 2026],
@@ -50,6 +50,8 @@ const CIRCUITS: Record<string, [circuitKey: number, year: number]> = {
   "las-vegas": [152, 2025],
   lusail: [150, 2025],
   "yas-marina": [70, 2025],
+  "paul-ricard": [28, 2022],
+  portimao: [147, 2021],
 };
 
 /** Longest side of every stored path, in map units. */
