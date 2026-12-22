@@ -596,7 +596,7 @@ export function TrackProgressPage() {
     if (tab === "overview") nextParams.delete(TRACK_TAB_QUERY_PARAM);
     else nextParams.set(TRACK_TAB_QUERY_PARAM, tab);
     nextParams.delete(LAPS_QUERY_PARAM);
-    revealPageTabBar();
+    revealPageTabBar(tab);
     setSearchParams(nextParams, { replace: true });
   };
   const handleRaceLengthChange = (raceLaps: string) => {
@@ -1079,36 +1079,36 @@ export function TrackProgressPage() {
         )}
 
         {selectedTab === "lap-telemetry" && activeFormulaKey && (
-          <>
-            {lapKinds.length > 1 && (
-              <SegmentedControl<TrackSessionKind>
-                ariaLabel="Laps from"
-                options={lapKinds.map((value) => ({
-                  value,
-                  label: TRACK_KIND_LABELS[value],
-                }))}
-                value={lapKind}
-                onChange={(value) => {
-                  setLapKindChoice(value);
-                  // Name the tab: a lap link's kind tab would otherwise take
-                  // over once its lap selection is cleared.
-                  const nextParams = new URLSearchParams(searchParams);
-                  nextParams.delete(LAPS_QUERY_PARAM);
-                  nextParams.set(TRACK_TAB_QUERY_PARAM, "lap-telemetry");
-                  setSearchParams(nextParams, { replace: true });
-                }}
-              />
-            )}
-            <LapTelemetrySection
-              key={lapKind}
-              scope={{
-                kind: "track",
-                track: trackSourceName,
-                formulaKey: activeFormulaKey,
-                sessionKind: lapKind,
-              }}
-            />
-          </>
+          <LapTelemetrySection
+            key={lapKind}
+            scope={{
+              kind: "track",
+              track: trackSourceName,
+              formulaKey: activeFormulaKey,
+              sessionKind: lapKind,
+            }}
+            source={
+              lapKinds.length > 1 && (
+                <SegmentedControl<TrackSessionKind>
+                  ariaLabel="Laps from"
+                  options={lapKinds.map((value) => ({
+                    value,
+                    label: TRACK_KIND_LABELS[value],
+                  }))}
+                  value={lapKind}
+                  onChange={(value) => {
+                    setLapKindChoice(value);
+                    // Name the tab: a lap link's kind tab would otherwise take
+                    // over once its lap selection is cleared.
+                    const nextParams = new URLSearchParams(searchParams);
+                    nextParams.delete(LAPS_QUERY_PARAM);
+                    nextParams.set(TRACK_TAB_QUERY_PARAM, "lap-telemetry");
+                    setSearchParams(nextParams, { replace: true });
+                  }}
+                />
+              )
+            }
+          />
         )}
 
         {selectedTab === "setups" && (

@@ -1,11 +1,10 @@
-import { CircleHelp, View, X } from "lucide-react";
+import { CircleHelp, PanelTop, X } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   coachStops,
   tipDistance,
   buildCoachChecks,
 } from "../../analysis/lapCoach";
-import { LapCoach, hasCockpit } from "./LapCoach";
 import { buildEnergyLedger } from "../../analysis/lapEnergy";
 import {
   buildLapSeries,
@@ -27,12 +26,13 @@ import { wellClass } from "../ui/surfaces";
 import { EnergyLedger } from "./EnergyLedger";
 import { isF126 } from "./ers";
 import { createHoverStore } from "./hoverStore";
-import { LapPanels } from "./LapPanels";
+import { LapPanels, PanelToggle } from "./LapPanels";
+import { LapStage, hasCockpit } from "./LapStage";
 import { LapReadout } from "./LapReadout";
 import { LapGapHeadline, LapTipsList, signed, timeClass } from "./LapTipsList";
 import { LapTraceCharts } from "./LapTraceCharts";
 import { LapTrackMap } from "./LapTrackMap";
-import { useMapLayer } from "./lapView";
+import { useLapPanels, useMapLayer } from "./lapView";
 import { MAP_LAYERS, type MapLayer } from "./mapLayers";
 import { DEFAULT_PANE_VISIBILITY, PANE_IDS, usePaneVisibility } from "./panes";
 import { RoadMap } from "./RoadMap";
@@ -85,6 +85,7 @@ export function LapComparisonView({
   sectorStarts,
   track,
   chips,
+  after,
   incidentAtM,
   hideGap = false,
 }: {
@@ -94,8 +95,10 @@ export function LapComparisonView({
   sectorStarts?: [number, number];
   /** Exporter track name, for the outline map. */
   track?: string;
-  /** The section's lap chips, set here beside the gap at the line; absent with one lap. */
+  /** The section's lap chips, set here beside the gap at the line. */
   chips?: ReactNode;
+  /** Under the chips: suggestions for a lap B while there is none. */
+  after?: ReactNode;
   /** Lap distance of a linked race-control incident, opened zoomed on. */
   incidentAtM?: number;
   /**
@@ -258,7 +261,10 @@ export function LapComparisonView({
   );
   const layout = track ? getTrackId(track) : "";
   const [ready, setReady] = useState(false);
-  const [cockpit, setCockpit] = useState(false);
+  // The Onboard stage opens wherever the layout has a cockpit, until folded.
+  const [panels, setPanels] = useLapPanels();
+  const hasStage = !!lines && hasCockpit(layout);
+  const cockpit = hasStage && (panels.onboard ?? true);
   const [mode, setMode] = useState<"Coach" | "Free">("Coach");
 
   const stops = useMemo(
@@ -282,7 +288,7 @@ export function LapComparisonView({
     grid: series.grid,
     time: series.laps[0].time,
     range: domain,
-    loop: ready ? loop : null,
+    loop,
     stops: ready && mode === "Coach" ? stops : undefined,
     checkEnds: ready ? checks.ends : undefined,
   });
@@ -520,24 +526,13 @@ export function LapComparisonView({
           ]}
         />
       )}
-      {lines && hasCockpit(layout) && (
-        <button
-          type="button"
-          aria-pressed={cockpit}
-          onClick={() => {
-            setCockpit(!cockpit);
-            setLoop(null);
-          }}
-          className={cn(
-            "flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium",
-            cockpit
-              ? "bg-tone-800 text-tone-100"
-              : "text-tone-400 ring-1 ring-inset ring-tone-800 hover:text-tone-100",
-          )}
-        >
-          <View className="size-3.5" />
-          Lap Coach
-        </button>
+      {hasStage && (
+        <PanelToggle
+          icon={PanelTop}
+          label="Onboard"
+          open={cockpit}
+          onClick={() => setPanels({ ...panels, onboard: !cockpit })}
+        />
       )}
       <TracePaneMenu
         available={availablePanes}
@@ -582,42 +577,42 @@ export function LapComparisonView({
 
   const traces = (
     <>
-      {cockpit && lines && (
-        <LapCoach
-          layout={layout}
-          timeOfDay={laps[0].context.timeOfDay}
-          weather={laps[0].context.weather}
-          onReady={setReady}
-          series={series}
-          lines={lines}
-          batteryMj={ersCapacityJ(laps[0].context) / 1_000_000}
-          name={
-            // Another driver's ghost carries their name; one of the same
-            // driver's laps, its lap number.
-            !comparisonSlot
-              ? ""
-              : comparisonSlot.label !== slots[0].label
-                ? comparisonSlot.label
-                : `L${comparisonSlot.candidate.ref.lapNumber}`
-          }
-          store={hoverStore}
-          playback={playback}
-          range={domain}
-          mode={mode}
-          setMode={setMode}
-          loop={loop}
-          setLoop={setLoop}
-          stops={stops}
-          checkAt={checks.at}
-          picked={
-            selectedTip && restDistance !== null
-              ? { tip: selectedTip, distance: restDistance }
-              : null
-          }
-          corners={corners}
-          onLeaveZoom={() => setZoomPreset("all")}
-        />
-      )}
+      {/* The one transport for the lap, under the cockpit where there is one. */}
+      <LapStage
+        open={cockpit}
+        layout={layout}
+        timeOfDay={laps[0].context.timeOfDay}
+        weather={laps[0].context.weather}
+        onReady={setReady}
+        series={series}
+        lines={lines ?? []}
+        batteryMj={ersCapacityJ(laps[0].context) / 1_000_000}
+        name={
+          // Another driver's ghost carries their name; one of the same
+          // driver's laps, its lap number.
+          !comparisonSlot
+            ? ""
+            : comparisonSlot.label !== slots[0].label
+              ? comparisonSlot.label
+              : `L${comparisonSlot.candidate.ref.lapNumber}`
+        }
+        store={hoverStore}
+        playback={playback}
+        range={domain}
+        mode={mode}
+        setMode={setMode}
+        loop={loop}
+        setLoop={setLoop}
+        stops={stops}
+        checkAt={checks.at}
+        picked={
+          selectedTip && restDistance !== null
+            ? { tip: selectedTip, distance: restDistance }
+            : null
+        }
+        corners={corners}
+        onLeaveZoom={() => setZoomPreset("all")}
+      />
       <LapTraceCharts
         series={series}
         slots={slots}
@@ -720,6 +715,7 @@ export function LapComparisonView({
           </>
         )
       }
+      after={after}
       tips={tips || null}
       tipCount={comparison?.tips.length ?? 0}
       tools={tools}
@@ -731,7 +727,6 @@ export function LapComparisonView({
             series={series}
             slots={slots}
             hoverStore={hoverStore}
-            playback={playback}
             sectorStarts={sectorStarts}
             track={track}
             showBattery={hasBattery}

@@ -16,8 +16,6 @@ import { FocusToggle } from "../ui/FocusToggle";
 import { ersModeLabel, isF126 } from "./ers";
 import { useHoverDistance, useIsResting, type HoverStore } from "./hoverStore";
 import { BATTERY_GAUGE_MJ } from "./panes";
-import { PlaybackControls } from "./PlaybackControls";
-import type { LapPlayback } from "./useLapPlayback";
 import type { SlotLap } from "./types";
 
 /** Throttle/brake history drawn behind the cursor, like an onboard input trace. */
@@ -79,7 +77,6 @@ export function LapReadout({
   series,
   slots,
   hoverStore,
-  playback,
   sectorStarts,
   track,
   showBattery,
@@ -88,7 +85,6 @@ export function LapReadout({
   series: LapSeriesSet;
   slots: readonly SlotLap[];
   hoverStore: HoverStore;
-  playback: LapPlayback;
   /** Exporter track name, to name the turn at the cursor. */
   track?: string;
   sectorStarts?: [number, number];
@@ -137,7 +133,6 @@ export function LapReadout({
     <div className={cn(wellClass, "@container px-3 py-2")}>
       <div className="mb-1.5 flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2.5">
-          <PlaybackControls playback={playback} />
           <span className="truncate font-mono text-2xs tabular-nums text-tone-500">
             {head}
           </span>

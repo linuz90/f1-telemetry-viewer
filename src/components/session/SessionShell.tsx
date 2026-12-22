@@ -92,7 +92,7 @@ export function useSessionTab<K extends PageTabKey>(
     if (tab === tabs[0].key && !hasLapRefs)
       next.delete(SESSION_TAB_QUERY_PARAM);
     else next.set(SESSION_TAB_QUERY_PARAM, tab);
-    revealPageTabBar();
+    revealPageTabBar(tab);
     setParams(next, { replace: true });
   };
   return [active, setTab];

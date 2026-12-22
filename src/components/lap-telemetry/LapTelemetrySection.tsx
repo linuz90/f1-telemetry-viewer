@@ -154,7 +154,14 @@ function prepareCandidate(
  * Mounted on session pages and on each Track Progress tab; only the default
  * laps and the candidate pool differ.
  */
-export function LapTelemetrySection({ scope }: { scope: LapTelemetryScope }) {
+export function LapTelemetrySection({
+  scope,
+  source,
+}: {
+  scope: LapTelemetryScope;
+  /** Picks where the laps come from, on the workspace's top row. */
+  source?: ReactNode;
+}) {
   const {
     recordings,
     loading: recordingsLoading,
@@ -553,7 +560,7 @@ export function LapTelemetrySection({ scope }: { scope: LapTelemetryScope }) {
   // happening rather than leaving the tab blank.
   if (recordingsLoading) {
     return (
-      <LapTelemetryFrame>
+      <LapTelemetryFrame leading={source}>
         <LoadingRegion label="Loading recorded laps" className="space-y-4">
           <Skeleton className="h-11.5 w-64 rounded-xl" />
           <TraceSkeletons />
@@ -563,7 +570,7 @@ export function LapTelemetrySection({ scope }: { scope: LapTelemetryScope }) {
   }
   if (scope.kind === "session" && !sessionRecording) {
     return (
-      <LapTelemetryFrame>
+      <LapTelemetryFrame leading={source}>
         <EmptyNote>
           {recordingsFailed
             ? "Could not load the lap recordings."
@@ -581,7 +588,7 @@ export function LapTelemetrySection({ scope }: { scope: LapTelemetryScope }) {
     urlRefs.length === 0
   ) {
     return (
-      <LapTelemetryFrame>
+      <LapTelemetryFrame leading={source}>
         <EmptyNote>
           {recordingsFailed
             ? "Could not load the lap recordings."
@@ -612,7 +619,7 @@ export function LapTelemetrySection({ scope }: { scope: LapTelemetryScope }) {
         recording.id !== sessionRecording.id && recording.completeLapCount > 0,
     );
     return (
-      <LapTelemetryFrame>
+      <LapTelemetryFrame leading={source}>
         <EmptyNote>
           This session was recorded, but no lap start to finish
           {partial ? (
@@ -706,12 +713,31 @@ export function LapTelemetrySection({ scope }: { scope: LapTelemetryScope }) {
       }
     />
   );
-  // With two laps the gap at the line sits beside the chips, so the
-  // comparison view draws them.
-  const chipsInView = !!preparedLaps && slots.length > 1;
+  // Once laps are shown the comparison view draws the chips, beside the gap
+  // at the line; until then the frame's top row does.
+  const chipsInView = !!preparedLaps;
+  const suggestions = (
+    <>
+      {slots.length === 1 && canAdd && (
+        <CompareSuggestions
+          a={selected[0]}
+          presets={presets}
+          onPick={(candidate) => writeSelection([selected[0], candidate])}
+          onMore={() => setPickerSlot(1)}
+        />
+      )}
+      {slots.length === 1 && !canAdd && (
+        <p className="text-sm text-tone-500">
+          No other complete lap is recorded here to compare against yet.
+        </p>
+      )}
+    </>
+  );
 
   return (
     <LapTelemetryFrame
+      leading={source}
+      summary={!chipsInView && chips}
       canExpand={!!preparedLaps}
       action={
         analyzerUrl && (
@@ -727,22 +753,7 @@ export function LapTelemetrySection({ scope }: { scope: LapTelemetryScope }) {
         )
       }
     >
-      {!chipsInView && chips}
-
-      {slots.length === 1 && canAdd && (
-        <CompareSuggestions
-          a={selected[0]}
-          presets={presets}
-          onPick={(candidate) => writeSelection([selected[0], candidate])}
-          onMore={() => setPickerSlot(1)}
-        />
-      )}
-
-      {slots.length === 1 && !canAdd && (
-        <p className="text-sm text-tone-500">
-          No other complete lap is recorded here to compare against yet.
-        </p>
-      )}
+      {!chipsInView && suggestions}
       {traceFailed && (
         <p className="text-sm text-tone-500">
           Could not load the recorded traces for these laps.
@@ -772,7 +783,8 @@ export function LapTelemetrySection({ scope }: { scope: LapTelemetryScope }) {
           hideGap={lappedIncident}
           sectorStarts={sectorStarts}
           track={family?.track}
-          chips={chipsInView ? chips : undefined}
+          chips={chips}
+          after={suggestions}
         />
       )}
 

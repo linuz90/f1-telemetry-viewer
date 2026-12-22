@@ -19,7 +19,7 @@ Page, chart and styling rules for the viewer. Keep this file current when a rule
 - The session log (`buildSessionLog()`, `SessionLog`) groups each day by circuit: a one-circuit day names it in the day header, a day across several gives each circuit a flag-and-name heading over its online event and practice group, so every card sits under its track. A practice group folds behind its summary line only from `OFFLINE_FOLD_FROM` (5) sessions; smaller ones open as rows, and a lone session shows as its plain row with no group header. A long run has no result, so its row shows its pace (`sessionPaceMs()`) in the result cell beside its best lap, and a folded group's summary names both ("1 long run, pace 1:17.635, best lap 1:16.830"). Saves with no player car (`isSpectator`: spectating, or a rival's lap imported as a save) get their own quiet Spectator card after them, headed like the online card, with the driver (`spectatedDriver`) named only beside a lap time and never a PB, so someone else's laps never read as your runs and a steward's log stays calm.
 - `/ui-debug` is a dev-only page of UI fixtures (`src/pages/UiDebugPage.tsx`).
 - `src/components/ui/pageTabs.ts` owns the sticky tab bar shared by session and track pages and its tab-switch scroll. A sticky element or scroll target inside a tab panel takes its offset from there so it clears the stuck bar.
-- Lap telemetry is the one card wider than the page column, with its own full screen ([lap-telemetry.md](lap-telemetry.md#picking-and-showing-laps)).
+- Lap telemetry is a full-page workspace rather than a card: wider than the page column, untitled, scrolled to fill the screen when its tab opens, with its own full screen ([lap-telemetry.md](lap-telemetry.md#picking-and-showing-laps)).
 
 ## Charts
 

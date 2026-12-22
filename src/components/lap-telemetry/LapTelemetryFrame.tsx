@@ -1,6 +1,8 @@
 import { Maximize2, Minimize2 } from "lucide-react";
 import {
+  createContext,
   useCallback,
+  useContext,
   type RefObject,
   useEffect,
   useRef,
@@ -15,26 +17,47 @@ import { cn } from "../../utils/cn";
 import { buttonVariants } from "../ui/Button";
 import { scrollBelowPageTabsClass } from "../ui/pageTabs";
 import { Panel } from "../ui/Panel";
-import { SectionHeader } from "../ui/SectionHeader";
 
 /** Past this a line of traces is too long to read across. */
 const FULL_BLEED_MAX_PX = 2560;
 
 /**
- * The Lap telemetry card. On the page it runs past the page column out to
- * the app's gutters, since traces read better long. Full screen, it covers
- * the app, page header and tabs included, and scrolls on its own. Both are
- * the same elements restyled, so the laps' zoom and picked tip survive the
- * switch. The app is measured by its root, not the window: Pits n' Giggles
- * pins its own sidebar beside it.
+ * What the frame hands the laps' own top row once they are shown: the
+ * source picker on its left, the frame's actions and full screen on its
+ * right, so the workspace opens on one row instead of a title over it.
+ */
+interface LapFrameChrome {
+  leading?: ReactNode;
+  controls: ReactNode;
+}
+const LapFrameChromeContext = createContext<LapFrameChrome | null>(null);
+export const useLapFrameChrome = () => useContext(LapFrameChromeContext);
+
+/**
+ * The Lap telemetry workspace. It has no title, since the tab names it. On
+ * the page it runs past the page column out to the app's gutters, since
+ * traces read better long. Full screen, it covers the app, page header and
+ * tabs included, and scrolls on its own. Both are the same elements
+ * restyled, so the laps' zoom and picked tip survive the switch. The app is
+ * measured by its root, not the window: Pits n' Giggles pins its own sidebar
+ * beside it.
  */
 export function LapTelemetryFrame({
+  leading,
+  summary,
   action,
   canExpand = false,
   children,
 }: {
+  /** Picks where the laps come from, such as qualifying or race. */
+  leading?: ReactNode;
+  /** The lap chips, beside the source picker until the laps draw them. */
+  summary?: ReactNode;
   action?: ReactNode;
-  /** Offer full screen: only once there are laps to look at. */
+  /**
+   * Laps are shown: offer full screen, and let their top row carry the
+   * frame's controls (`useLapFrameChrome`).
+   */
   canExpand?: boolean;
   children: ReactNode;
 }) {
@@ -108,6 +131,26 @@ export function LapTelemetryFrame({
       ? { width, marginInline: `calc((100% - ${width}px) / 2)` }
       : {};
 
+  const hosted = canExpand || full;
+  const controls = (
+    <span className="ml-auto flex shrink-0 items-center gap-2">
+      {action}
+      <button
+        type="button"
+        onClick={() => switchTo(!full)}
+        title={full ? "Exit full screen (Esc)" : "Full screen"}
+        aria-label={full ? "Exit full screen" : "Full screen"}
+        className={buttonVariants({ variant: "ghost", size: "icon" })}
+      >
+        {full ? (
+          <Minimize2 className="size-4" />
+        ) : (
+          <Maximize2 className="size-4" />
+        )}
+      </button>
+    </span>
+  );
+
   return (
     <div
       ref={ref}
@@ -123,36 +166,22 @@ export function LapTelemetryFrame({
           full ? "min-h-full rounded-none ring-0" : scrollBelowPageTabsClass,
         )}
       >
-        <SectionHeader
-          title="Lap telemetry"
-          hint="Recorded laps, aligned by distance"
-          action={
-            (action || canExpand || full) && (
-              <span className="flex flex-wrap items-center justify-end gap-2">
-                {action}
-                {(canExpand || full) && (
-                  <button
-                    type="button"
-                    onClick={() => switchTo(!full)}
-                    title={full ? "Exit full screen (Esc)" : "Full screen"}
-                    aria-label={full ? "Exit full screen" : "Full screen"}
-                    className={buttonVariants({
-                      variant: "ghost",
-                      size: "icon",
-                    })}
-                  >
-                    {full ? (
-                      <Minimize2 className="size-4" />
-                    ) : (
-                      <Maximize2 className="size-4" />
-                    )}
-                  </button>
-                )}
-              </span>
-            )
-          }
-        />
-        {children}
+        {hosted ? (
+          <LapFrameChromeContext.Provider value={{ leading, controls }}>
+            {children}
+          </LapFrameChromeContext.Provider>
+        ) : (
+          <>
+            {(leading || summary || action) && (
+              <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+                {leading}
+                {summary}
+                {action && <span className="ml-auto">{action}</span>}
+              </div>
+            )}
+            {children}
+          </>
+        )}
       </Panel>
     </div>
   );

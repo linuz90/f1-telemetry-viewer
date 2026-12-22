@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "../../utils/cn";
 import { pageTabsBottom } from "../ui/pageTabs";
 import { ScrollArea } from "../ui/ScrollArea";
+import { useLapFrameChrome } from "./LapTelemetryFrame";
 import { useLapPanels } from "./lapView";
 
 /** The narrowest the traces get beside the panels. */
@@ -35,6 +36,7 @@ function panelWidths(width: number) {
  */
 export function LapPanels({
   summary,
+  after,
   tips,
   tipCount,
   tools,
@@ -43,6 +45,8 @@ export function LapPanels({
 }: {
   /** The lap chips and the gap at the line, above the toolbar. */
   summary: ReactNode;
+  /** Under the summary row, such as suggestions for a lap B. */
+  after?: ReactNode;
   /** The tips and the battery ledger; null without a lap B, which drops the Tips panel. */
   tips: ReactNode | null;
   tipCount: number;
@@ -53,6 +57,7 @@ export function LapPanels({
   track: ReactNode;
 }) {
   const [ref, width] = useElementWidth<HTMLDivElement>();
+  const chrome = useLapFrameChrome();
   const [stored, setStored] = useLapPanels();
   const sizes = panelWidths(width);
   const side = width >= sizes.track + PANEL_GAP_PX + TRACES_MIN_PX;
@@ -82,11 +87,14 @@ export function LapPanels({
 
   return (
     <div ref={ref} className="space-y-4">
-      {summary && (
+      {(summary || chrome) && (
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+          {chrome?.leading}
           {summary}
+          {chrome?.controls}
         </div>
       )}
+      {after}
       <div>
         <div
           className={cn(
@@ -176,8 +184,8 @@ export function LapPanels({
   );
 }
 
-/** Opens or closes one of the side panels; its glyph shows which side. */
-function PanelToggle({
+/** Opens or closes one of the panels; its glyph shows which side. */
+export function PanelToggle({
   icon: Icon,
   label,
   meta,

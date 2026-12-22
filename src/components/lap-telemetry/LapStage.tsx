@@ -49,8 +49,16 @@ const leads = [0, 0.5, 1, 2];
 type Range = [number, number];
 type Mode = "Coach" | "Free";
 type Corner = { distanceM: number; number: number };
+type Stops = ReturnType<typeof coachStops>;
+
+/** A text toggle in the transport, beside the icon buttons. */
+const transportButton =
+  "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-tone-400 transition-colors hover:bg-tone-800 hover:text-tone-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-tone-600";
+
 interface Props {
   layout: string;
+  /** The cockpit is shown: the layout has one and the stage is not folded. */
+  open: boolean;
   /** Lap A's session: its local time of day (minutes) and weather light the scene. */
   timeOfDay?: number;
   weather?: string;
@@ -63,8 +71,8 @@ interface Props {
   range: Range;
   mode: Mode;
   setMode: (mode: Mode) => void;
-  stops: ReturnType<typeof coachStops>;
-  picked: ReturnType<typeof coachStops>[number] | null;
+  stops: Stops;
+  picked: Stops[number] | null;
   checkAt: (distance: number) => CoachCheck | null;
   corners: Corner[];
   loop: Range | null;
@@ -73,7 +81,304 @@ interface Props {
   onReady: (ready: boolean) => void;
 }
 
-export function LapCoach(props: Props) {
+/**
+ * The Onboard stage over the traces: the cockpit replay where the layout has
+ * one, and under it the one transport for the lap, which plays the traces,
+ * the map and the cockpit together. Folded, or at a layout without a
+ * cockpit, the transport stays on its own. Drive takes both full screen.
+ */
+export function LapStage(props: Props) {
+  const {
+    open,
+    name,
+    lines,
+    store,
+    playback,
+    range,
+    mode,
+    setMode,
+    stops,
+    corners,
+    loop,
+    setLoop,
+    onLeaveZoom,
+    series,
+  } = props;
+  const ref = useRef<HTMLDivElement>(null);
+  const [drive, setDrive] = useState(false);
+  const [lead, setLead] = useState(1);
+  const [showLines, setShowLines] = useState(true);
+  const close = useCallback(() => setDrive(false), []);
+  const driving = drive && open;
+  useLapFullScreen(driving, ref, close);
+  const traced = lines.flatMap((line, i) => (line.recorded ? [i] : []));
+  const [from, to] = loop ?? range;
+  const d = useHoverDistance(store) ?? from;
+
+  const cycle = () => setLead(leads[(leads.indexOf(lead) + 1) % leads.length]);
+  function seek(m: number) {
+    store.set(null);
+    store.seek(m);
+  }
+  function jump(next: boolean) {
+    const m = store.get() ?? from;
+    const target = next
+      ? (corners.find((c) => c.distanceM > m + 1) ?? corners[0])
+      : ([...corners].reverse().find((c) => c.distanceM < m - 1) ??
+        corners.at(-1));
+    if (!target) return;
+    setLoop(null);
+    if (target.distanceM < range[0] || target.distanceM > range[1])
+      onLeaveZoom();
+    seek(target.distanceM);
+  }
+  function toggleLoop() {
+    if (loop) {
+      setLoop(null);
+      return;
+    }
+    const m = store.get() ?? from;
+    const corner =
+      corners.find((c) => c.distanceM >= m - 110) ?? corners.at(-1);
+    if (!corner) return;
+    const start = Math.max(0, corner.distanceM - 190),
+      end = Math.min(series.trackLengthM, corner.distanceM + 120);
+    if (start < range[0] || end > range[1]) onLeaveZoom();
+    setLoop([start, end]);
+    seek(start);
+  }
+  // The keys work while the middle column, stage and traces, is in view.
+  const key = useEffectEvent((event: KeyboardEvent) => {
+    if (
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey
+    )
+      return;
+    const target = event.target;
+    if (
+      target instanceof HTMLElement &&
+      (target.isContentEditable ||
+        target.closest(
+          'input:not([type="range"]),textarea,select,[role="textbox"],[role="menu"],[role="dialog"],[role="combobox"],[role="listbox"]',
+        ))
+    )
+      return;
+    const column = driving ? ref.current : ref.current?.parentElement;
+    const bounds = column?.getBoundingClientRect();
+    if (!bounds || bounds.bottom < 0 || bounds.top > innerHeight) return;
+    switch (event.key.toLowerCase()) {
+      case "escape":
+        if (!driving) return;
+        close();
+        break;
+      case " ":
+        if (!event.repeat) playback.toggle();
+        break;
+      case "arrowleft":
+        playback.skip(-2);
+        break;
+      case "arrowright":
+        playback.skip(2);
+        break;
+      case "arrowup":
+        jump(false);
+        break;
+      case "arrowdown":
+        jump(true);
+        break;
+      case "l":
+        toggleLoop();
+        break;
+      case "[":
+        playback.stepSpeed(-1);
+        break;
+      case "]":
+        playback.stepSpeed(1);
+        break;
+      case "g":
+        if (!open || !name) return;
+        cycle();
+        break;
+      case "r":
+        if (!open || !traced.length) return;
+        setShowLines(!showLines);
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+  });
+  useEffect(() => {
+    document.addEventListener("keydown", key);
+    return () => document.removeEventListener("keydown", key);
+  }, []);
+
+  const shortcuts = [
+    "Space play/pause",
+    "← → 2 s",
+    "↑ ↓ corner",
+    "L loop",
+    "[ ] speed",
+    ...(open && name ? ["G ghost"] : []),
+    ...(open && traced.length ? ["R lines"] : []),
+  ].join(" · ");
+
+  return (
+    <div
+      ref={ref}
+      className={cn(
+        "@container",
+        // Drive keeps the instruments dark, the transport included.
+        driving
+          ? "lap-coach fixed inset-0 z-50 m-0! flex flex-col bg-zinc-950 text-white"
+          : "space-y-1.5",
+      )}
+      role="region"
+      aria-label="Onboard"
+    >
+      {open && (
+        <LapCockpit
+          {...props}
+          d={d}
+          lead={lead}
+          showLines={showLines}
+          drive={driving}
+        />
+      )}
+      <div
+        className={cn(
+          "coach-controls flex items-center gap-1",
+          driving ? "px-2" : "rounded-xl bg-tone-950/40 px-1.5",
+        )}
+      >
+        <PlaybackControls playback={playback} />
+        <button
+          className={iconButton}
+          aria-label="Previous corner"
+          title="Previous corner (↑)"
+          onClick={() => jump(false)}
+        >
+          <ChevronLeft className="size-3.5" />
+        </button>
+        <button
+          className={cn(
+            iconButton,
+            "aria-pressed:bg-tone-800 aria-pressed:text-chart-you",
+          )}
+          aria-label="Loop corner"
+          title="Loop corner (L)"
+          aria-pressed={!!loop}
+          onClick={toggleLoop}
+        >
+          <Repeat className="size-3.5" />
+        </button>
+        <button
+          className={iconButton}
+          aria-label="Next corner"
+          title="Next corner (↓)"
+          onClick={() => jump(true)}
+        >
+          <ChevronRight className="size-3.5" />
+        </button>
+        <input
+          className="coach-scrub mx-1 h-8 min-w-0 flex-1 cursor-pointer accent-chart-you"
+          type="range"
+          min={from}
+          max={to}
+          step="any"
+          value={d}
+          aria-label="Lap distance"
+          aria-valuetext={Math.round(d) + " metres"}
+          onChange={(e) => seek(e.currentTarget.valueAsNumber)}
+        />
+        <span className="coach-readout w-14 shrink-0 text-right font-mono text-2xs text-tone-500 tabular-nums">
+          {Math.round(d)} m
+        </span>
+        {open && (
+          <div className="flex shrink-0 items-center gap-0.5 pl-1">
+            {!!stops.length && (
+              <SegmentedControl<Mode>
+                ariaLabel="Playback mode"
+                size="sm"
+                options={[
+                  { value: "Coach", label: "Coach" },
+                  { value: "Free", label: "Free" },
+                ]}
+                value={mode}
+                onChange={setMode}
+              />
+            )}
+            {name && (
+              <button
+                className={cn(transportButton, "tabular-nums")}
+                onClick={cycle}
+                title="Cycle ghost lead (G)"
+              >
+                <span className="size-1.5 rounded-full bg-chart-compare" />
+                Ghost +{lead} s
+              </button>
+            )}
+            {traced.length > 0 && (
+              <button
+                className={transportButton}
+                onClick={() => setShowLines(!showLines)}
+                aria-pressed={showLines}
+                title="Show racing lines (R)"
+              >
+                <span className="flex gap-0.5">
+                  {traced.map((i) => (
+                    <span
+                      key={i}
+                      className={cn(
+                        "h-2.5 w-0.5 rounded-full",
+                        i ? "bg-chart-compare" : "bg-chart-you",
+                        !showLines && "opacity-35",
+                      )}
+                    />
+                  ))}
+                </span>
+                Lines
+              </button>
+            )}
+            <button
+              className={iconButton}
+              onClick={() => setDrive(!driving)}
+              aria-label={driving ? "Exit full screen" : "Drive full screen"}
+              title={driving ? "Exit (Esc)" : "Drive full screen"}
+            >
+              {driving ? (
+                <Minimize className="size-3.5" />
+              ) : (
+                <Maximize className="size-3.5" />
+              )}
+            </button>
+          </div>
+        )}
+        <Tooltip text={shortcuts}>
+          <button
+            className={cn(iconButton, "coach-help")}
+            aria-label="Keyboard shortcuts"
+          >
+            <Keyboard className="size-3.5" />
+          </button>
+        </Tooltip>
+      </div>
+    </div>
+  );
+}
+
+type CockpitProps = Props & {
+  d: number;
+  lead: number;
+  showLines: boolean;
+  drive: boolean;
+};
+
+/** Loads the layout's circuit and the WebGL renderer, then the cockpit. */
+function LapCockpit(props: CockpitProps) {
   const { layout } = props;
   const query = useQuery({
     queryKey: ["lap-coach", layout],
@@ -90,13 +395,16 @@ export function LapCoach(props: Props) {
   if (query.isError)
     return (
       <div className="p-3 text-xs text-tone-400">
-        Couldn’t load Lap Coach.{" "}
+        Couldn’t load the onboard view.{" "}
         <button className="underline" onClick={() => void query.refetch()}>
           Retry
         </button>
       </div>
     );
-  if (!query.data) return <Skeleton className="aspect-[2/1] rounded-xl" />;
+  if (!query.data)
+    return (
+      <Skeleton className="aspect-[2/1] max-h-[52dvh] w-full rounded-xl" />
+    );
   return <Cockpit {...props} {...query.data} />;
 }
 
@@ -112,34 +420,24 @@ function Cockpit({
   name,
   store,
   playback,
-  range,
   mode,
-  setMode,
   stops,
   picked,
   checkAt,
-  corners,
-  loop,
-  setLoop,
-  onLeaveZoom,
   onReady,
-}: Props & { track: Circuit; createRenderer: typeof rendererFactory }) {
-  const ref = useRef<HTMLDivElement>(null);
+  d,
+  lead,
+  showLines,
+  drive,
+}: CockpitProps & { track: Circuit; createRenderer: typeof rendererFactory }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const tag = useRef<HTMLSpanElement>(null);
-  const [drive, setDrive] = useState(false);
-  const [lead, setLead] = useState(1);
-  const [showLines, setShowLines] = useState(true);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
-  const close = useCallback(() => setDrive(false), []);
-  useLapFullScreen(drive, ref, close);
   const model = useMemo(
     () => buildLapCoach(series, lines, track.edges, batteryMj),
     [series, lines, track, batteryMj],
   );
-  const [from, to] = loop ?? range;
-  const d = useHoverDistance(store) ?? from;
   const frame = model.sample(d, lead);
   const check = checkAt(d);
   const stop =
@@ -200,7 +498,9 @@ function Cockpit({
         resize();
         onReady(true);
       } catch {
-        setError("Lap Coach needs WebGL 2. Check hardware acceleration.");
+        setError(
+          "The onboard view needs WebGL 2. Check hardware acceleration.",
+        );
       }
     });
     return () => {
@@ -223,125 +523,23 @@ function Cockpit({
     timeOfDay,
     weather,
   ]);
-  const cycle = () => setLead(leads[(leads.indexOf(lead) + 1) % leads.length]);
-  function seek(m: number) {
-    store.set(null);
-    store.seek(m);
-  }
-  function jump(next: boolean) {
-    const m = store.get() ?? from;
-    const target = next
-      ? (corners.find((c) => c.distanceM > m + 1) ?? corners[0])
-      : ([...corners].reverse().find((c) => c.distanceM < m - 1) ??
-        corners.at(-1));
-    if (!target) return;
-    setLoop(null);
-    if (target.distanceM < range[0] || target.distanceM > range[1])
-      onLeaveZoom();
-    seek(target.distanceM);
-  }
-  function toggleLoop() {
-    if (loop) {
-      setLoop(null);
-      return;
-    }
-    const m = store.get() ?? from;
-    const corner =
-      corners.find((c) => c.distanceM >= m - 110) ?? corners.at(-1);
-    if (!corner) return;
-    const start = Math.max(0, corner.distanceM - 190),
-      end = Math.min(series.trackLengthM, corner.distanceM + 120);
-    if (start < range[0] || end > range[1]) onLeaveZoom();
-    setLoop([start, end]);
-    seek(start);
-  }
-  const key = useEffectEvent((event: KeyboardEvent) => {
-    if (
-      event.defaultPrevented ||
-      event.isComposing ||
-      event.ctrlKey ||
-      event.metaKey ||
-      event.altKey ||
-      error
-    )
-      return;
-    const target = event.target;
-    if (
-      target instanceof HTMLElement &&
-      (target.isContentEditable ||
-        target.closest(
-          'input:not([type="range"]),textarea,select,[role="textbox"],[role="menu"],[role="dialog"],[role="combobox"],[role="listbox"]',
-        ))
-    )
-      return;
-    const bounds = ref.current?.getBoundingClientRect();
-    if (!bounds || bounds.bottom < 0 || bounds.top > innerHeight) return;
-    switch (event.key.toLowerCase()) {
-      case "escape":
-        if (!drive) return;
-        close();
-        break;
-      case " ":
-        if (!event.repeat) playback.toggle();
-        break;
-      case "arrowleft":
-        playback.skip(-2);
-        break;
-      case "arrowright":
-        playback.skip(2);
-        break;
-      case "arrowup":
-        jump(false);
-        break;
-      case "arrowdown":
-        jump(true);
-        break;
-      case "l":
-        toggleLoop();
-        break;
-      case "[":
-        playback.stepSpeed(-1);
-        break;
-      case "]":
-        playback.stepSpeed(1);
-        break;
-      case "g":
-        if (!name) return;
-        cycle();
-        break;
-      case "r":
-        if (!model.traced.length) return;
-        setShowLines(!showLines);
-        break;
-      default:
-        return;
-    }
-    event.preventDefault();
-  });
-  useEffect(() => {
-    document.addEventListener("keydown", key);
-    return () => document.removeEventListener("keydown", key);
-  }, []);
   const missing = lines.flatMap((line, index) =>
     line.recorded ? [] : [index ? "B" : "A"],
   );
   const session = sessionTime(layout, timeOfDay);
   return (
     <div
-      ref={ref}
       className={cn(
         "lap-coach overflow-hidden bg-zinc-950 text-white",
-        drive ? "fixed inset-0 z-50 m-0! flex flex-col" : "relative rounded-xl",
+        drive ? "flex min-h-0 flex-1 flex-col" : "relative rounded-xl",
       )}
-      role="region"
-      aria-label="Lap Coach"
     >
       <div
         className={cn(
           "coach-view relative",
           // An explicit width keeps max-height from shrinking the view's
           // width through its aspect ratio on short windows.
-          drive ? "min-h-0 flex-1" : "aspect-[2/1] max-h-[58dvh] w-full",
+          drive ? "min-h-0 flex-1" : "aspect-[2/1] max-h-[52dvh] w-full",
         )}
       >
         <canvas
@@ -355,60 +553,12 @@ function Cockpit({
           hidden
           className="coach-tag whitespace-nowrap pointer-events-none absolute -translate-x-1/2 -translate-y-full rounded-md bg-zinc-950/85 px-2 py-0.5 text-xs font-semibold text-white"
         />
-        <div className="coach-top absolute inset-x-0 top-0 flex items-start justify-between gap-1">
-          {/* The pause card hangs under the controls it would otherwise
-              cover, so its place follows their size on every screen. */}
-          <div className="grid min-w-0 justify-items-start gap-2">
-            <div className="flex items-center gap-1">
-              {!!stops.length && (
-                <SegmentedControl<Mode>
-                  ariaLabel="Playback mode"
-                  size="sm"
-                  options={[
-                    { value: "Coach", label: "Coach" },
-                    { value: "Free", label: "Free" },
-                  ]}
-                  value={mode}
-                  onChange={setMode}
-                />
-              )}
-              {name && (
-                <button
-                  className="coach-button tabular-nums"
-                  onClick={cycle}
-                  title="Cycle ghost lead (G)"
-                >
-                  <span className="size-1.5 rounded-full bg-chart-compare" />
-                  Ghost +{lead} s
-                </button>
-              )}
-              {model.traced.length > 0 && (
-                <button
-                  className="coach-button"
-                  onClick={() => setShowLines(!showLines)}
-                  aria-pressed={showLines}
-                  title="Show racing lines (R)"
-                >
-                  <span className="flex gap-0.5">
-                    {model.traced.map((i) => (
-                      <span
-                        key={i}
-                        className={cn(
-                          "h-2.5 w-0.5 rounded-full",
-                          i ? "bg-chart-compare" : "bg-chart-you",
-                          !showLines && "opacity-35",
-                        )}
-                      />
-                    ))}
-                  </span>
-                  Lines
-                </button>
-              )}
-            </div>
+        <div className="coach-top pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-1">
+          <div className="min-w-0">
             {stop && (
               <button
                 type="button"
-                className="coach-tip coach-panel rounded-xl text-left"
+                className="coach-tip coach-panel pointer-events-auto rounded-xl text-left"
                 onClick={playback.toggle}
               >
                 <span className="flex items-baseline justify-between gap-4 text-zinc-400">
@@ -431,11 +581,7 @@ function Cockpit({
               </button>
             )}
           </div>
-          <div className="grid shrink-0 justify-items-end gap-2">
-            <button className="coach-button" onClick={() => setDrive(!drive)}>
-              {drive ? <Minimize /> : <Maximize />}
-              {drive ? "Exit" : "Drive"}
-            </button>
+          <div className="pointer-events-auto grid shrink-0 justify-items-end gap-2">
             <Tooltip
               text={
                 session.recorded
@@ -465,59 +611,6 @@ function Cockpit({
             </button>
           </div>
         )}
-      </div>
-      <div className="coach-controls flex items-center gap-1 px-2">
-        <PlaybackControls playback={playback} />
-        <button
-          className={iconButton}
-          aria-label="Previous corner"
-          title="Previous corner (↑)"
-          onClick={() => jump(false)}
-        >
-          <ChevronLeft className="size-3.5" />
-        </button>
-        <button
-          className={cn(
-            iconButton,
-            "aria-pressed:bg-tone-800 aria-pressed:text-chart-you",
-          )}
-          aria-label="Loop corner"
-          title="Loop corner (L)"
-          aria-pressed={!!loop}
-          onClick={toggleLoop}
-        >
-          <Repeat className="size-3.5" />
-        </button>
-        <button
-          className={iconButton}
-          aria-label="Next corner"
-          title="Next corner (↓)"
-          onClick={() => jump(true)}
-        >
-          <ChevronRight className="size-3.5" />
-        </button>
-        <input
-          className="coach-scrub mx-1 h-8 min-w-0 flex-1 cursor-pointer accent-chart-you"
-          type="range"
-          min={from}
-          max={to}
-          step="any"
-          value={d}
-          aria-label="Lap distance"
-          aria-valuetext={Math.round(d) + " metres"}
-          onChange={(e) => seek(e.currentTarget.valueAsNumber)}
-        />
-        <span className="coach-readout w-14 shrink-0 text-right text-xs text-zinc-400 tabular-nums">
-          {Math.round(d)} m
-        </span>
-        <Tooltip text="Space play/pause · ← → 2 s · ↑ ↓ corner · L loop · [ ] speed · G ghost · R lines">
-          <button
-            className={cn(iconButton, "coach-help")}
-            aria-label="Keyboard shortcuts"
-          >
-            <Keyboard className="size-3.5" />
-          </button>
-        </Tooltip>
       </div>
     </div>
   );
