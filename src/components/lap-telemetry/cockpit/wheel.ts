@@ -1,26 +1,179 @@
 import * as T from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
+import { addGloves } from "./gloves";
 import type { CoachFrame } from "../../../analysis/lapCoach";
 
-// The wheel is only visible on the onboard car. The small screen and rev
-// lights share a texture so a shift doesn't need a mesh for each lamp.
-export function addWheel(car: T.Group, accent: string) {
+function instrumentTexture(width: number, height: number) {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d")!;
+  const map = new T.CanvasTexture(canvas);
+  map.colorSpace = T.SRGBColorSpace;
+  return { ctx, map };
+}
+
+// The upper shoulders carry the switches. Recesses below them leave room
+// for the thumbs between the grips and the carbon faceplate.
+function faceplate() {
+  const outline = [
+    [0, 80],
+    [74, 80],
+    [124, 73],
+    [139, 68],
+    [147, 56],
+    [145, 47],
+    [112, 41],
+    [104, 31],
+    [100, 4],
+    [101, -31],
+    [126, -51],
+    [123, -66],
+    [76, -76],
+    [0, -76],
+  ];
+  const points = [
+    ...outline.map(([x, y]) => new T.Vector2(x, y)),
+    ...outline
+      .slice(1, -1)
+      .reverse()
+      .map(([x, y]) => new T.Vector2(-x, y)),
+  ];
+  const body = new T.ExtrudeGeometry(new T.Shape(points), {
+    depth: 32,
+    bevelSegments: 4,
+    bevelThickness: 5,
+    bevelSize: 4,
+  });
+  const { ctx, map } = instrumentTexture(32, 32);
+  ctx.fillStyle = "#26282c";
+  ctx.fillRect(0, 0, 32, 32);
+  ctx.fillStyle = "#35383e";
+  for (let i = 0; i < 4; i++)
+    for (let j = 0; j < 4; j++) {
+      if ((i + j) % 4 < 2) ctx.fillRect(i * 8, j * 8, 8, 8);
+    }
+  map.wrapS = map.wrapT = T.RepeatWrapping;
+  map.repeat.setScalar(1 / 7);
+  return new T.Mesh(
+    body,
+    new T.MeshPhongMaterial({ map, specular: 0x36393e, shininess: 28 }),
+  );
+}
+
+function rotaryScale() {
+  const { ctx, map } = instrumentTexture(128, 128);
+  ctx.fillStyle = "#0d0e10";
+  ctx.fillRect(0, 0, 128, 128);
+  ctx.translate(64, 64);
+  for (let i = 0; i < 24; i++) {
+    ctx.fillStyle = i % 3 === 0 ? "#f5f5f6" : "#949497";
+    ctx.fillRect(-2, -62, 4, i % 3 === 0 ? 13 : 7);
+    ctx.rotate(Math.PI / 12);
+  }
+  return new T.MeshBasicMaterial({ map });
+}
+
+// Keep the instruments on one small texture. Pausing does not repaint it.
+function addDisplay(panel: T.Group) {
+  const { ctx, map } = instrumentTexture(288, 224);
+  const display = new T.Mesh(
+    new T.PlaneGeometry(144, 112),
+    new T.MeshBasicMaterial({ map }),
+  );
+  display.position.set(0, 9, 24);
+  panel.add(display);
+  let lastGear = -2,
+    lastRpm = -1,
+    lastLights = -1,
+    lastCharge: number | null = null;
+  return ({ gear, rpm, battery }: CoachFrame) => {
+    // Keep the tiny digits stable between hundreds, but let each shift
+    // light switch at its own threshold on the 9–12k tachometer.
+    const revs = Math.round(rpm / 100) * 100;
+    const lights = T.MathUtils.clamp(Math.round((rpm - 9000) / 200), 0, 15);
+    const charge = battery === null ? null : Math.round(battery * 20);
+    if (
+      gear === lastGear &&
+      revs === lastRpm &&
+      charge === lastCharge &&
+      lights === lastLights
+    )
+      return;
+    lastGear = gear;
+    lastRpm = revs;
+    lastCharge = charge;
+    lastLights = lights;
+    ctx.fillStyle = "#090a0d";
+    ctx.fillRect(0, 0, 288, 224);
+    for (let i = 0; i < 15; i++) {
+      ctx.fillStyle =
+        i >= lights
+          ? "#2a2b30"
+          : i < 5
+            ? "#6ded9b"
+            : i < 10
+              ? "#ff5960"
+              : "#988bff";
+      ctx.beginPath();
+      ctx.arc(32 + i * 16, 13, 5.3, 0, 2 * Math.PI);
+      ctx.fill();
+    }
+    ctx.fillStyle = "#171c1f";
+    ctx.fillRect(5, 32, 278, 186);
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#f1f2eb";
+    ctx.font = "bold 80px system-ui";
+    ctx.fillText(gear < 0 ? "R" : String(gear || "N"), 144, 134);
+    if (revs > 0) {
+      ctx.fillStyle = "#b6c8c0";
+      ctx.font = "bold 23px monospace";
+      ctx.fillText(String(revs), 124, 64);
+      ctx.fillStyle = "#859692";
+      ctx.font = "bold 16px system-ui";
+      ctx.fillText("RPM", 185, 63);
+    }
+    if (charge !== null) {
+      ctx.fillStyle = "#a1aaa8";
+      ctx.font = "bold 16px system-ui";
+      ctx.fillText("ERS", 36, 184);
+      for (let i = 0; i < 20; i++) {
+        ctx.fillStyle = i < charge ? "#82d9af" : "#394246";
+        ctx.fillRect(61 + i * 10.5, 174, 8.5, 10);
+      }
+    }
+    map.needsUpdate = true;
+  };
+}
+
+export function addWheel(car: T.Group, brand: string) {
   const rim = new T.Group();
-  rim.position.set(0, 0.721, -0.85);
-  rim.rotation.x = -0.23;
+  rim.position.set(0, 0.738, -0.872);
+  rim.rotation.x = -0.32;
   car.add(rim);
-  const carbon = new T.MeshPhongMaterial({
-    color: "#131922",
-    specular: 0x4a535b,
+  // Fabrication dimensions below are in millimetres. Rotate everything about
+  // the steering column, including the driver's contact points on each grip.
+  const panel = new T.Group();
+  panel.scale.setScalar(0.001);
+  rim.add(panel);
+  const plate = faceplate();
+  plate.position.z = -19;
+  panel.add(plate);
+  const rubber = new T.MeshPhongMaterial({ color: "#16171a", shininess: 10 });
+  const black = new T.MeshPhongMaterial({
+    color: "#07080a",
+    specular: 0x414247,
   });
-  const rubber = new T.MeshPhongMaterial({ color: "#222731", shininess: 12 });
-  const fabric = new T.MeshPhongMaterial({
-    color: "#272e3a",
-    specular: 0x2d3740,
-    shininess: 11,
+  const metal = new T.MeshPhongMaterial({
+    color: "#b8bdc2",
+    specular: 0xa5abb2,
   });
-  const trim = new T.MeshPhongMaterial({ color: accent });
-  const metal = new T.MeshPhongMaterial({ color: "#b1bdc8" });
+  const red = new T.MeshPhongMaterial({ color: brand, emissive: 0x260000 });
+  const gold = new T.MeshPhongMaterial({
+    color: "#e6b645",
+    emissive: 0x331c03,
+  });
+  const dial = rotaryScale();
   function part(
     geometry: T.BufferGeometry,
     mat: T.Material,
@@ -30,161 +183,69 @@ export function addWheel(car: T.Group, accent: string) {
   ) {
     const mesh = new T.Mesh(geometry, mat);
     mesh.position.set(x, y, z);
-    rim.add(mesh);
+    panel.add(mesh);
     return mesh;
   }
-  part(new RoundedBoxGeometry(0.284, 0.158, 0.043, 3, 0.02), carbon, 0, 0, 0);
-  part(
-    new RoundedBoxGeometry(0.181, 0.137, 0.014, 3, 0.007),
-    rubber,
-    0,
-    0.006,
-    0.021,
-  );
-  const sleeves: { s: number; sleeve: T.Mesh; elbow: T.Vector3 }[] = [];
-  for (const s of [-1, 1]) {
-    const grip = new T.CatmullRomCurve3([
-      new T.Vector3(s * 0.095, -0.062, 0),
-      new T.Vector3(s * 0.151, -0.055, 0),
-      new T.Vector3(s * 0.155, 0.057, 0),
-      new T.Vector3(s * 0.13, 0.073, 0),
-      new T.Vector3(s * 0.077, 0.066, 0),
-    ]);
-    part(new T.TubeGeometry(grip, 32, 0.015, 12), rubber, 0, 0, 0);
-    // Knuckles around the outside of each grip, with a tucked thumb and cuff.
-    const palm = part(
-      new RoundedBoxGeometry(0.065, 0.103, 0.079, 5, 0.032),
-      fabric,
-      s * 0.169,
-      0.003,
-      0.008,
-    );
-    palm.rotation.z = -s * 0.14;
-    const thumb = new T.CatmullRomCurve3([
-      new T.Vector3(s * 0.162, -0.025, 0.044),
-      new T.Vector3(s * 0.148, 0.01, 0.049),
-      new T.Vector3(s * 0.144, 0.043, 0.032),
-      new T.Vector3(s * 0.149, 0.055, 0.017),
-    ]);
-    part(new T.TubeGeometry(thumb, 16, 0.014, 10), fabric, 0, 0, 0);
-    part(new T.SphereGeometry(0.014, 12, 10), fabric, s * 0.149, 0.055, 0.017);
-    part(
-      new RoundedBoxGeometry(0.07, 0.089, 0.086, 4, 0.031),
-      fabric,
-      s * 0.171,
-      -0.027,
-      0.055,
-    ).rotation.x = 0.5;
-    // Anchor the sleeves inside the cockpit while each wrist turns with the rim.
-    const sleeve = new T.Mesh(
-      new T.CylinderGeometry(0.037, 0.057, 1, 24),
-      fabric,
-    );
-    const cuff = new T.Mesh(new T.TorusGeometry(0.04, 0.003, 6, 36), trim);
-    cuff.rotation.x = Math.PI / 2;
-    cuff.position.y = 0.39;
-    sleeve.add(cuff);
-    car.add(sleeve);
-    sleeves.push({ s, sleeve, elbow: new T.Vector3(s * 0.147, 0.44, -0.457) });
-    for (const [i, mat] of [trim, metal, carbon].entries()) {
-      const x = s * (0.099 + i * 0.017),
-        y = 0.049 - i * 0.01;
-      part(
-        new T.CylinderGeometry(0.009, 0.01, 0.005, 16),
-        rubber,
-        x,
-        y,
-        0.023,
-      ).rotation.x = Math.PI / 2;
-      part(
-        new T.CylinderGeometry(0.006, 0.007, 0.004, 16),
-        mat,
-        x,
-        y,
-        0.027,
-      ).rotation.x = Math.PI / 2;
-    }
-    part(
-      new T.CylinderGeometry(0.018, 0.019, 0.014, 16),
-      rubber,
-      s * 0.111,
-      -0.013,
-      0.027,
-    ).rotation.x = Math.PI / 2;
-    part(
-      new T.TorusGeometry(0.015, 0.002, 6, 24),
-      trim,
-      s * 0.111,
-      -0.013,
-      0.034,
-    );
-    part(
-      new RoundedBoxGeometry(0.005, 0.012, 0.004, 1, 0.002),
-      metal,
-      s * 0.111,
-      -0.007,
-      0.036,
-    );
+  function disc(
+    x: number,
+    y: number,
+    z: number,
+    r: number,
+    h: number,
+    ink: T.Material,
+  ) {
+    const cap = new T.CylinderGeometry(r, r + 0.6, h, 24);
+    part(cap, ink, x, y, z).rotation.x = Math.PI / 2;
   }
-
-  const canvas = document.createElement("canvas");
-  canvas.width = 256;
-  canvas.height = 176;
-  const ctx = canvas.getContext("2d")!;
-  const screen = new T.CanvasTexture(canvas);
-  screen.colorSpace = T.SRGBColorSpace;
-  part(
-    new T.PlaneGeometry(0.166, 0.114),
-    new T.MeshBasicMaterial({ map: screen }),
-    0,
-    0.006,
-    0.029,
-  );
-  const up = new T.Vector3(0, 1, 0),
-    wrist = new T.Vector3();
-  let previousGear = -2,
-    previousLights = -1;
-  return ({ car, gear, rpm }: CoachFrame) => {
-    rim.rotation.z = -car.steer * Math.PI;
-    // When the hands cross at full lock the outside arm passes above the
-    // inside one. Keep the whole steering range visible at hairpins.
-    const lift = 0.14 * T.MathUtils.smoothstep(Math.abs(car.steer), 0.68, 1);
-    for (const { s, sleeve, elbow } of sleeves) {
-      elbow.y = 0.44 - s * Math.sign(car.steer) * lift;
-      wrist
-        .set(s * 0.171, -0.03, 0.06)
-        .applyQuaternion(rim.quaternion)
-        .add(rim.position);
-      sleeve.position.lerpVectors(elbow, wrist, 0.5);
-      sleeve.scale.y = wrist.distanceTo(elbow);
-      sleeve.quaternion.setFromUnitVectors(up, wrist.sub(elbow).normalize());
+  part(new RoundedBoxGeometry(154, 123, 12, 3, 6), black, 0, 9, 17);
+  for (const s of [-1, 1]) {
+    // The shift paddle sits behind the fingers and the thumb opening.
+    part(
+      new RoundedBoxGeometry(53, 92, 7, 3, 3),
+      rubber,
+      s * 122,
+      0,
+      -38,
+    ).rotation.z = -s * 0.08;
+    const grip = new T.CatmullRomCurve3([
+      new T.Vector3(s * 103, -58, 0),
+      new T.Vector3(s * 145, -48, 0),
+      new T.Vector3(s * 149, 8, 0),
+      new T.Vector3(s * 140, 53, 0),
+      new T.Vector3(s * 122, 57, 0),
+    ]);
+    part(new T.TubeGeometry(grip, 32, 15, 12), rubber, 0, 0, 0);
+    for (const [x, y, mat] of [
+      [92, 48, metal],
+      [124, 57, s === 1 ? red : gold],
+      [90, 21, s === 1 ? gold : red],
+    ] as const) {
+      disc(s * x, y, 20, 10, 5, black);
+      disc(s * x, y, 24, 6.6, 5, mat);
+      if (mat !== metal) continue;
+      part(new RoundedBoxGeometry(7, 1.5, 1, 1, 0.4), black, s * x, y, 26.5);
+      if (s > 0)
+        part(new RoundedBoxGeometry(1.5, 7, 1, 1, 0.4), black, s * x, y, 26.5);
     }
-    // A visual 9–12k tachometer. Missing RPM samples leave all LEDs dark.
-    const lights = T.MathUtils.clamp(Math.round((rpm - 9000) / 200), 0, 15);
-    if (previousGear === gear && previousLights === lights) return;
-    previousGear = gear;
-    previousLights = lights;
-    ctx.fillStyle = "#05080c";
-    ctx.fillRect(0, 0, 256, 176);
-    for (let i = 0; i < 15; i++) {
-      ctx.fillStyle =
-        i >= lights
-          ? "#222a32"
-          : i < 5
-            ? "#52e99a"
-            : i < 10
-              ? "#ff5864"
-              : "#86bcff";
-      ctx.beginPath();
-      ctx.arc(16 + i * 16, 13, 5, 0, 2 * Math.PI);
-      ctx.fill();
+    for (const y of [65, -51]) {
+      disc(s * 81, y, 18, 3.3, 1.5, metal);
+      disc(s * 81, y, 19, 1.6, 1, black);
     }
-    ctx.fillStyle = accent;
-    ctx.fillRect(8, 29, 240, 3);
-    ctx.textAlign = "center";
-    ctx.font = "bold 92px system-ui";
-    ctx.fillStyle = "#e7f2ff";
-    ctx.fillText(gear < 0 ? "R" : String(gear || "N"), 128, 121);
-    screen.needsUpdate = true;
+    part(new T.CircleGeometry(18, 36), dial, s * 86, -13, 19);
+    disc(s * 86, -13, 24, 12, 10, rubber);
+    part(
+      new RoundedBoxGeometry(5, 14, 3, 2, 1.5),
+      metal,
+      s * 86,
+      -10,
+      30,
+    ).rotation.z = s * 0.45;
+  }
+  const updateGloves = addGloves(car, rim, brand);
+  const updateDisplay = addDisplay(panel);
+  return (frame: CoachFrame) => {
+    rim.rotation.z = -frame.car.steer * Math.PI;
+    updateGloves(frame.car.steer);
+    updateDisplay(frame);
   };
 }

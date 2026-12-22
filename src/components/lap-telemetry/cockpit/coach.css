@@ -65,9 +65,10 @@
 .coach-view {
   container-type: size;
 }
-@container (min-width: 700px) and (min-aspect-ratio: 3/2) and (min-height: 340px) {
+@container (min-width: 700px) and (min-aspect-ratio: 6/5) and (min-height: 300px) {
   .coach-hud {
-    top: 68%;
+    /* Match the halo as the camera widens to keep the mirrors in view. */
+    top: calc(50% + min(10cqw, 18cqh));
     bottom: auto;
     transform: translateY(-50%);
     font-size: clamp(11px, min(1.25cqw, 2.45cqh), 20px);

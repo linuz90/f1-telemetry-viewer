@@ -30,9 +30,11 @@ export function createRenderer(
   const colors = ["--color-chart-you", "--color-chart-compare"].map((name) =>
     style.getPropertyValue(name).trim(),
   );
-  const car = makeCar(false, colors[0]);
-  const mirrors = addMirrors(car.root, colors[0]);
-  const updateWheel = addWheel(car.root, colors[0]);
+  // Reserve the lap colours for the traces, HUD and comparison ghost.
+  const brand = style.getPropertyValue("--color-brand").trim();
+  const car = makeCar(false, brand);
+  const mirrors = addMirrors(car.root);
+  const updateWheel = addWheel(car.root, brand);
   const ghost = makeCar(true, colors[1]);
   const lines = racingLines(coach, colors);
   scene.add(car.root, ghost.root, lines);

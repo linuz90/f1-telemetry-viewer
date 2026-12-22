@@ -3,7 +3,7 @@ import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.j
 
 // A single panorama of the circuit behind the car. The two glasses look
 // outwards, with a little overlap straight back at the inner ends.
-export function addMirrors(car: T.Group, accent: string) {
+export function addMirrors(car: T.Group) {
   const view = new T.WebGLRenderTarget(640, 80, {
     samples: 4,
     type: T.HalfFloatType,
@@ -23,7 +23,7 @@ export function addMirrors(car: T.Group, accent: string) {
     fog: false,
   });
   const shell = new T.MeshPhongMaterial({
-    color: accent,
+    color: "#36363b",
     specular: 0x82919c,
     shininess: 44,
   });

@@ -7,9 +7,9 @@ import type { CoachFrame } from "../../../analysis/lapCoach";
 // Tyre centres and halo height are calibrated in the 38.5° onboard view.
 export function makeCar(ghost: boolean, accent: string) {
   const root = new T.Group();
-  const carbon = "#11161f",
-    graphite = "#313b47",
-    ice = "#d4dee8",
+  const carbon = "#141417",
+    graphite = "#35353b",
+    ice = "#e4e4e7",
     rubber = "#191b20";
   const materials = new Map<string, T.MeshPhongMaterial>();
   function part(
@@ -131,7 +131,7 @@ export function makeCar(ghost: boolean, accent: string) {
     ).rotation.z = Math.PI / 2;
     for (const s of [-1, 1]) {
       for (const [r, t, ink] of [
-        [0.303, 0.0045, accent],
+        [0.303, 0.003, "#929298"],
         [0.244, 0.006, graphite],
         [0.232, 0.002, ice],
       ] as const)
@@ -161,18 +161,7 @@ export function makeCar(ghost: boolean, accent: string) {
       ).rotation.z = Math.PI / 2;
     }
   }
-  const arch = part(halo(accent), ice);
-  if (!ghost)
-    stripes(
-      arch,
-      "#ffffff",
-      [
-        [0.59, 0.023, graphite],
-        [0.628, 0.023, graphite],
-        [0.666, 0.023, graphite],
-      ],
-      (x, y) => 2 * Math.abs(x) - (y - 0.8) * 0.46,
-    );
+  part(halo(accent), ice);
   const skin = monocoque(accent);
   part(skin, ice);
   part(skin, ice).scale.x = -1;
@@ -306,7 +295,9 @@ export function makeCar(ghost: boolean, accent: string) {
         -s * 0.31;
   }
   if (!ghost) {
-    box(0, 0.456, -0.579, 0.515, 0.316, 1.02, carbon, 0.072);
+    // Keep reflected sunlight off the footwell behind the driver's arms.
+    const lining = box(0, 0.456, -0.579, 0.515, 0.316, 1.02, "#101014", 0.072);
+    lining.material.specular.set(0x101014);
     box(0, 0.65, -1.027, 0.39, 0.14, 0.045, carbon, 0.02);
     // The top of the helmet enters the frame with a taller field of view.
     const helmet = part(
@@ -320,9 +311,8 @@ export function makeCar(ghost: boolean, accent: string) {
       helmet,
       carbon,
       [
-        [0.245, 0.022, accent],
-        [0.302, 0.033, ice],
-        [0.335, 0.115, accent],
+        [0.42, 0.018, accent],
+        [0.465, 0.09, ice],
       ],
       (x, _, z) => (Math.abs(x) + z * 0.13) / 0.157,
     );
