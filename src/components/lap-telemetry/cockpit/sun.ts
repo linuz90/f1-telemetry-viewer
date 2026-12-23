@@ -42,14 +42,37 @@ export function sessionTime(layout: string, timeOfDay?: number) {
   return { minutes: timeOfDay || start * 60, recorded: !!timeOfDay, rise, set };
 }
 
-/** Sun elevation in degrees: a sine over daylight, falling 15° an hour after. */
+/**
+ * Sun elevation in degrees: a sine over daylight, falling 15° an hour after.
+ * Its peak is low, for the long afternoon shadows the onboards show.
+ */
 export function sunElevation(hour: number, rise: number, set: number) {
   if (hour >= rise && hour <= set)
-    return 62 * Math.sin((Math.PI * (hour - rise)) / (set - rise));
+    return 42 * Math.sin((Math.PI * (hour - rise)) / (set - rise));
   return -Math.min(
     30,
     15 * Math.min(Math.abs(hour - rise), Math.abs(hour - set)),
   );
+}
+
+/**
+ * Where the sun stands at 16:18, when the game runs its qualifying sessions,
+ * as an angle on the map: fitted to the brightness of the sky across 20
+ * frames of each circuit's onboard.
+ */
+const AZIMUTH: Record<string, number> = {
+  spielberg: 2.91,
+  catalunya: -2.23,
+  imola: 3.14,
+  hungaroring: 2.33,
+  montreal: 1.97,
+  spa: 1.43,
+};
+
+/** The sun's angle on the map, in radians from +x towards +y. */
+export function sunAzimuth(layout: string, hour: number) {
+  const azimuth = AZIMUTH[layout.replace(/-reverse$/, "")] ?? -2.2;
+  return azimuth + ((hour - 16.3) * Math.PI) / 12;
 }
 
 /** "16:18" for the chip under Drive. */

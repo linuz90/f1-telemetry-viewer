@@ -9,6 +9,7 @@ import { addMirrors } from "./mirrors";
 import { makeCar } from "./car";
 import { racingLines } from "./lines";
 import { lightingFor } from "./lighting";
+import { sunlight } from "./world";
 import type { CoachFrame, CoachModel } from "../../../analysis/lapCoach";
 
 export function createRenderer(
@@ -22,10 +23,9 @@ export function createRenderer(
   const scene = new T.Scene();
   scene.fog = new T.FogExp2(light.fog, light.fogDensity);
   const camera = new T.PerspectiveCamera(38.5, 16 / 9, 0.11, 9000);
-  const sun = new T.DirectionalLight(light.sunColor, light.sunIntensity);
-  sun.position.copy(light.sun);
-  scene.add(sun, new T.HemisphereLight(...light.hemi));
-  buildCircuit(scene, track, coach, light);
+  const { sun, follow } = sunlight(renderer, light);
+  scene.add(sun, sun.target, new T.HemisphereLight(...light.hemi));
+  buildCircuit(scene, track, coach, light, session.layout);
   const style = getComputedStyle(canvas);
   const colors = ["--color-chart-you", "--color-chart-compare"].map((name) =>
     style.getPropertyValue(name).trim(),
@@ -35,6 +35,7 @@ export function createRenderer(
   const car = makeCar(false, brand);
   const mirrors = addMirrors(car.root);
   const updateWheel = addWheel(car.root, brand);
+  car.root.traverse((part) => (part.receiveShadow = true));
   const ghost = makeCar(true, colors[1]);
   const lines = racingLines(coach, colors);
   scene.add(car.root, ghost.root, lines);
@@ -74,6 +75,7 @@ export function createRenderer(
     },
     draw(frame: CoachFrame, showLines: boolean) {
       car.update(frame.car);
+      follow(frame.car, frame.car.heading);
       updateWheel(frame);
       const other = frame.ghost;
       if (other) ghost.update(other, other.opacity);

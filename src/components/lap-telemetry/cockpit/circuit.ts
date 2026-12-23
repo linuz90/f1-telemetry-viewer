@@ -2,6 +2,14 @@ import * as T from "three";
 import { roadSection, type CoachModel } from "../../../analysis/lapCoach";
 import { asphalt, landscape } from "./surface";
 import type { Lighting } from "./lighting";
+import {
+  fenceMaterial,
+  KIND,
+  leafMaterial,
+  lettering,
+  worldMaterial,
+  type Kind,
+} from "./world";
 
 type Side = "L" | "R";
 type Span = [Side, number, number];
@@ -10,7 +18,15 @@ export interface Circuit {
   circuit: number;
   length: number;
   edges: number[][];
-  kerbs: Span[];
+  /** The circuit's kerb paint, its trees (none leaves the land bare) and,
+   * where it is unlike the others, the colour of its asphalt. */
+  style?: {
+    kerbs?: keyof typeof kerbPaint;
+    trees?: "conifer" | "broadleaf";
+    road?: string;
+  };
+  /** The last value paints a strip behind the kerb. */
+  kerbs: [...Span, string?][];
   walls: Record<Side, [number, number, string][]>;
   runoff: [...Span, number, number, string][];
   gantries: [number, number, number, string, string?][];
@@ -29,40 +45,60 @@ export interface Circuit {
   finish: number;
 }
 
+/** Each surface's own colour in daylight, measured against the onboards. */
 const paint: Record<string, string> = {
-  red: "#963847",
-  ice: "#8997ae",
-  ink: "#2e3745",
-  berry: "#733e61",
-  yellow: "#bf8644",
-  blue: "#465892",
-  navy: "#233d64",
-  indigo: "#48426e",
-  rail: "#425368",
-  stone: "#364151",
-  gravel: "#444853",
-  wine: "#533c52",
-  paint: "#803644",
-  green: "#136258",
-  steel: "#506077",
-  pearl: "#8090a1",
-  carbon: "#1b273b",
-  grass: "#142b2e",
-  white: "#c9ced6",
-  kerb: "#b43749",
-  glow: "#ffebc5",
-  edge: "#c7dafa",
+  red: "#c4262c",
+  ice: "#d5dade",
+  ink: "#202328",
+  berry: "#8c1d48",
+  yellow: "#dba828",
+  blue: "#2c66b4",
+  navy: "#23407f",
+  indigo: "#3d2f86",
+  rail: "#949a9e",
+  stone: "#8b877e",
+  gravel: "#aba08e",
+  wine: "#6b2540",
+  paint: "#b23b40",
+  green: "#1f8d55",
+  steel: "#8d9398",
+  pearl: "#e2e2dd",
+  carbon: "#2a2d32",
+  grass: "#5b6d33",
+  white: "#dcdad2",
+  kerb: "#bf2c35",
+  gold: "#cdbd4c",
+  sand: "#b98f4f",
+  concrete: "#98958e",
+  plaster: "#c8a67d",
+  tile: "#96503a",
+  glass: "#3a444e",
+  glow: "#fff0cf",
+  edge: "#d2cfc6",
+};
+
+/** Two paints alternate along a kerb; three run lengthwise from the road out. */
+const kerbPaint = {
+  red: ["kerb", "white"],
+  gold: ["kerb", "gold"],
+  italy: ["green", "white", "kerb"],
+};
+const KERB_FROM = 0.1,
+  KERB_TO = 1.1;
+
+/** The kinds of surface some paints imply. */
+const texture: Record<string, Kind> = {
+  grass: "grass",
+  gravel: "gravel",
+  glow: "glow",
 };
 
 type Gate = ReturnType<typeof roadSection>;
 const sign = (side: Side) => (side === "L" ? 1 : -1);
 
-/** How far grass may run out from each white line, metre by metre, before
- * it would reach another part of the track (a hairpin's other leg, a
- * parallel straight) and paint over it. */
-function grassReach(gates: Gate[], side: Side, max: number) {
-  const n = gates.length,
-    cell = 8,
+/** Which metres of road pass within `reach` of a point. */
+function roadIndex(gates: Gate[]) {
+  const cell = 8,
     grid = new Map<string, number[]>();
   const key = (x: number, z: number) =>
     `${Math.floor(x / cell)},${Math.floor(z / cell)}`;
@@ -70,19 +106,39 @@ function grassReach(gates: Gate[], side: Side, max: number) {
     const k = key(g.x, g.z);
     grid.get(k)?.push(m) ?? grid.set(k, [m]);
   });
-  const onRoad = (m: number, x: number, z: number) => {
-    const cx = Math.floor(x / cell),
-      cz = Math.floor(z / cell);
-    for (let i = cx - 2; i <= cx + 2; i++)
-      for (let j = cz - 2; j <= cz + 2; j++)
-        for (const k of grid.get(`${i},${j}`) ?? []) {
-          const gap = Math.abs(k - m);
-          if (Math.min(gap, n - gap) < 80) continue;
-          const g = gates[k];
-          if (Math.hypot(g.x - x, g.z - z) < g.width / 2 + 1.5) return true;
+  return (
+    x: number,
+    z: number,
+    reach: number,
+    counts: (m: number) => boolean = () => true,
+  ) => {
+    const cells = Math.ceil((reach + 9) / cell);
+    for (let i = -cells; i <= cells; i++)
+      for (let j = -cells; j <= cells; j++)
+        for (const m of grid.get(key(x + i * cell, z + j * cell)) ?? []) {
+          const g = gates[m];
+          if (Math.hypot(g.x - x, g.z - z) < g.width / 2 + reach && counts(m))
+            return true;
         }
     return false;
   };
+}
+
+/** How far grass may run out from each white line, metre by metre, before
+ * it would reach another part of the track (a hairpin's other leg, a
+ * parallel straight) and paint over it. */
+function grassReach(
+  gates: Gate[],
+  nearRoad: ReturnType<typeof roadIndex>,
+  side: Side,
+  max: number,
+) {
+  const n = gates.length;
+  const onRoad = (m: number, x: number, z: number) =>
+    nearRoad(x, z, 1.5, (k) => {
+      const gap = Math.abs(k - m);
+      return Math.min(gap, n - gap) >= 80;
+    });
   const reach = gates.map((g, m) => {
     for (let d = 0; d <= max; d++) {
       const lateral = sign(side) * (g.width / 2 + d);
@@ -111,22 +167,25 @@ function at(f: Gate, lateral: number, height = 0) {
 // Spatial batches let the frustum skip distant corners without one draw per
 // kerb, window, seat or tree. The world is static once the laps are selected.
 function scenery(scene: T.Scene, light: Lighting) {
-  const graded = new Map<string, T.Color>();
+  const inks = new Map<string, T.Color>();
   const shade = (ink: string) => {
-    const hex = paint[ink] ?? ink;
-    let c = graded.get(hex);
-    if (!c) graded.set(hex, (c = light.grade(hex)));
+    let c = inks.get(ink);
+    if (!c) inks.set(ink, (c = new T.Color(paint[ink] ?? ink)));
     return c;
   };
-  const batches = new Map<number, { positions: number[]; colors: number[] }>();
+  interface Batch {
+    positions: number[];
+    colors: number[];
+    kinds: number[];
+  }
+  const batches = new Map<number, Batch>();
   const color = new T.Color();
-  const cube = new T.BoxGeometry().toNonIndexed(),
-    crown = new T.IcosahedronGeometry();
+  const cube = new T.BoxGeometry().toNonIndexed();
   function batch(p: T.Vector3) {
     const id = Math.floor(p.x / 170) * 1000 + Math.floor(p.z / 170);
     let b = batches.get(id);
     if (!b) {
-      b = { positions: [], colors: [] };
+      b = { positions: [], colors: [], kinds: [] };
       batches.set(id, b);
     }
     return b;
@@ -140,28 +199,30 @@ function scenery(scene: T.Scene, light: Lighting) {
   ) {
     const buf = batch(a);
     color.copy(shade(ink));
-    if (ink === "glow") color.multiplyScalar(1 + 0.6 * light.lamps);
+    const kind = KIND[texture[ink] ?? "plain"];
     for (const p of [a, b, c, a, c, d]) {
       buf.positions.push(p.x, p.y, p.z);
       buf.colors.push(color.r, color.g, color.b);
+      buf.kinds.push(kind);
     }
   }
   const v = new T.Vector3();
-  function block(
+  /** A shape at `p`, turned by `yaw` and scaled to the given size. */
+  function solid(
+    shape: T.BufferGeometry,
     p: T.Vector3,
     yaw: number,
     w: number,
     h: number,
     l: number,
-    ink: string,
-    tree = false,
+    tint: T.Color,
+    kind: number,
     tilt = 0,
   ) {
     const buf = batch(p);
-    const { position, normal } = (tree ? crown : cube).attributes;
+    const { position } = shape.attributes;
     const cos = Math.cos(yaw),
       sin = Math.sin(yaw);
-    color.copy(shade(ink));
     for (let i = 0; i < position.count; i++) {
       v.fromBufferAttribute(position, i);
       const x = v.x * w - v.y * h * tilt,
@@ -171,29 +232,155 @@ function scenery(scene: T.Scene, light: Lighting) {
         p.y + v.y * h,
         p.z + z * cos - x * sin,
       );
-      v.fromBufferAttribute(normal, i);
-      const shine =
-        ink === "glow"
-          ? 0.9 + 1.5 * light.lamps
-          : 0.74 + 0.25 * v.y + 0.15 * (v.x * cos + v.z * sin);
-      buf.colors.push(color.r * shine, color.g * shine, color.b * shine);
+      buf.colors.push(tint.r, tint.g, tint.b);
+      buf.kinds.push(kind);
     }
   }
+  function block(
+    p: T.Vector3,
+    yaw: number,
+    w: number,
+    h: number,
+    l: number,
+    ink: string,
+    kind: Kind = texture[ink] ?? "plain",
+    tilt = 0,
+  ) {
+    solid(cube, p, yaw, w, h, l, shade(ink), KIND[kind], tilt);
+  }
   function finish() {
-    const mat = new T.MeshBasicMaterial({
-      vertexColors: true,
-      side: T.DoubleSide,
-    });
-    for (const { positions, colors } of batches.values()) {
+    const mat = worldMaterial(light);
+    for (const { positions, colors, kinds } of batches.values()) {
       const g = new T.BufferGeometry();
       g.setAttribute("position", new T.Float32BufferAttribute(positions, 3));
       g.setAttribute("color", new T.Float32BufferAttribute(colors, 3));
-      scene.add(new T.Mesh(g, mat));
+      g.setAttribute("kind", new T.Float32BufferAttribute(kinds, 1));
+      const mesh = new T.Mesh(g, mat);
+      mesh.castShadow = mesh.receiveShadow = true;
+      scene.add(mesh);
     }
     cube.dispose();
-    crown.dispose();
   }
-  return { face, block, finish };
+  return { face, block, solid, finish };
+}
+
+/** Flat textured panels: words on walls, chain-link on fences. */
+function panels(scene: T.Scene, material: T.Material) {
+  const positions: number[] = [],
+    uvs: number[] = [],
+    colors: number[] = [];
+  return {
+    /** Corners run along the bottom, then back along the top. */
+    add(corners: T.Vector3[], uv: number[][], tint = new T.Color(1, 1, 1)) {
+      for (const i of [0, 1, 2, 0, 2, 3]) {
+        positions.push(...corners[i].toArray());
+        uvs.push(...uv[i]);
+        colors.push(tint.r, tint.g, tint.b);
+      }
+    },
+    finish() {
+      const g = new T.BufferGeometry();
+      g.setAttribute("position", new T.Float32BufferAttribute(positions, 3));
+      g.setAttribute("uv", new T.Float32BufferAttribute(uvs, 2));
+      g.setAttribute("color", new T.Float32BufferAttribute(colors, 3));
+      const mesh = new T.Mesh(g, material);
+      mesh.receiveShadow = true;
+      scene.add(mesh);
+    },
+  };
+}
+
+/** Leaf clusters around a trunk; each keeps the way out from the crown. */
+function leafCards(scene: T.Scene) {
+  const batches = new Map<string, number[][]>();
+  const right = new T.Vector3(),
+    up = new T.Vector3(),
+    out = new T.Vector3();
+  return {
+    add(
+      centre: T.Vector3,
+      facing: T.Vector3,
+      normal: T.Vector3,
+      size: number,
+      spin: number,
+      tint: T.Color,
+      shine: number,
+    ) {
+      const key = `${Math.floor(centre.x / 170)},${Math.floor(centre.z / 170)}`;
+      let b = batches.get(key);
+      if (!b) batches.set(key, (b = [[], [], [], []]));
+      out.copy(facing).normalize();
+      right.set(-out.z, 0, out.x).normalize();
+      up.crossVectors(right, out);
+      const c = Math.cos(spin) * size,
+        d = Math.sin(spin) * size;
+      for (const [u, v] of [
+        [-1, -1],
+        [1, -1],
+        [1, 1],
+        [-1, -1],
+        [1, 1],
+        [-1, 1],
+      ]) {
+        const x = u * c - v * d,
+          y = u * d + v * c;
+        b[0].push(
+          centre.x + right.x * x + up.x * y,
+          centre.y + right.y * x + up.y * y,
+          centre.z + right.z * x + up.z * y,
+        );
+        b[1].push(normal.x, normal.y, normal.z);
+        b[2].push((u + 1) / 2, (v + 1) / 2);
+        b[3].push(tint.r * shine, tint.g * shine, tint.b * shine);
+      }
+    },
+    finish() {
+      const mat = leafMaterial();
+      for (const [position, normal, uv, color] of batches.values()) {
+        const g = new T.BufferGeometry();
+        g.setAttribute("position", new T.Float32BufferAttribute(position, 3));
+        g.setAttribute("normal", new T.Float32BufferAttribute(normal, 3));
+        g.setAttribute("uv", new T.Float32BufferAttribute(uv, 2));
+        g.setAttribute("color", new T.Float32BufferAttribute(color, 3));
+        const mesh = new T.Mesh(g, mat);
+        mesh.castShadow = mesh.receiveShadow = true;
+        scene.add(mesh);
+      }
+    },
+  };
+}
+
+/** Three stacked skirts of a spruce, and a lumpy broadleaf crown. */
+function treeShapes(random: () => number) {
+  const skirts = [
+    [0.05, 0.5, 1],
+    [0.3, 0.76, 0.74],
+    [0.56, 1, 0.46],
+  ].flatMap(([from, to, r]) => {
+    const g = new T.ConeGeometry(r, to - from, 7, 1, true).toNonIndexed();
+    g.rotateY(from * 9).translate(0, (from + to) / 2, 0);
+    return Array.from(g.attributes.position.array);
+  });
+  const conifer = new T.BufferGeometry();
+  conifer.setAttribute("position", new T.Float32BufferAttribute(skirts, 3));
+  const crowns = [1, 1, 1, 0].map((detail) => {
+    const g = new T.IcosahedronGeometry(1, detail);
+    const { position } = g.attributes;
+    // The same corner is stored once per face, so its push is looked up.
+    const push = new Map<string, number>();
+    for (let i = 0; i < position.count; i++) {
+      const p = new T.Vector3().fromBufferAttribute(position, i);
+      const key = p
+        .toArray()
+        .map((c) => c.toFixed(2))
+        .join();
+      if (!push.has(key)) push.set(key, 0.78 + random() * 0.4);
+      p.multiplyScalar(push.get(key)!);
+      position.setXYZ(i, p.x, p.y, p.z);
+    }
+    return g;
+  });
+  return { conifer, crowns };
 }
 
 export function buildCircuit(
@@ -201,11 +388,13 @@ export function buildCircuit(
   detail: Circuit,
   coach: CoachModel,
   light: Lighting,
+  layout: string,
 ) {
   const gates = detail.edges.map((_, m) => roadSection(detail.edges, m));
   const gate = (m: number) =>
     gates[m % gates.length] ?? roadSection(detail.edges, m);
-  const { face, block, finish } = scenery(scene, light);
+  const nearRoad = roadIndex(gates);
+  const { face, block, solid, finish } = scenery(scene, light);
   let seed = detail.circuit;
   const random = () => {
     seed = (seed * 1664525 + 1013904223) >>> 0;
@@ -227,7 +416,7 @@ export function buildCircuit(
       h: number,
       l: number,
       ink: string,
-      tilt = 0,
+      kind?: Kind,
     ) => {
       const dx = side ? x * sign(side) : x;
       block(
@@ -241,8 +430,7 @@ export function buildCircuit(
         h,
         l,
         ink,
-        false,
-        tilt,
+        kind,
       );
     };
   }
@@ -266,8 +454,23 @@ export function buildCircuit(
       );
     }
   };
+  const { material, spans } = lettering([
+    layout.replace("-", " ").toUpperCase(),
+    "LAP TELEMETRY",
+  ]);
+  const words = panels(scene, material),
+    mesh = panels(scene, fenceMaterial());
+  const wordUv = ({ u, v0, v1 }: (typeof spans)[number]) => [
+    [0, v0],
+    [u, v0],
+    [u, v1],
+    [0, v1],
+  ];
+  const pale = new Set(["ice", "white", "pearl", "yellow"]);
+  const dark = new T.Color("#22252b"),
+    bright = new T.Color("#e9e8e3");
   const len = gates.length;
-  scene.add(asphalt(gates, coach, light));
+  scene.add(asphalt(gates, coach, light, detail.style?.road));
   const terrainHeight = landscape(
     scene,
     detail,
@@ -278,7 +481,7 @@ export function buildCircuit(
   );
   for (const s of ["L", "R"] as const) {
     strip(s, 0, len, -0.11, 0.1, 0.016, "edge");
-    const reach = grassReach(gates, s, 26);
+    const reach = grassReach(gates, nearRoad, s, 26);
     const grass = (u: number, v: number, y: number) => {
       for (let i = 0; i < len; i++) {
         const a = Math.min(v, reach[i]),
@@ -316,28 +519,50 @@ export function buildCircuit(
             pos(t, high, dx),
             ink,
           );
-        panel(-2, h, style === "blue" && j % 2 ? "ice" : style);
-        panel(h - 0.05, h, rail ? "steel" : "pearl", -0.015);
+        const ink = style === "tyres" ? (j % 2 ? "ice" : "indigo") : style;
+        panel(-2, h, ink);
+        panel(h - 0.05, h, rail ? "steel" : "concrete", -0.015);
         if (rail)
           for (const y of [0.22, 0.5]) panel(y, y + 0.065, "pearl", -0.02);
-        else if (j % 2 === 0) {
-          const put = local(
-            a + ((b - a) * (j + 0.5)) / n,
-            s,
-            u + ((v - u) * (j + 0.5)) / n - 0.08,
+        else if (style !== "tyres" && (b - a) / n > 2.4) {
+          // Words read left to right from the road, whichever side it is.
+          const word = spans[(Math.floor(a) + j) % spans.length];
+          const long = (b - a) / n;
+          const high = Math.min(0.56, (long * 0.84) / word.aspect);
+          const half = (high * word.aspect) / long / n / 2;
+          const mid = (t + r) / 2,
+            way = s === "L" ? 1 : -1,
+            low = 0.56 - high / 2;
+          words.add(
+            [
+              pos(mid - half * way, low, -0.03),
+              pos(mid + half * way, low, -0.03),
+              pos(mid + half * way, low + high, -0.03),
+              pos(mid - half * way, low + high, -0.03),
+            ],
+            wordUv(word),
+            pale.has(style) ? dark : bright,
           );
-          for (let k = 0; k < 3; k++)
-            put(0, 0.54, k * 0.24 - 0.58, 0.068, 0.64, 0.12, "pearl");
-          put(0, 0.54, 0.73, 0.05, 0.13, 1.35, "pearl");
         }
+        const m = a + (b - a) * t;
         if (
           detail.fences.some(
-            ([side, start, end]) =>
-              side === s && a + (b - a) * t >= start && a + (b - a) * t < end,
+            ([side, start, end]) => side === s && m >= start && m < end,
           )
         ) {
-          block(pos(t, 2.2), 0, 0.072, 2.85, 0.072, "steel");
-          for (const y of [2.28, 3.54]) panel(y, y + 0.043, "steel");
+          block(pos(t, 2.45), 0, 0.075, 3.3, 0.075, "steel");
+          panel(3.98, 4.03, "steel");
+          const u0 = m / 0.3,
+            u1 = u0 + (b - a) / n / 0.3;
+          mesh.add(
+            [pos(t, h), pos(r, h), pos(r, 4), pos(t, 4)],
+            [
+              [u0, 0],
+              [u1, 0],
+              [u1, 9.5],
+              [u0, 9.5],
+            ],
+          );
         }
       }
     }
@@ -347,18 +572,27 @@ export function buildCircuit(
     if (u < 2) strip(s, a, b, u, Math.min(v, 2), 0.006, ink);
     if (v > 2) strip(s, a, b, Math.max(u, 2), v, 0.006, ink);
   }
-  for (const [s, a, b] of detail.kerbs) {
-    strip(s, a, b, 1.28, 2.05, 0.021, "green");
-    const n = Math.round((b - a) / 1.8);
+  const inks = kerbPaint[detail.style?.kerbs ?? "red"];
+  for (const [s, a, b, behind] of detail.kerbs) {
+    if (behind) strip(s, a, b, KERB_TO, KERB_TO + 0.95, 0.014, behind);
+    if (inks.length === 3) {
+      const wide = (KERB_TO - KERB_FROM) / 3;
+      inks.forEach((ink, i) => {
+        const from = KERB_FROM + i * wide;
+        strip(s, a, b, from, from + wide, 0.035 + i * 0.004, ink);
+      });
+      continue;
+    }
+    const n = Math.max(1, Math.round((b - a) / 1.5));
     for (let i = 0; i < n; i++)
       strip(
         s,
         a + ((b - a) * i) / n,
         a + ((b - a) * (i + 1)) / n,
-        0.09,
-        1.34,
-        0.04,
-        i % 2 ? "white" : "kerb",
+        KERB_FROM,
+        KERB_TO,
+        0.035,
+        inks[i % 2],
       );
   }
   const line = gate(detail.finish),
@@ -377,11 +611,31 @@ export function buildCircuit(
         put(side * (w / 2 - 0.24), h / 2 - 1, 0, 0.4, h + 2, 0.45, "steel");
     put(0, h + 0.84, 0, w, 1.72, 1.2, color);
     put(0, h - 0.025, 0, w, 0.09, 1.24, "glow");
-    const stripe = color === "ice" || color === "yellow" ? "carbon" : "pearl";
-    for (let x = -w * 0.4; x <= w * 0.41; x += w * 0.28) {
-      for (const dx of [-0.42, 0, 0.42])
-        put(x + dx, h + 0.87, -0.627, 0.22, 0.85, 0.042, stripe, -0.42);
-      put(x + 1.6, h + 0.87, -0.627, 1.63, 0.18, 0.04, stripe);
+    // Three words across the face drivers see, left to right.
+    const f = gate(m);
+    const board = (x: number, y: number) =>
+      new T.Vector3(
+        f.x + f.nx * x + f.nz * 0.64,
+        f.y + y,
+        f.z + f.nz * x - f.nx * 0.64,
+      );
+    const count = w > 16 ? 3 : 2;
+    for (let i = 0; i < count; i++) {
+      const word = spans[i % 2];
+      const high = Math.min(0.95, (w * 0.86) / count / word.aspect);
+      const x = w * (0.5 - (i + 0.5) / count),
+        half = (high * word.aspect) / 2,
+        y = h + 0.84 - high / 2;
+      words.add(
+        [
+          board(x + half, y),
+          board(x - half, y),
+          board(x - half, y + high),
+          board(x + half, y + high),
+        ],
+        wordUv(word),
+        pale.has(color) ? dark : bright,
+      );
     }
     if (kind === "start")
       for (let j = -2; j <= 2; j++) {
@@ -393,7 +647,7 @@ export function buildCircuit(
   for (const [m, s, o, l, depth, y, rise, roof] of detail.stands) {
     const put = local(m, s, o),
       step = depth / 16;
-    put(depth / 2, y / 2 - 5, 0, depth, y + 10, l, "carbon");
+    put(depth / 2, y / 2 - 5, 0, depth, y + 10, l, "concrete");
     for (let i = 0; i < 16; i++) {
       const top = y + (rise * (i + 1)) / 16;
       put(
@@ -403,22 +657,24 @@ export function buildCircuit(
         step + 0.03,
         top - y + 0.4,
         l,
-        i % 3 ? "steel" : "pearl",
+        "concrete",
       );
-      const groups = Math.round(l / 5);
+      const groups = Math.round(l / 6.5);
       const span = l / groups;
       for (let j = 0; j < groups; j++)
-        put(
-          (i + 0.5) * step,
-          top + 0.29,
-          (j + 0.5) * span - l / 2,
-          step * 0.83,
-          0.63,
-          span - 0.39,
-          ["carbon", "#263348", "#303b51", "#364458"][Math.floor(random() * 4)],
-        );
+        if (random() < 0.94)
+          put(
+            (i + 0.5) * step,
+            top + 0.36,
+            (j + 0.5) * span - l / 2,
+            step * 0.6,
+            0.8,
+            span - 0.5,
+            "white",
+            "crowd",
+          );
     }
-    put(-0.18, y - 0.08, 0, 0.28, 0.29, l, "glow");
+    put(-0.18, y - 0.08, 0, 0.28, 0.29, l, "steel");
     for (let z = -l / 2 + 3; z < l / 2; z += 13) {
       const h = y + rise + 6;
       for (let i = 0; i < 16; i++)
@@ -439,18 +695,39 @@ export function buildCircuit(
     if (roof) {
       const h = y + rise + 6;
       put(depth * 0.43, h, 0, depth * 1.27, 0.41, l + 1.8, "carbon");
-      put(-depth * 0.2, h, 0, 0.32, 0.5, l + 2, "glow");
+      put(-depth * 0.2, h, 0, 0.32, 0.5, l + 2, light.lamps ? "glow" : "steel");
     }
   }
   for (const [m, s, o, l, w, h, kind] of detail.buildings) {
     const put = local(m, s, o);
-    put(w / 2, h / 2 - 3, 0, w, h + 6, l, "ink");
-    for (let y = h; y > 0; y -= 3.7) {
-      put(-0.2, y - 1.6, 0, 0.55, 2.4, l, "carbon");
-      put(-0.55, y, 0, 1.38, 0.22, l + 1, kind === "pit" ? "glow" : "pearl");
+    const house = kind === "house";
+    put(w / 2, h / 2 - 3, 0, w, h + 6, l, house ? "plaster" : "concrete");
+    if (kind === "tent" || house)
+      put(w / 2, h + 0.3, 0, w + 1, 0.6, l + 1, house ? "tile" : "pearl");
+    if (kind === "tent") continue;
+    for (let y = h; y > 1; y -= 3.7) {
+      put(-0.2, y - 1.6, 0, 0.55, house ? 1.3 : 2.2, l * 0.96, "glass");
+      if (!house)
+        put(
+          -0.55,
+          y,
+          0,
+          1.38,
+          0.22,
+          l + 1,
+          kind === "pit" && y < 5 ? "glow" : "pearl",
+        );
     }
-    for (let z = -l / 2; z < l / 2; z += 5)
-      put(-0.55, h / 2, z, 0.27, h, 0.24, "steel");
+    for (let z = -l / 2; z <= l / 2; z += house ? 3 : 5)
+      put(
+        -0.55,
+        h / 2,
+        z,
+        0.27,
+        h,
+        house ? 1.4 : 0.24,
+        house ? "plaster" : "steel",
+      );
   }
   for (const [s, a, b, step, o, h] of detail.poles)
     for (let m = a; m <= b; m += step) {
@@ -464,29 +741,119 @@ export function buildCircuit(
     put(0, y + h / 2, 0, w, h, 0.45, "carbon");
     put(0, y + 0.22, -0.24, w, 0.35, 0.08, "red");
   }
+  const { conifer, crowns } = treeShapes(random);
+  const spruce = detail.style?.trees === "conifer";
+  const leaf = (
+    spruce
+      ? ["#2f4a29", "#38562d", "#2a4226", "#456034"]
+      : ["#50692d", "#5e7633", "#476028", "#70803b"]
+  ).map((hex) => new T.Color(hex));
+  const spot = new T.Vector3(),
+    way = new T.Vector3(),
+    lean = new T.Vector3();
+  const cards = leafCards(scene);
   for (const [s, a, b, off, h] of detail.forest) {
     for (let layer = 0; layer < 3; layer++)
       for (let m = a + random() * 5; m <= b; m += 2.6 + random() * 3.6) {
         const p = roadside(m, s, off + layer * 9 + random() * 5);
+        // No crown hangs over any part of the track.
+        if (nearRoad(p.x, p.z, 5)) continue;
         const height =
           h *
-          (0.6 + random() * 0.41 + Math.sin(m * 0.11) * 0.082 + layer * 0.095);
-        p.y = terrainHeight(p.x, p.z) + 0.32 * height;
-        block(
-          p,
-          random() * 4,
-          4 + random() * 3,
-          height * 0.84,
-          4.6 + random() * 3,
-          ["#172a37", "#192c3d", "#213747", "#263b49"][
-            Math.floor(random() * 4)
-          ],
-          true,
+          (0.62 + random() * 0.45 + Math.sin(m * 0.11) * 0.082 + layer * 0.095);
+        p.y = terrainHeight(p.x, p.z) - 0.4;
+        const tint = leaf[Math.floor(random() * leaf.length)];
+        const turn = random() * 6;
+        // A few of the other kind keep either wood from looking planted.
+        if (spruce !== random() < 0.14) {
+          const wide = height * (0.17 + random() * 0.07);
+          solid(
+            conifer,
+            p,
+            turn,
+            wide,
+            height * 1.12,
+            wide,
+            tint,
+            KIND.foliage,
+          );
+          if (!layer)
+            for (let k = 0; k < 26; k++) {
+              // Boughs in tiers, drooping, shorter towards the tip.
+              const t = (k + random()) / 26,
+                around = k * 2.4 + turn,
+                r = wide * 1.02 * (1 - t) + 0.12;
+              way.set(Math.cos(around), 0.55, Math.sin(around));
+              lean.set(Math.cos(around), 0.35, Math.sin(around)).normalize();
+              spot.set(
+                p.x + way.x * r * 0.72,
+                p.y + height * 1.12 * (0.09 + 0.88 * t),
+                p.z + way.z * r * 0.72,
+              );
+              const size = r * 0.5 + 0.32;
+              cards.add(spot, way, lean, size, random() * 6, tint, 1.25);
+            }
+          continue;
+        }
+        const wide = 2.6 + height * 0.13 + random() * 1.3;
+        if (!layer)
+          block(
+            spot.copy(p).setY(p.y + height * 0.2),
+            turn,
+            0.45,
+            height * 0.45,
+            0.45,
+            "#54463a",
+          );
+        solid(
+          crowns[Math.floor(random() * 3)],
+          spot.copy(p).setY(p.y + height * 0.62),
+          turn,
+          wide * (layer ? 1 : 0.84),
+          height * (layer ? 0.44 : 0.37),
+          wide * (layer ? 1 : 0.84),
+          tint,
+          KIND.foliage,
+        );
+        if (!layer)
+          for (let k = 0; k < 34; k++) {
+            // Spread evenly over the crown, a little inside and outside it.
+            const y = 1 - (2 * (k + 0.5)) / 34,
+              around = k * 2.4 + turn,
+              r = Math.sqrt(1 - y * y);
+            lean.set(Math.cos(around) * r, y, Math.sin(around) * r);
+            const reach = 0.86 + random() * 0.3;
+            spot.set(
+              p.x + lean.x * wide * reach,
+              p.y + height * (0.6 + 0.43 * y * reach),
+              p.z + lean.z * wide * reach,
+            );
+            way.copy(lean).setY(lean.y + random() - 0.5);
+            const size = wide * (0.34 + random() * 0.16);
+            cards.add(spot, way, lean, size, random() * 6, tint, 1.35);
+          }
+        // A second, lower clump breaks up the outline.
+        solid(
+          crowns[3],
+          spot.set(
+            p.x + Math.cos(turn) * wide * 0.62,
+            p.y + height * 0.45,
+            p.z + Math.sin(turn) * wide * 0.62,
+          ),
+          turn,
+          wide * 0.72,
+          height * 0.3,
+          wide * 0.72,
+          tint,
+          KIND.foliage,
         );
       }
   }
+  cards.finish();
+  words.finish();
+  mesh.finish();
   finish();
-  const signs = new Map<number, T.MeshBasicMaterial>();
+  const signs = new Map<number, T.MeshLambertMaterial>();
   for (const { m, side, distanceM } of detail.boards) {
     let mat = signs.get(distanceM);
     if (!mat) {
@@ -494,9 +861,9 @@ export function buildCircuit(
       canvas.width = 512;
       canvas.height = 320;
       const ctx = canvas.getContext("2d")!;
-      ctx.fillStyle = "#05070a";
+      ctx.fillStyle = "#e6e5df";
       ctx.fillRect(0, 0, 512, 320);
-      ctx.strokeStyle = ctx.fillStyle = "#ffffff";
+      ctx.strokeStyle = ctx.fillStyle = "#15171a";
       ctx.lineWidth = 12;
       ctx.strokeRect(14, 14, 484, 292);
       ctx.font = '800 216px "Geist Variable", sans-serif';
@@ -506,7 +873,12 @@ export function buildCircuit(
       const map = new T.CanvasTexture(canvas);
       map.colorSpace = T.SRGBColorSpace;
       map.anisotropy = 8;
-      mat = new T.MeshBasicMaterial({ map });
+      mat = new T.MeshLambertMaterial({
+        map,
+        emissive: "#ffffff",
+        emissiveMap: map,
+        emissiveIntensity: 0.22,
+      });
       signs.set(distanceM, mat);
     }
     const signBoard = new T.Mesh(new T.PlaneGeometry(1.38, 0.88), mat);

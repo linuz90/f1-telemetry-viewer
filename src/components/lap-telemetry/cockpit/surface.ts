@@ -2,10 +2,16 @@ import * as T from "three";
 import { roadSection, type CoachModel } from "../../../analysis/lapCoach";
 import type { Circuit } from "./circuit";
 import type { Lighting } from "./lighting";
+import { KIND, NOISE, withoutNormals, worldMaterial } from "./world";
 type Gate = ReturnType<typeof roadSection>;
 
 /** Along-track metres, metres across the worn line and its strength. */
-export function asphalt(gates: Gate[], coach: CoachModel, light: Lighting) {
+export function asphalt(
+  gates: Gate[],
+  coach: CoachModel,
+  light: Lighting,
+  color = "#72716e",
+) {
   const positions: number[] = [],
     wear: number[] = [],
     indices: number[] = [];
@@ -24,29 +30,40 @@ export function asphalt(gates: Gate[], coach: CoachModel, light: Lighting) {
   geometry.setAttribute("position", new T.Float32BufferAttribute(positions, 3));
   geometry.setAttribute("wear", new T.Float32BufferAttribute(wear, 3));
   geometry.setIndex(indices);
-  const mat = new T.MeshBasicMaterial({
-    color: light.grade("#2d3d5d"),
+  const mat = new T.MeshLambertMaterial({
+    color,
     side: T.DoubleSide,
+    flatShading: true,
   });
   mat.onBeforeCompile = (shader) => {
+    withoutNormals(shader);
+    const { sun, key, sunColor, sunIntensity } = light;
+    Object.assign(shader.uniforms, {
+      toSun: { value: new T.Vector2(sun.x, sun.z).normalize() },
+      sheen: {
+        value: sunColor.clone().multiplyScalar(0.5 * light.shadow),
+      },
+      // A sunlit road's direct light, to tell how much of it a point gets.
+      full: { value: (sunColor.g * sunIntensity * key.y) / Math.PI },
+      skyline: { value: light.sky.horizon },
+      wet: { value: light.wet },
+    });
     shader.vertexShader =
-      "attribute vec3 wear; varying vec3 vRoad;\n" +
+      "attribute vec3 wear; varying vec3 vRoad; varying vec3 vWorld;\n" +
       shader.vertexShader.replace(
         "#include <begin_vertex>",
-        "#include <begin_vertex>\nvRoad=wear;",
+        "#include <begin_vertex>\nvRoad=wear; vWorld=position;",
       );
     shader.fragmentShader =
       `
- varying vec3 vRoad;
- float hash2(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
- float noise2d(vec2 p){
- vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f);
- return mix(mix(hash2(i),hash2(i+vec2(1,0)),f.x),mix(hash2(i+vec2(0,1)),hash2(i+vec2(1,1)),f.x),f.y);
- }
+ varying vec3 vRoad; varying vec3 vWorld;
+ uniform vec2 toSun; uniform vec3 sheen,skyline; uniform float full,wet;
+ ${NOISE}
  ` +
-      shader.fragmentShader.replace(
-        "#include <color_fragment>",
-        `
+      shader.fragmentShader
+        .replace(
+          "#include <color_fragment>",
+          `
  float d=vRoad.x, x=vRoad.y, amount=vRoad.z;
  float noise=noise2d(vec2(d*.066,x*1.6));
  float dry=noise2d(vec2(d*.18,x*9.));
@@ -61,11 +78,60 @@ export function asphalt(gates: Gate[], coach: CoachModel, light: Lighting) {
  marks+=tyre*pressure*(.6+.4*dry);
  }
  float wear=(.1+.19*amount)*haze*(.68+.46*noise+.15*dry)+.155*amount*marks;
- diffuseColor.rgb*=1.-min(.56,wear)+.093*(noise2d(vRoad.xy*26.)-.5)+.058*(noise-.5);
+ float lanes=noise2d(vec2(d*.011,x*.42));
+ float grain=noise2d(vRoad.xy*vec2(15.,24.))*.6+noise2d(vRoad.xy*41.)*.4;
+ float close=1.-smoothstep(10.,60.,length(vWorld-cameraPosition));
+ diffuseColor.rgb*=1.-min(.56,wear)+.17*(grain-.5)*close+.07*(noise-.5)+.15*(lanes-.5);
+ diffuseColor.rgb*=1.-.38*wet;
  `,
+        )
+        .replace(
+          "#include <opaque_fragment>",
+          `
+ // Low light skims off the asphalt when you drive towards the sun, and a wet
+ // road mirrors the sky.
+ vec3 look=normalize(vWorld-cameraPosition);
+ float graze=pow(1.-abs(look.y),10.);
+ float facing=pow(max(0.,dot(normalize(look.xz),toSun)),4.);
+ float lit=clamp(reflectedLight.directDiffuse.g/max(.001,diffuseColor.g*full),0.,1.);
+ outgoingLight+=sheen*facing*graze*lit*(.75+.5*noise);
+ outgoingLight=mix(outgoingLight,skyline,wet*graze*(.35+.3*lanes));
+ #include <opaque_fragment>`,
+        );
+  };
+  const road = new T.Mesh(geometry, mat);
+  road.receiveShadow = true;
+  return road;
+}
+
+/** Wooded hills on the skyline: mottled treetops, paler the further off. */
+function ridgeMaterial(color: T.Color, { fog, fogDensity }: Lighting) {
+  const mat = new T.MeshBasicMaterial({
+    fog: false,
+    side: T.DoubleSide,
+    color,
+  });
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.haze = { value: fog };
+    // As hazy as the scene's own fog makes a tree 1.8 km away, but never
+    // lost in it, since the hills stand further off.
+    shader.uniforms.murk = { value: Math.min(9e-4, fogDensity ** 2 * 1800) };
+    shader.vertexShader =
+      "varying vec3 vWorld;\n" +
+      shader.vertexShader.replace(
+        "#include <begin_vertex>",
+        "#include <begin_vertex>\nvWorld=position;",
+      );
+    shader.fragmentShader =
+      `varying vec3 vWorld; uniform vec3 haze; uniform float murk;\n${NOISE}` +
+      shader.fragmentShader.replace(
+        "#include <color_fragment>",
+        `vec2 slope=vec2(vWorld.x+vWorld.z*.6,vWorld.y*2.2-vWorld.z*.3);
+ diffuseColor.rgb*=.84+.2*noise2d(slope*.012)+.13*noise2d(slope*.09);
+ diffuseColor.rgb=mix(haze,diffuseColor.rgb,exp(-length(vWorld-cameraPosition)*murk));`,
       );
   };
-  return new T.Mesh(geometry, mat);
+  return mat;
 }
 
 export function landscape(
@@ -87,18 +153,27 @@ export function landscape(
         horizon: { value: light.sky.horizon },
         glow: { value: light.sky.glow },
         sun: { value: light.sun },
+        cloud: { value: light.cloud },
       },
       vertexShader: `varying vec3 dir;
  void main(){dir=position;gl_Position=projectionMatrix*viewMatrix*vec4(position+cameraPosition,1.);}`,
       fragmentShader: `varying vec3 dir;
- uniform vec3 top,mid,horizon,glow,sun;
+ uniform vec3 top,mid,horizon,glow,sun; uniform float cloud;
+ ${NOISE}
  void main(){
  vec3 n=normalize(dir);
  float h=max(0.,n.y);
- vec3 c=mix(horizon,mid,smoothstep(.0,.11,h));
- c=mix(c,top,smoothstep(.05,.4,h));
- vec3 toward=normalize(vec3(sun.x,.04,sun.z));
- c+=glow*.12*pow(max(0.,dot(n,toward)),6.);
+ vec3 c=mix(horizon,mid,smoothstep(.0,.16,h));
+ c=mix(c,top,smoothstep(.08,.62,h));
+ if(cloud>.05){
+ vec2 p=n.xz/(h+.09)*.9;
+ float puffs=noise2d(p)*.5+noise2d(p*2.3+7.)*.28+noise2d(p*5.1)*.14+noise2d(p*11.)*.08;
+ float cover=smoothstep(.72-.42*cloud,.95-.35*cloud,puffs)*smoothstep(.02,.16,h);
+ c=mix(c,mix(horizon*1.06,horizon*.72,smoothstep(.45,.95,puffs)*cloud),cover*.8);
+ }
+ float near=max(0.,dot(n,normalize(sun)));
+ float level=max(0.,dot(normalize(vec3(n.x,.0001,n.z)),normalize(vec3(sun.x,0.,sun.z))));
+ c+=glow*(.16*pow(near,5.)+.35*pow(near,60.)+.13*pow(level,4.)*(1.-smoothstep(0.,.4,h)));
  gl_FragColor=vec4(c,1.);
  #include <colorspace_fragment>
  }`,
@@ -106,6 +181,14 @@ export function landscape(
   );
   sky.renderOrder = -2;
   scene.add(sky);
+  const wooded = new T.Color("#4d6134").multiply(
+    light.sunColor
+      .clone()
+      .multiplyScalar(light.sunIntensity * 0.5)
+      .add(light.hemi[0].clone().multiplyScalar(light.hemi[2]))
+      .multiplyScalar(1 / Math.PI),
+  );
+  const ridges = ridgeMaterial(wooded, light);
   const { ridge, hills, axis } = detail.terrain;
   for (let layer = 0; layer < 3; layer++) {
     const vertices: number[] = [],
@@ -134,16 +217,7 @@ export function landscape(
     const g = new T.BufferGeometry();
     g.setAttribute("position", new T.Float32BufferAttribute(vertices, 3));
     g.setIndex(indices);
-    scene.add(
-      new T.Mesh(
-        g,
-        new T.MeshBasicMaterial({
-          fog: false,
-          side: T.DoubleSide,
-          color: light.grade(["#525979", "#394765", "#223449"][layer]),
-        }),
-      ),
-    );
+    scene.add(new T.Mesh(g, ridges));
   }
   // A coarse elevation field blends neighbouring parts of the circuit.
   // Cut the ground back under the ribbon so the crests stay clear.
@@ -175,7 +249,8 @@ export function landscape(
   const [a, b] = axis.map((m) => roadSection(detail.edges, m));
   const axisLength = Math.hypot(b.x - a.x, b.z - a.z);
   const positions: number[] = [],
-    indices: number[] = [];
+    indices: number[] = [],
+    far: number[] = [];
   for (let j = 0; j < nz; j++)
     for (let i = 0; i < nx; i++) {
       const x = x0 + i * step,
@@ -191,16 +266,16 @@ export function landscape(
           best = d2;
           near = f.y;
         }
-        if (d2 < 250 ** 2) {
-          const w = Math.exp(-d2 / 12800);
-          hs += w * f.y;
-          ws += w;
-        }
+        // Every part of the track pulls, the nearest most, so the land
+        // slopes from one level to another instead of stepping.
+        const w = 1 / (d2 + 1500) ** 2;
+        hs += w * f.y;
+        ws += w;
       }
       const d = Math.sqrt(best);
       let h = T.MathUtils.lerp(
         near,
-        ws ? hs / ws : near,
+        hs / ws,
         T.MathUtils.smoothstep(d, 20, 78),
       );
       const toward =
@@ -211,6 +286,10 @@ export function landscape(
         2 * Math.sin(x * 0.013) * Math.cos(z * 0.011);
       for (const { p, h, r } of bumps)
         rise += h * Math.exp(-((x - p.x) ** 2 + (z - p.z) ** 2) / (2 * r * r));
+      // Hills sink back before the grid ends, so none stops at a cliff.
+      const rim = Math.min(i, nx - 1 - i, j, nz - 1 - j) * step;
+      rise *= T.MathUtils.smoothstep(rim, 0, 220);
+      far.push(d);
       h += rise * T.MathUtils.smoothstep(d, 26, 70) - 3;
       // Cut into the hillside in each grandstand’s own frame, keeping
       // clear sight lines over the bank to the first row.
@@ -246,28 +325,33 @@ export function landscape(
   const g = new T.BufferGeometry();
   g.setAttribute("position", new T.Float32BufferAttribute(positions, 3));
   g.setIndex(indices);
-  const mat = new T.MeshBasicMaterial({
-    side: T.DoubleSide,
-    color: light.grade("#132636"),
-  });
-  mat.onBeforeCompile = (shader) => {
-    shader.vertexShader =
-      "varying float altitude;\n" +
-      shader.vertexShader.replace(
-        "#include <begin_vertex>",
-        "#include <begin_vertex>\naltitude=position.y;",
-      );
-    shader.fragmentShader =
-      "varying float altitude;\n" +
-      shader.fragmentShader.replace(
-        "#include <color_fragment>",
-        `
- float level=altitude/2.;
- float width=abs(fract(level-.5)-.5)/max(fwidth(level),.0001);
- diffuseColor.rgb+=vec3(.005,.031,.038)*(1.-smoothstep(.35,1.4,width));`,
-      );
-  };
-  scene.add(new T.Mesh(g, mat));
+  const n = positions.length / 3;
+  const { trees } = detail.style ?? {};
+  // Away from the track the land is woods, seen as a darker green.
+  const ground = new T.Color(trees ? "#5b6d33" : "#8d8674"),
+    woods = new T.Color(trees ? "#3b4f2a" : "#8d8674");
+  g.setAttribute(
+    "color",
+    new T.Float32BufferAttribute(
+      far.flatMap((d) =>
+        ground
+          .clone()
+          .lerp(woods, T.MathUtils.smoothstep(d, 80, 190))
+          .toArray(),
+      ),
+      3,
+    ),
+  );
+  g.setAttribute(
+    "kind",
+    new T.Float32BufferAttribute(
+      new Float32Array(n).fill(trees ? KIND.grass : KIND.gravel),
+      1,
+    ),
+  );
+  const land = new T.Mesh(g, worldMaterial(light));
+  land.receiveShadow = true;
+  scene.add(land);
   return (x: number, z: number) =>
     positions[
       3 * (Math.round((z - z0) / step) * nx + Math.round((x - x0) / step)) + 1
