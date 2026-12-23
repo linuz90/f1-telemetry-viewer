@@ -1,6 +1,14 @@
 import { PanelLeft, PanelRight, type LucideIcon } from "lucide-react";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { createPortal } from "react-dom";
+import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { cn } from "../../utils/cn";
 import { ScrollArea } from "../ui/ScrollArea";
 import { useLapHeaderSlot } from "./LapTelemetryFrame";
@@ -9,10 +17,20 @@ import { useLapPanels } from "./lapView";
 /** The narrowest the traces get beside the panels. */
 const TRACES_MIN_PX = 600;
 const PANEL_GAP_PX = 16;
-/** The toolbar sticks to the top of `LapTelemetryFrame`'s scrolling area. */
-export const TOOLBAR_HEIGHT = "3rem";
-/** A side panel fills that area under the toolbar and scrolls on its own. */
-const PANEL_MAX_HEIGHT = `calc(100cqh - ${TOOLBAR_HEIGHT} - 1rem)`;
+const TOOLBAR_HEIGHT = "3rem";
+/** Where the window is too short to fit, the page scrolls past the panels. */
+const PANEL_MAX_HEIGHT = `calc(100dvh - ${TOOLBAR_HEIGHT} - 5rem)`;
+/** A window with room for the cockpit and a few traces fits without scrolling. */
+const FIT_QUERY = "(min-width: 64rem) and (min-height: 40rem)";
+/** The cockpit and the traces both keep at least this much of the split. */
+const COCKPIT_MIN_PX = 180;
+const TRACES_MIN_HEIGHT_PX = 220;
+/** The transport and the gap around it, over the traces. */
+const TRANSPORT_PX = 58;
+const TRANSPORT_ALONE_PX = 48;
+
+/** The height the traces scroll in; null where they scroll with the page. */
+export const TracesRoomContext = createContext<number | null>(null);
 
 /** A panel fades in as it opens, so the traces making room reads as its doing. */
 const panelClass =
@@ -29,12 +47,19 @@ function panelWidths(width: number) {
  * them; with room for only one, Track starts open and the one opened last
  * stays. Too narrow for any beside the traces, both start closed and open
  * above the traces, so a phone sees the traces first.
+ *
+ * In Lap telemetry's own window it fits the height too: the cockpit and the
+ * transport stay put, and the panels and the traces each scroll on their own.
+ * A handle splits the middle between cockpit and traces, and its share is
+ * kept per browser.
  */
 export function LapPanels({
   summary,
   tips,
   tipCount,
   tools,
+  stage,
+  cockpit,
   traces,
   track,
 }: {
@@ -45,11 +70,16 @@ export function LapPanels({
   tipCount: number;
   /** Zoom presets, the pane menu and help, between the two panel toggles. */
   tools: ReactNode;
+  /** The Onboard cockpit and the transport. */
+  stage: ReactNode;
+  /** The stage shows the cockpit, so it shares the height with the traces. */
+  cockpit: boolean;
   traces: ReactNode;
   /** The track map and both drivers' readouts. */
   track: ReactNode;
 }) {
-  const [ref, width] = useElementWidth<HTMLDivElement>();
+  const [ref, { width }] = useElementSize<HTMLDivElement>();
+  const [middleRef, middle] = useElementSize<HTMLDivElement>();
   const slot = useLapHeaderSlot();
   const [stored, setStored] = useLapPanels();
   const sizes = panelWidths(width);
@@ -57,6 +87,8 @@ export function LapPanels({
   const both =
     width >= sizes.tips + sizes.track + 2 * PANEL_GAP_PX + TRACES_MIN_PX;
   const hasTips = tips !== null;
+  const roomy = useMediaQuery(FIT_QUERY);
+  const fit = !!slot && side && roomy;
   const wantTips = hasTips && (stored.tips ?? both);
   const wantTrack = stored.track ?? side;
   const crowded = side && !both && wantTips && wantTrack;
@@ -70,6 +102,19 @@ export function LapPanels({
       last: open ? stored.last : panel,
     });
   };
+  // By default an even split, the cockpit no taller than its own 2:1 shape.
+  const cockpitMax = middle.height - TRANSPORT_PX - TRACES_MIN_HEIGHT_PX;
+  const cockpitHeight = Math.round(
+    Math.max(
+      COCKPIT_MIN_PX,
+      Math.min(
+        cockpitMax,
+        stored.split === null
+          ? Math.min(middle.height * 0.5, middle.width / 2)
+          : middle.height * stored.split,
+      ),
+    ),
+  );
   const columns = [
     tipsOpen && `${sizes.tips}px`,
     "minmax(0,1fr)",
@@ -78,14 +123,16 @@ export function LapPanels({
     .filter(Boolean)
     .join(" ");
 
+  const panelStyle = side && !fit ? { maxHeight: PANEL_MAX_HEIGHT } : undefined;
+
   return (
-    <div ref={ref} className="space-y-4">
+    <div ref={ref} className={fit ? "h-full" : "space-y-4"}>
       {slot ? createPortal(summary, slot) : summary}
-      <div>
+      <div className={cn(fit && "flex h-full flex-col")}>
         <div
           className={cn(
             "flex items-center gap-x-4 gap-y-2",
-            side ? "sticky top-0 z-20 bg-tone-900" : "flex-wrap pb-3",
+            side ? "sticky top-0 z-20 shrink-0 bg-tone-900" : "flex-wrap pb-3",
           )}
           style={side ? { height: TOOLBAR_HEIGHT } : undefined}
         >
@@ -124,37 +171,94 @@ export function LapPanels({
           </div>
         </div>
         <div
-          className="grid gap-4"
+          className={cn(
+            "grid gap-4",
+            fit && "min-h-0 flex-1 grid-rows-[minmax(0,1fr)]",
+          )}
           style={side ? { gridTemplateColumns: columns } : undefined}
         >
           {tipsOpen && (
             <aside
               aria-label="Tips"
-              className={cn(panelClass, side && "sticky self-start")}
-              style={side ? { top: TOOLBAR_HEIGHT } : undefined}
+              className={cn(
+                panelClass,
+                fit ? "h-full" : side && "sticky top-12 self-start",
+              )}
             >
               <ScrollArea
                 tone="subtle"
-                className="space-y-6 pr-2"
-                style={side ? { maxHeight: PANEL_MAX_HEIGHT } : undefined}
+                className={cn("space-y-6 pr-2", fit && "h-full pb-4")}
+                style={panelStyle}
               >
                 {tips}
               </ScrollArea>
             </aside>
           )}
-          <div className={cn("min-w-0 space-y-2", !side && "order-last")}>
-            {traces}
+          <div
+            ref={middleRef}
+            data-split={fit ? "" : undefined}
+            className={cn(
+              "min-w-0",
+              fit ? "flex h-full flex-col" : "space-y-2",
+              !side && "order-last",
+            )}
+            style={{ "--stage-height": `${cockpitHeight}px` } as CSSProperties}
+          >
+            {stage}
+            {fit ? (
+              <>
+                {cockpit ? (
+                  <SplitHandle
+                    height={cockpitHeight}
+                    max={cockpitMax}
+                    onResize={(height) =>
+                      setStored({
+                        ...stored,
+                        split:
+                          height === null
+                            ? null
+                            : Math.min(
+                                cockpitMax,
+                                Math.max(COCKPIT_MIN_PX, height),
+                              ) / middle.height,
+                      })
+                    }
+                  />
+                ) : (
+                  <div className="h-2 shrink-0" />
+                )}
+                <ScrollArea
+                  tone="subtle"
+                  className="min-h-0 flex-1 overscroll-contain"
+                >
+                  <TracesRoomContext
+                    value={
+                      middle.height -
+                      (cockpit
+                        ? cockpitHeight + TRANSPORT_PX
+                        : TRANSPORT_ALONE_PX)
+                    }
+                  >
+                    <div className="space-y-3 pb-4">{traces}</div>
+                  </TracesRoomContext>
+                </ScrollArea>
+              </>
+            ) : (
+              traces
+            )}
           </div>
           {trackOpen && (
             <aside
               aria-label="Track"
-              className={cn(panelClass, side && "sticky self-start")}
-              style={side ? { top: TOOLBAR_HEIGHT } : undefined}
+              className={cn(
+                panelClass,
+                fit ? "h-full" : side && "sticky top-12 self-start",
+              )}
             >
               <ScrollArea
                 tone="subtle"
-                className="space-y-2"
-                style={side ? { maxHeight: PANEL_MAX_HEIGHT } : undefined}
+                className={cn("space-y-2", fit && "h-full pb-4")}
+                style={panelStyle}
               >
                 {track}
               </ScrollArea>
@@ -162,6 +266,54 @@ export function LapPanels({
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Drag to share the height between the cockpit and the traces; double-click resets. */
+function SplitHandle({
+  height,
+  max,
+  onResize,
+}: {
+  height: number;
+  max: number;
+  onResize: (height: number | null) => void;
+}) {
+  const start = useRef<{ y: number; height: number } | null>(null);
+  const end = () => {
+    start.current = null;
+  };
+  return (
+    <div
+      role="separator"
+      aria-orientation="horizontal"
+      aria-label="Resize the onboard view"
+      aria-valuenow={height}
+      aria-valuemin={COCKPIT_MIN_PX}
+      aria-valuemax={max}
+      tabIndex={0}
+      title="Drag to resize, double-click to reset"
+      className="group flex h-3 shrink-0 cursor-row-resize touch-none items-center justify-center focus:outline-none"
+      onPointerDown={(event) => {
+        if (event.button !== 0) return;
+        event.currentTarget.setPointerCapture(event.pointerId);
+        start.current = { y: event.clientY, height };
+      }}
+      onPointerMove={(event) => {
+        const from = start.current;
+        if (from) onResize(from.height + event.clientY - from.y);
+      }}
+      onPointerUp={end}
+      onPointerCancel={end}
+      onDoubleClick={() => onResize(null)}
+      onKeyDown={(event) => {
+        if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+        event.preventDefault();
+        onResize(height + (event.key === "ArrowDown" ? 16 : -16));
+      }}
+    >
+      <div className="h-1 w-10 rounded-full bg-tone-700 transition-[width,background-color] duration-150 group-hover:w-16 group-hover:bg-tone-500 group-focus-visible:w-16 group-focus-visible:bg-tone-500 group-active:bg-tone-400" />
     </div>
   );
 }
@@ -208,17 +360,24 @@ export function PanelToggle({
   );
 }
 
-function useElementWidth<T extends HTMLElement>() {
+function useElementSize<T extends HTMLElement>() {
   const ref = useRef<T>(null);
-  const [width, setWidth] = useState(0);
+  const [size, setSize] = useState({ width: 0, height: 0 });
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const update = () => setWidth(Math.floor(el.clientWidth));
+    const update = () =>
+      setSize((last) => {
+        const width = Math.floor(el.clientWidth);
+        const height = Math.floor(el.clientHeight);
+        return last.width === width && last.height === height
+          ? last
+          : { width, height };
+      });
     update();
     const observer = new ResizeObserver(update);
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
-  return [ref, width] as const;
+  return [ref, size] as const;
 }

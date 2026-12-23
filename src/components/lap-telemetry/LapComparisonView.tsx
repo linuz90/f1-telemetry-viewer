@@ -1,5 +1,5 @@
 import { CircleHelp, PanelTop, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   coachStops,
   tipDistance,
@@ -86,6 +86,7 @@ export function LapComparisonView({
   track,
   incidentAtM,
   hideGap = false,
+  footer,
 }: {
   slots: readonly SlotLap[];
   laps: readonly PreparedLap[];
@@ -100,6 +101,8 @@ export function LapComparisonView({
    * lapping it: their laps began a lap apart, so the gap between them is not.
    */
   hideGap?: boolean;
+  /** Under the traces, such as the imported lap files. */
+  footer?: ReactNode;
 }) {
   const [hoverStore] = useState(createHoverStore);
   const [paneVisibility, setPaneVisibility] = usePaneVisibility();
@@ -569,44 +572,47 @@ export function LapComparisonView({
     </p>
   );
 
+  // The one transport for the lap, under the cockpit where there is one.
+  const stage = (
+    <LapStage
+      open={cockpit}
+      layout={layout}
+      timeOfDay={laps[0].context.timeOfDay}
+      weather={laps[0].context.weather}
+      onReady={setReady}
+      series={series}
+      lines={lines ?? []}
+      batteryMj={ersCapacityJ(laps[0].context) / 1_000_000}
+      name={
+        // Another driver's ghost carries their name; one of the same
+        // driver's laps, its lap number.
+        !comparisonSlot
+          ? ""
+          : comparisonSlot.label !== slots[0].label
+            ? comparisonSlot.label
+            : `L${comparisonSlot.candidate.ref.lapNumber}`
+      }
+      store={hoverStore}
+      playback={playback}
+      range={domain}
+      mode={mode}
+      setMode={setMode}
+      loop={loop}
+      setLoop={setLoop}
+      stops={stops}
+      checkAt={checks.at}
+      picked={
+        selectedTip && restDistance !== null
+          ? { tip: selectedTip, distance: restDistance }
+          : null
+      }
+      corners={corners}
+      onLeaveZoom={() => setZoomPreset("all")}
+    />
+  );
+
   const traces = (
     <>
-      {/* The one transport for the lap, under the cockpit where there is one. */}
-      <LapStage
-        open={cockpit}
-        layout={layout}
-        timeOfDay={laps[0].context.timeOfDay}
-        weather={laps[0].context.weather}
-        onReady={setReady}
-        series={series}
-        lines={lines ?? []}
-        batteryMj={ersCapacityJ(laps[0].context) / 1_000_000}
-        name={
-          // Another driver's ghost carries their name; one of the same
-          // driver's laps, its lap number.
-          !comparisonSlot
-            ? ""
-            : comparisonSlot.label !== slots[0].label
-              ? comparisonSlot.label
-              : `L${comparisonSlot.candidate.ref.lapNumber}`
-        }
-        store={hoverStore}
-        playback={playback}
-        range={domain}
-        mode={mode}
-        setMode={setMode}
-        loop={loop}
-        setLoop={setLoop}
-        stops={stops}
-        checkAt={checks.at}
-        picked={
-          selectedTip && restDistance !== null
-            ? { tip: selectedTip, distance: restDistance }
-            : null
-        }
-        corners={corners}
-        onLeaveZoom={() => setZoomPreset("all")}
-      />
       <LapTraceCharts
         series={series}
         slots={slots}
@@ -623,6 +629,7 @@ export function LapComparisonView({
         extras={extras}
       />
       {positionHint}
+      {footer}
     </>
   );
 
@@ -709,6 +716,8 @@ export function LapComparisonView({
       tips={tips || null}
       tipCount={comparison?.tips.length ?? 0}
       tools={tools}
+      stage={stage}
+      cockpit={cockpit}
       traces={traces}
       track={
         <>

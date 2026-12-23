@@ -795,10 +795,10 @@ export function LapTelemetrySection({
           hideGap={lappedIncident}
           sectorStarts={sectorStarts}
           track={family?.track}
+          footer={<LapImportsRow slugs={trackSlugs} />}
         />
       )}
-
-      <LapImportsRow slugs={trackSlugs} />
+      {!preparedLaps && <LapImportsRow slugs={trackSlugs} />}
 
       {pickerSlot !== null && family && (
         <LapPicker

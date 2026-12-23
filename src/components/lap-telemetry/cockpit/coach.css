@@ -46,6 +46,43 @@
 .coach-controls {
   min-height: 40px;
 }
+/* Browsers darken an accented slider's track in the light theme. */
+.coach-scrub {
+  --thumb: 14px;
+  --track: linear-gradient(
+    to right,
+    var(--color-chart-you)
+      calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--at)),
+    color-mix(in oklab, currentColor 16%, transparent) 0
+  );
+  appearance: none;
+  background: transparent;
+}
+.coach-scrub::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--track);
+}
+.coach-scrub::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--track);
+}
+.coach-scrub::-webkit-slider-thumb {
+  appearance: none;
+  width: var(--thumb);
+  height: var(--thumb);
+  margin-top: -5px;
+  border-radius: 50%;
+  background: var(--color-chart-you);
+}
+.coach-scrub::-moz-range-thumb {
+  width: var(--thumb);
+  height: var(--thumb);
+  border: 0;
+  border-radius: 50%;
+  background: var(--color-chart-you);
+}
 .coach-hud {
   font-size: clamp(10px, 1.43cqw, 20px);
   line-height: 1.04;
@@ -65,7 +102,7 @@
 .coach-view {
   container-type: size;
 }
-@container (min-width: 600px) and (min-aspect-ratio: 6/5) and (min-height: 300px) {
+@container (min-width: 600px) and (min-aspect-ratio: 6/5) and (min-height: 170px) {
   .coach-hud {
     /* Match the halo as the camera widens to keep the mirrors in view. */
     top: calc(50% + min(10cqw, 18cqh));

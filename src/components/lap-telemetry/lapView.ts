@@ -27,6 +27,8 @@ export interface LapPanels {
   track: boolean | null;
   last: "tips" | "track" | null;
   onboard: boolean | null;
+  /** The cockpit's share of the middle column, 0 to 1; null for the default. */
+  split: number | null;
 }
 let panels: LapPanels = readPanels();
 
@@ -43,9 +45,10 @@ function readPanels(): LapPanels {
           ? stored.last
           : null,
       onboard: flag(stored?.onboard),
+      split: typeof stored?.split === "number" ? stored.split : null,
     };
   } catch {
-    return { tips: null, track: null, last: null, onboard: null };
+    return { tips: null, track: null, last: null, onboard: null, split: null };
   }
 }
 

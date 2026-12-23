@@ -58,8 +58,8 @@ export const useLapHeaderSlot = () => useContext(LapHeaderSlotContext);
 /**
  * Lap telemetry's own window. It covers the app, top bar, page header and
  * tabs included, and works like an app of its own: a header with the way
- * out, the laps and the gap between them, over one scrolling workspace. The
- * page stays mounted behind it. The header holds still from `lg` up; on
+ * out, the laps and the gap between them, over the workspace, which
+ * `LapPanels` fits to the window. The page stays mounted behind it. The header holds still from `lg` up; on
  * smaller screens only the row with Exit does, since the lap chips would take
  * half a phone. It starts at the app root's left edge, not the window's: Pits
  * n' Giggles pins its own sidebar beside it.
@@ -144,7 +144,7 @@ export function LapTelemetryFrame({
       </header>
       <ScrollArea
         tone="subtle"
-        className="space-y-4 px-4 pt-4 pb-6 max-lg:overflow-visible lg:min-h-0 lg:flex-1 lg:overscroll-contain lg:pt-0 lg:[container-type:size]"
+        className="space-y-4 px-4 pt-4 pb-6 max-lg:overflow-visible lg:min-h-0 lg:flex-1 lg:overscroll-contain lg:py-0"
       >
         <LapHeaderSlotContext.Provider value={slot}>
           {children}

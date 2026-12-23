@@ -17,6 +17,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
 } from "react";
 import {
   buildLapCoach,
@@ -34,7 +35,6 @@ import type { Circuit } from "./cockpit/circuit";
 import { clock, sessionTime } from "./cockpit/sun";
 import type { createRenderer as rendererFactory } from "./cockpit/renderer";
 import { useHoverDistance, type HoverStore } from "./hoverStore";
-import { TOOLBAR_HEIGHT } from "./LapPanels";
 import { useLapFullScreen } from "./LapTelemetryFrame";
 import { signed } from "./LapTipsList";
 import { iconButton, PlaybackControls } from "./PlaybackControls";
@@ -58,6 +58,13 @@ const transportButton =
 
 /** Words that give their room to the scrubber beside the side panels. */
 const wideLabel = "@min-[520px]:@max-3xl:sr-only";
+/**
+ * The cockpit is twice as wide as tall, or as tall as `LapPanels` splits it
+ * from the traces. An explicit width keeps max-height from shrinking the
+ * width through the aspect ratio on short windows.
+ */
+const viewSize =
+  "aspect-[2/1] max-h-[52dvh] w-full in-data-split:aspect-auto in-data-split:h-(--stage-height) in-data-split:max-h-none";
 
 interface Props {
   layout: string;
@@ -233,13 +240,13 @@ export function LapStage(props: Props) {
   return (
     <div
       ref={ref}
-      // Its own box would hold the transport back from sticking over the
-      // traces. Drive keeps the instruments dark, the transport included.
-      className={
+      className={cn(
+        "@container",
+        // Drive keeps the instruments dark, the transport included.
         driving
           ? "lap-coach fixed inset-0 z-50 m-0! flex flex-col bg-zinc-950 text-white"
-          : "contents"
-      }
+          : "shrink-0 space-y-1.5",
+      )}
       role="region"
       aria-label="Onboard"
     >
@@ -254,131 +261,124 @@ export function LapStage(props: Props) {
       )}
       <div
         className={cn(
-          "@container",
-          !driving && "bg-tone-900 lg:sticky lg:z-10",
+          "coach-controls flex items-center gap-1",
+          driving ? "px-2" : "rounded-xl bg-tone-950/40 px-1.5",
         )}
-        style={driving ? undefined : { top: TOOLBAR_HEIGHT }}
       >
-        <div
-          className={cn(
-            "coach-controls flex items-center gap-1",
-            driving ? "px-2" : "rounded-xl bg-tone-950/40 px-1.5",
-          )}
+        <PlaybackControls playback={playback} />
+        <button
+          className={iconButton}
+          aria-label="Previous corner"
+          title="Previous corner (↑)"
+          onClick={() => jump(false)}
         >
-          <PlaybackControls playback={playback} />
-          <button
-            className={iconButton}
-            aria-label="Previous corner"
-            title="Previous corner (↑)"
-            onClick={() => jump(false)}
-          >
-            <ChevronLeft className="size-3.5" />
-          </button>
-          <button
-            className={cn(
-              iconButton,
-              "aria-pressed:bg-tone-800 aria-pressed:text-chart-you",
-            )}
-            aria-label="Loop corner"
-            title="Loop corner (L)"
-            aria-pressed={!!loop}
-            onClick={toggleLoop}
-          >
-            <Repeat className="size-3.5" />
-          </button>
-          <button
-            className={iconButton}
-            aria-label="Next corner"
-            title="Next corner (↓)"
-            onClick={() => jump(true)}
-          >
-            <ChevronRight className="size-3.5" />
-          </button>
-          <input
-            className="coach-scrub mx-1 h-8 min-w-0 flex-1 cursor-pointer accent-chart-you"
-            type="range"
-            min={from}
-            max={to}
-            step="any"
-            value={d}
-            aria-label="Lap distance"
-            aria-valuetext={Math.round(d) + " metres"}
-            onChange={(e) => seek(e.currentTarget.valueAsNumber)}
-          />
-          <span className="coach-readout w-14 shrink-0 text-right font-mono text-2xs text-tone-500 tabular-nums">
-            {Math.round(d)} m
-          </span>
-          {open && (
-            <div className="flex shrink-0 items-center gap-0.5 pl-1">
-              {!!stops.length && (
-                <SegmentedControl<Mode>
-                  ariaLabel="Playback mode"
-                  size="sm"
-                  options={[
-                    { value: "Coach", label: "Coach" },
-                    { value: "Free", label: "Free" },
-                  ]}
-                  value={mode}
-                  onChange={setMode}
-                />
-              )}
-              {name && (
-                <button
-                  className={cn(transportButton, "tabular-nums")}
-                  onClick={cycle}
-                  title="Cycle ghost lead (G)"
-                >
-                  <span className="size-1.5 rounded-full bg-chart-compare" />
-                  <span>
-                    <span className={wideLabel}>Ghost </span>+{lead} s
-                  </span>
-                </button>
-              )}
-              {traced.length > 0 && (
-                <button
-                  className={transportButton}
-                  onClick={() => setShowLines(!showLines)}
-                  aria-pressed={showLines}
-                  title="Show racing lines (R)"
-                >
-                  <span className="flex gap-0.5">
-                    {traced.map((i) => (
-                      <span
-                        key={i}
-                        className={cn(
-                          "h-2.5 w-0.5 rounded-full",
-                          i ? "bg-chart-compare" : "bg-chart-you",
-                          !showLines && "opacity-35",
-                        )}
-                      />
-                    ))}
-                  </span>
-                  <span className={wideLabel}>Lines</span>
-                </button>
-              )}
-              <button
-                className={iconButton}
-                onClick={() => setDrive(!driving)}
-                aria-label={driving ? "Exit full screen" : "Drive full screen"}
-                title={driving ? "Exit (Esc)" : "Drive full screen"}
-              >
-                {driving ? (
-                  <Minimize className="size-3.5" />
-                ) : (
-                  <Maximize className="size-3.5" />
-                )}
-              </button>
-            </div>
+          <ChevronLeft className="size-3.5" />
+        </button>
+        <button
+          className={cn(
+            iconButton,
+            "aria-pressed:bg-tone-800 aria-pressed:text-chart-you",
           )}
-          <Tooltip text={shortcuts}>
+          aria-label="Loop corner"
+          title="Loop corner (L)"
+          aria-pressed={!!loop}
+          onClick={toggleLoop}
+        >
+          <Repeat className="size-3.5" />
+        </button>
+        <button
+          className={iconButton}
+          aria-label="Next corner"
+          title="Next corner (↓)"
+          onClick={() => jump(true)}
+        >
+          <ChevronRight className="size-3.5" />
+        </button>
+        <input
+          className="coach-scrub mx-1 h-8 min-w-0 flex-1 cursor-pointer"
+          style={{ "--at": (d - from) / (to - from) } as CSSProperties}
+          type="range"
+          min={from}
+          max={to}
+          step="any"
+          value={d}
+          aria-label="Lap distance"
+          aria-valuetext={Math.round(d) + " metres"}
+          onChange={(e) => seek(e.currentTarget.valueAsNumber)}
+        />
+        <span className="coach-readout w-14 shrink-0 text-right font-mono text-2xs text-tone-500 tabular-nums">
+          {Math.round(d)} m
+        </span>
+        {open && (
+          <div className="flex shrink-0 items-center gap-0.5 pl-1">
+            {!!stops.length && (
+              <SegmentedControl<Mode>
+                ariaLabel="Playback mode"
+                size="sm"
+                options={[
+                  { value: "Coach", label: "Coach" },
+                  { value: "Free", label: "Free" },
+                ]}
+                value={mode}
+                onChange={setMode}
+              />
+            )}
+            {name && (
+              <button
+                className={cn(transportButton, "tabular-nums")}
+                onClick={cycle}
+                title="Cycle ghost lead (G)"
+              >
+                <span className="size-1.5 rounded-full bg-chart-compare" />
+                <span>
+                  <span className={wideLabel}>Ghost </span>+{lead} s
+                </span>
+              </button>
+            )}
+            {traced.length > 0 && (
+              <button
+                className={transportButton}
+                onClick={() => setShowLines(!showLines)}
+                aria-pressed={showLines}
+                title="Show racing lines (R)"
+              >
+                <span className="flex gap-0.5">
+                  {traced.map((i) => (
+                    <span
+                      key={i}
+                      className={cn(
+                        "h-2.5 w-0.5 rounded-full",
+                        i ? "bg-chart-compare" : "bg-chart-you",
+                        !showLines && "opacity-35",
+                      )}
+                    />
+                  ))}
+                </span>
+                <span className={wideLabel}>Lines</span>
+              </button>
+            )}
             <button
-              className={cn(iconButton, "coach-help")}
-              aria-label="Keyboard shortcuts"
+              className={iconButton}
+              onClick={() => setDrive(!driving)}
+              aria-label={driving ? "Exit full screen" : "Drive full screen"}
+              title={driving ? "Exit (Esc)" : "Drive full screen"}
             >
-              <Keyboard className="size-3.5" />
+              {driving ? (
+                <Minimize className="size-3.5" />
+              ) : (
+                <Maximize className="size-3.5" />
+              )}
             </button>
-          </Tooltip>
-        </div>
+          </div>
+        )}
+        <Tooltip text={shortcuts}>
+          <button
+            className={cn(iconButton, "coach-help")}
+            aria-label="Keyboard shortcuts"
+          >
+            <Keyboard className="size-3.5" />
+          </button>
+        </Tooltip>
       </div>
     </div>
   );
@@ -415,10 +415,7 @@ function LapCockpit(props: CockpitProps) {
         </button>
       </div>
     );
-  if (!query.data)
-    return (
-      <Skeleton className="aspect-[2/1] max-h-[52dvh] w-full rounded-xl" />
-    );
+  if (!query.data) return <Skeleton className={cn(viewSize, "rounded-xl")} />;
   return <Cockpit {...props} {...query.data} />;
 }
 
@@ -551,9 +548,7 @@ function Cockpit({
       <div
         className={cn(
           "coach-view relative",
-          // An explicit width keeps max-height from shrinking the view's
-          // width through its aspect ratio on short windows.
-          drive ? "min-h-0 flex-1" : "aspect-[2/1] max-h-[52dvh] w-full",
+          drive ? "min-h-0 flex-1" : viewSize,
         )}
       >
         <canvas

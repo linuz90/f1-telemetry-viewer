@@ -1,6 +1,7 @@
 import { chartTickClass } from "../charts/chartStyles";
 import {
   memo,
+  useContext,
   useEffect,
   useId,
   useRef,
@@ -20,12 +21,14 @@ import {
   PANE_MAX_HEIGHT,
   PANE_MIN_HEIGHT,
   PANE_SPECS,
+  fitPaneHeight,
   paneHeight,
   usePaneHeights,
   type PaneId,
   type PaneSpec,
 } from "./panes";
 import { DeployPane, deployPaneHeight } from "./DeployLanes";
+import { TracesRoomContext } from "./LapPanels";
 import { LinePane } from "./LinePane";
 import {
   BoardHairlines,
@@ -593,7 +596,9 @@ export interface LapTraceChartsProps {
  * Stacked distance-aligned traces drawn as plain SVG. Recharts re-renders
  * every synced chart on pointer moves, which lags with six panes of two
  * 2,600-point laps, so traces are static paths and the crosshair is an
- * overlay fed by the hover store.
+ * overlay fed by the hover store. Where the traces scroll on their own
+ * (`data-split` in `LapPanels`), the corner strip and the distance axis stay
+ * in view.
  */
 export function LapTraceCharts({
   series,
@@ -641,13 +646,24 @@ export function LapTraceCharts({
     }
   };
 
+  const room = useContext(TracesRoomContext);
+  const defaultHeight =
+    room === null
+      ? undefined
+      : fitPaneHeight(
+          room -
+            AXIS_HEIGHT -
+            (panes[0] === "track" ? TRACK_STRIP_HEIGHT + PANE_GAP : 0),
+          PANE_GAP,
+          panes.filter((pane) => pane !== "track").length,
+        );
   const lapCount = series.laps.length;
   const paneHeights = panes.map((pane) =>
     pane === "track"
       ? TRACK_STRIP_HEIGHT
       : pane === "deploy"
         ? deployPaneHeight(lapCount)
-        : paneHeight(heights, pane),
+        : paneHeight(heights, pane, defaultHeight),
   );
   const paneBottoms = paneHeights.map(
     (_, index) =>
@@ -672,7 +688,14 @@ export function LapTraceCharts({
                 sectorStarts,
               };
               if (pane === "track")
-                return <TrackStripPane key={pane} {...frame} extras={extras} />;
+                return (
+                  <div
+                    key={pane}
+                    className="bg-tone-900 in-data-split:sticky in-data-split:top-0"
+                  >
+                    <TrackStripPane {...frame} extras={extras} />
+                  </div>
+                );
               if (pane === "deploy")
                 return (
                   <DeployPane
@@ -705,11 +728,13 @@ export function LapTraceCharts({
               );
             })}
           </div>
-          <DistanceAxis
-            width={width}
-            domain={domain}
-            sectorStarts={sectorStarts}
-          />
+          <div className="bg-tone-900 in-data-split:sticky in-data-split:bottom-0">
+            <DistanceAxis
+              width={width}
+              domain={domain}
+              sectorStarts={sectorStarts}
+            />
+          </div>
           <div
             className={cn(
               "absolute left-0 top-0 cursor-crosshair",
@@ -756,7 +781,7 @@ export function LapTraceCharts({
                 // Centre the grab area on the gap below the pane, not its edge.
                 top={paneBottoms[index] + PANE_GAP / 2}
                 width={width}
-                height={paneHeight(heights, pane)}
+                height={paneHeight(heights, pane, defaultHeight)}
                 onResize={(height) => setPaneHeight(pane, height)}
               />
             ),
