@@ -57,9 +57,9 @@ export function lightingFor(
   timeOfDay?: number,
   weather?: string,
 ): Lighting {
-  const { minutes, rise, set } = sessionTime(layout, timeOfDay);
+  const { minutes, rise, set, peak } = sessionTime(layout, timeOfDay);
   const hour = minutes / 60;
-  const e = sunElevation(hour, rise, set);
+  const e = sunElevation(hour, rise, set, peak);
   const [cloud, wet] = WEATHER[weather ?? ""] ?? [0, 0];
   const day = smooth(e, -4, 17);
   const night = 1 - smooth(e, -12, -3);

@@ -6,13 +6,17 @@
  * reports (`time-of-day`); a recording without it, such as a friend's
  * shared file, falls back to the race start.
  */
-const SUN: Record<string, [rise: number, set: number, start: number]> = {
+const SUN: Record<
+  string,
+  [rise: number, set: number, start: number, peak?: number]
+> = {
   sakhir: [5.9, 17.9, 18],
   jeddah: [6.3, 18.4, 20],
   melbourne: [7.4, 19.5, 15],
   suzuka: [5.5, 18.1, 14],
   shanghai: [6.0, 18.3, 15],
-  miami: [6.6, 20.0, 16],
+  // The disc is about 15° above the back straight at 16:19.
+  miami: [6.6, 20.0, 16, 20],
   imola: [6.0, 20.3, 15],
   monaco: [5.9, 21.1, 15],
   montreal: [5.1, 20.9, 14],
@@ -36,19 +40,30 @@ const SUN: Record<string, [rise: number, set: number, start: number]> = {
 
 /** The session's local time, or the race's usual start when unrecorded. */
 export function sessionTime(layout: string, timeOfDay?: number) {
-  const [rise, set, start] = SUN[layout.replace(/-reverse$/, "")] ?? [
+  const [rise, set, start, peak] = SUN[layout.replace(/-reverse$/, "")] ?? [
     6, 20.5, 15,
   ];
-  return { minutes: timeOfDay || start * 60, recorded: !!timeOfDay, rise, set };
+  return {
+    minutes: timeOfDay || start * 60,
+    recorded: !!timeOfDay,
+    rise,
+    set,
+    peak,
+  };
 }
 
 /**
  * Sun elevation in degrees: a sine over daylight, falling 15° an hour after.
  * Its peak is low, for the long afternoon shadows the onboards show.
  */
-export function sunElevation(hour: number, rise: number, set: number) {
+export function sunElevation(
+  hour: number,
+  rise: number,
+  set: number,
+  peak = 42,
+) {
   if (hour >= rise && hour <= set)
-    return 42 * Math.sin((Math.PI * (hour - rise)) / (set - rise));
+    return peak * Math.sin((Math.PI * (hour - rise)) / (set - rise));
   return -Math.min(
     30,
     15 * Math.min(Math.abs(hour - rise), Math.abs(hour - set)),
@@ -57,12 +72,13 @@ export function sunElevation(hour: number, rise: number, set: number) {
 
 /**
  * Where the sun stands at 16:18, when the game runs its qualifying sessions,
- * as an angle on the map: fitted to the brightness of the sky across 20
- * frames of each circuit's onboard.
+ * as an angle on the map. Fitted to the disc when visible, otherwise the
+ * brightness of the sky across the onboard.
  */
 const AZIMUTH: Record<string, number> = {
   spielberg: 2.91,
   catalunya: -2.23,
+  miami: -3.06,
   imola: 3.14,
   hungaroring: 2.33,
   montreal: 1.97,

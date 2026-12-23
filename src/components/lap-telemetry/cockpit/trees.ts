@@ -191,6 +191,41 @@ function conifer(draw: Sketch, random: Random) {
   }
 }
 
+/** Arching fronds with leaflets hanging off either side of the spine. */
+function palm(draw: Sketch, random: Random) {
+  draw.limb([0, 0, 0], [0.02, 0.73, 0], 0.014, 0.009);
+  for (let k = 0; k < 23; k++) {
+    const angle = k * 2.4,
+      x = Math.cos(angle),
+      z = Math.sin(angle);
+    const reach = 0.22 + random() * 0.14,
+      lift = 0.14 + random() * 0.2,
+      drop = 0.13 + (0.36 * k) / 23;
+    const normal = new T.Vector3(x, 0.7, z).normalize();
+    for (let i = 0; i < 38; i++) {
+      const t = i / 38,
+        y = 0.73 + lift * t - drop * t * t;
+      const length = 0.009 + 0.052 * Math.sin(Math.PI * t);
+      const spin = Math.atan2(lift - 2 * drop * t, x * reach);
+      for (const side of [-1, 1]) {
+        draw.leaf(
+          [
+            0.02 + x * reach * t + side * z * length * 0.36,
+            y - length * 0.3,
+            z * reach * t,
+          ],
+          normal,
+          length,
+          0.006,
+          spin - side * 0.75,
+          0.8 + random() * 0.42,
+          1 - k * 0.021,
+        );
+      }
+    }
+  }
+}
+
 /** A sprig of small leaves, repeated for every quad in a sketch. */
 function sprig(random: Random) {
   const size = 64;
@@ -217,18 +252,21 @@ function sprig(random: Random) {
 }
 
 /** Photographs a few trees: their paint and coverage, then their normals. */
-function photograph(renderer: T.WebGLRenderer, wood: Wood, random: Random) {
-  const shapes: Wood[] = [
-    wood,
-    wood,
-    wood,
-    wood === "conifer" ? "broadleaf" : "conifer",
-  ];
+function photograph(
+  renderer: T.WebGLRenderer,
+  wood: Wood,
+  random: Random,
+  palms: boolean,
+) {
+  // Palm rows reuse the fourth tile normally reserved for the other species.
+  const common = wood === "conifer" ? conifer : broadleaf;
+  const other = palms ? palm : wood === "conifer" ? broadleaf : conifer;
+  const shapes = [common, common, common, other];
   const draw = sketch();
   draw.backdrop(shapes.length);
   shapes.forEach((shape, i) => {
     const from = draw.count();
-    (shape === "conifer" ? conifer : broadleaf)(draw, random);
+    shape(draw, random);
     draw.shift(from, i + 0.5);
   });
   const material = new T.ShaderMaterial({
@@ -294,6 +332,7 @@ export function forest(
   light: Lighting,
   wood: Wood,
   random: Random,
+  palms: boolean,
 ) {
   const trees: { at: number[]; form: number[]; tint: number[] } = {
     at: [],
@@ -321,7 +360,7 @@ export function forest(
     },
     finish(scene: T.Scene) {
       if (!trees.at.length) return () => {};
-      const { shots, shapes } = photograph(renderer, wood, random);
+      const { shots, shapes } = photograph(renderer, wood, random, palms);
       const g = new T.InstancedBufferGeometry();
       g.setAttribute(
         "position",

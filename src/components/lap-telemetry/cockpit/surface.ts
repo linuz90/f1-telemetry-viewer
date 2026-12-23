@@ -304,6 +304,7 @@ export function landscape(
       let rise =
         Math.min(13, d * (0.045 + 0.04 * Math.max(0, toward))) +
         2 * Math.sin(x * 0.013) * Math.cos(z * 0.011);
+      if (detail.terrain.flat) rise = 0;
       for (const { p, h, r } of bumps)
         rise += h * Math.exp(-((x - p.x) ** 2 + (z - p.z) ** 2) / (2 * r * r));
       // Hills sink back before the grid ends, so none stops at a cliff.

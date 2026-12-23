@@ -26,6 +26,7 @@ export interface Circuit {
     trees?: "conifer" | "broadleaf";
     road?: string;
     crowd?: string;
+    fenceBoards?: boolean;
   };
   /** The last value paints a strip behind the kerb. */
   kerbs: [...Span, string?][];
@@ -38,9 +39,21 @@ export interface Circuit {
   screens: Placement[];
   ferrisWheels?: [metre: number, side: Side, setback: number, radius: number][];
   poles: [...Span, number, number, number][];
+  cableways?: [...Span, setback: number, height: number][];
+  palms?: [...Span, spacing: number, setback: number, height: number][];
+  viaducts?: [
+    x1: number,
+    z1: number,
+    x2: number,
+    z2: number,
+    width: number,
+    deckY: number,
+  ][];
   flags?: [...Span, number, number, number, string[]][];
   fences: Span[];
+  fenceBanners?: [...Span, string][];
   terrain: {
+    flat?: boolean;
     axis: [number, number];
     hills: [number, Side, number, number, number][];
     ridge: number[][];
@@ -57,6 +70,7 @@ const paint: Record<string, string> = {
   ink: "#202328",
   berry: "#8c1d48",
   yellow: "#dba828",
+  lemon: "#ffd039",
   blue: "#2c66b4",
   navy: "#23407f",
   indigo: "#3d2f86",
@@ -398,7 +412,7 @@ export function buildCircuit(
     [u, v1],
     [0, v1],
   ];
-  const pale = new Set(["ice", "white", "pearl", "yellow"]);
+  const pale = new Set(["ice", "white", "pearl", "yellow", "lemon"]);
   const dark = new T.Color("#22252b"),
     bright = new T.Color("#e9e8e3");
   const len = gates.length;
@@ -481,6 +495,10 @@ export function buildCircuit(
         ) {
           block(pos(t, 2.45), 0, 0.075, 3.3, 0.075, "steel");
           panel(3.98, 4.03, "steel");
+          const banner = detail.fenceBanners?.find(
+            ([side, start, end]) => side === s && m >= start && m < end,
+          );
+          if (banner) panel(h, 2.55, banner[3], 0.06);
           const u0 = m / 0.3,
             u1 = u0 + (b - a) / n / 0.3;
           mesh.add(
@@ -533,15 +551,44 @@ export function buildCircuit(
     at(end, -end.width / 2, 0.016),
     "white",
   );
+  // Elevated roads can cross several bends at an angle unrelated to a gate.
+  for (const [x, z, endX, endZ, width, y] of detail.viaducts ?? []) {
+    const dx = endX - x,
+      dz = endZ - z,
+      length = Math.hypot(dx, dz),
+      yaw = Math.atan2(dx, dz);
+    const point = (d: number, h: number) =>
+      new T.Vector3(x + (dx * d) / length, h, z + (dz * d) / length);
+    block(point(length / 2, y), yaw, width, 1.6, length, "#317e79");
+    block(point(length / 2, y + 1.05), yaw, width + 0.4, 0.6, length, "pearl");
+    for (let d = 12; d < length; d += 33) {
+      const p = point(d, y / 2 - 2);
+      if (nearRoad(p.x, p.z, 5)) continue;
+      block(p, yaw, 2.1, y + 4, 2.1, "concrete");
+      block(point(d, y - 1.3), yaw, width * 0.84, 1.3, 2.6, "concrete");
+    }
+  }
   for (const [m, w, h, color, kind] of detail.gantries) {
+    const f = gate(m);
+    const shift = kind === "rightArm" ? w / 2 - f.width / 2 - 1.6 : 0;
     const put = local(m, null, 0);
     for (const side of [-1, 1])
-      if (side > 0 || kind !== "arm")
-        put(side * (w / 2 - 0.24), h / 2 - 1, 0, 0.4, h + 2, 0.45, "steel");
-    put(0, h + 0.84, 0, w, 1.72, 1.2, color);
-    put(0, h - 0.025, 0, w, 0.09, 1.24, "glow");
+      if (kind !== (side > 0 ? "rightArm" : "arm"))
+        put(
+          shift + side * (w / 2 - 0.24),
+          h / 2 - 1,
+          0,
+          0.4,
+          h + 2,
+          0.45,
+          "steel",
+        );
+    if (kind === "bridge")
+      for (const side of [-1, 1])
+        put(side * (w / 2 + 1.6), h / 2, 0, 4, h + 3.4, 4, "#36b4bb");
+    put(shift, h + 0.84, 0, w, 1.72, 1.2, color);
+    put(shift, h - 0.025, 0, w, 0.09, 1.24, "glow");
     // Three words across the face drivers see, left to right.
-    const f = gate(m);
     const board = (x: number, y: number) =>
       new T.Vector3(
         f.x + f.nx * x + f.nz * 0.64,
@@ -552,7 +599,7 @@ export function buildCircuit(
     for (let i = 0; i < count; i++) {
       const word = spans[i % 2];
       const high = Math.min(0.95, (w * 0.86) / count / word.aspect);
-      const x = w * (0.5 - (i + 0.5) / count),
+      const x = shift + w * (0.5 - (i + 0.5) / count),
         half = (high * word.aspect) / 2,
         y = h + 0.84 - high / 2;
       words.add(
@@ -617,10 +664,34 @@ export function buildCircuit(
   for (const [m, s, o, l, w, h, kind] of detail.buildings) {
     const put = local(m, s, o);
     const house = kind === "house";
-    put(w / 2, h / 2 - 3, 0, w, h + 6, l, house ? "plaster" : "concrete");
+    if (kind === "terrace") {
+      for (let z = 1 - l / 2; z < l / 2; z += 5)
+        for (const x of [0, w]) put(x, h / 2 - 2, z, 0.3, h + 4, 0.3, "white");
+      put(w / 2, h / 2 - 2, 0, w, h + 4, l, "glass");
+      for (let y = h; y > 0; y -= 3.7)
+        put(w / 2, y, 0, w + 3, 0.36, l + 2, "pearl");
+      continue;
+    }
+    const paleBody = kind === "stadium" || kind === "hall";
+    put(
+      w / 2,
+      h / 2 - 3,
+      0,
+      w,
+      h + 6,
+      l,
+      house ? "plaster" : paleBody ? "pearl" : "concrete",
+    );
+    if (kind === "hall") continue;
     if (kind === "tent" || house)
       put(w / 2, h + 0.3, 0, w + 1, 0.6, l + 1, house ? "tile" : "pearl");
     if (kind === "tent") continue;
+    if (kind === "stadium") {
+      put(w / 2, h + 2, 0, w + 35, 1.5, l + 35, "pearl");
+      for (const z of [-1, 1])
+        for (const x of [0, w])
+          put(x, h + 35, (z * l) / 2, 1.65, 72, 1.5, "white");
+    }
     for (let y = h; y > 1; y -= 3.7) {
       put(-0.2, y - 1.6, 0, 0.55, house ? 1.3 : 2.2, l * 0.96, "glass");
       if (!house)
@@ -679,6 +750,22 @@ export function buildCircuit(
       );
     }
   }
+  for (const [s, a, b, o, h] of detail.cableways ?? []) {
+    const start = roadside(a, s, o, h),
+      end = roadside(b, s, o).setY(start.y);
+    const yaw = Math.atan2(end.x - start.x, end.z - start.z);
+    const length = start.distanceTo(end);
+    for (const p of [start, end])
+      block(p.clone().setY(p.y / 2 - 1), yaw, 0.7, p.y + 2, 0.7, "steel");
+    block(start.clone().lerp(end, 0.5), yaw, 0.08, 0.08, length, "ink");
+    for (let d = 20; d < length; d += 48) {
+      const cab = start.clone().lerp(end, d / length);
+      block(cab, yaw, 0.1, 2, 0.1, "steel");
+      cab.y -= 1.7;
+      block(cab, yaw, 1.8, 1.6, 2, "navy");
+      block(cab, yaw, 1.85, 0.8, 2.1, "glass");
+    }
+  }
   for (const [s, a, b, step, o, h, colors] of detail.flags ?? [])
     for (let m = a, i = 0; m <= b; m += step, i++) {
       const put = local(m, s, o);
@@ -703,7 +790,15 @@ export function buildCircuit(
       ? ["#46583a", "#50623f", "#3d4f33", "#5d6b46"]
       : ["#5a7140", "#667c49", "#50663a", "#6f7c4c"]
   ).map((hex) => new T.Color(hex));
-  const woods = forest(renderer, light, wood, random);
+  const palms = detail.palms ?? [];
+  const woods = forest(renderer, light, wood, random, palms.length > 0);
+  const palmLeaf = new T.Color("#627636");
+  for (const [s, a, b, step, off, h] of palms)
+    for (let m = a; m <= b; m += step) {
+      const p = roadside(m, s, off);
+      if (!nearRoad(p.x, p.z, 2))
+        woods.add(p, h * (0.9 + random() * 0.2), false, palmLeaf, 0);
+    }
   for (const [s, a, b, off, h] of detail.forest) {
     for (let layer = 0; layer < 3; layer++)
       for (let m = a + random() * 5; m <= b; m += 2.6 + random() * 3.6) {
@@ -718,7 +813,7 @@ export function buildCircuit(
         woods.add(
           p,
           height * (wood === "conifer" ? 1.2 : 1.35),
-          random() > 0.12,
+          palms.length > 0 || random() > 0.12,
           leaf[Math.floor(random() * leaf.length)],
           layer / 2,
         );
@@ -728,23 +823,33 @@ export function buildCircuit(
   words.finish();
   mesh.finish();
   finish();
+  const mounted = detail.style?.fenceBoards;
   const signs = new Map<number, T.MeshLambertMaterial>();
   for (const { m, side, distanceM } of detail.boards) {
     let mat = signs.get(distanceM);
     if (!mat) {
       const canvas = document.createElement("canvas");
-      canvas.width = 512;
-      canvas.height = 320;
+      canvas.width = mounted ? 192 : 512;
+      canvas.height = mounted ? 480 : 320;
       const ctx = canvas.getContext("2d")!;
       ctx.fillStyle = "#e6e5df";
-      ctx.fillRect(0, 0, 512, 320);
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
       ctx.strokeStyle = ctx.fillStyle = "#15171a";
       ctx.lineWidth = 12;
-      ctx.strokeRect(14, 14, 484, 292);
+      ctx.strokeRect(14, 14, canvas.width - 28, canvas.height - 28);
       ctx.font = '800 216px "Geist Variable", sans-serif';
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(String(distanceM), 256, 165, 455);
+      if (mounted) {
+        ctx.font = '800 144px "Geist Variable", sans-serif';
+        const digits = String(distanceM);
+        for (let i = 0; i < digits.length; i++)
+          ctx.fillText(
+            digits[i],
+            96,
+            246 + (i - (digits.length - 1) / 2) * 138,
+          );
+      } else ctx.fillText(String(distanceM), 256, 165, 455);
       const map = new T.CanvasTexture(canvas);
       map.colorSpace = T.SRGBColorSpace;
       map.anisotropy = 8;
@@ -756,9 +861,24 @@ export function buildCircuit(
       });
       signs.set(distanceM, mat);
     }
-    const signBoard = new T.Mesh(new T.PlaneGeometry(1.38, 0.88), mat);
+    const signBoard = new T.Mesh(
+      mounted
+        ? new T.PlaneGeometry(0.5, 1.25)
+        : new T.PlaneGeometry(1.38, 0.88),
+      mat,
+    );
     const f = gate(m);
-    signBoard.position.copy(roadside(m, side, 2.05, 0.59));
+    let offset = 2.05;
+    if (mounted) {
+      const wall = detail.walls[side];
+      const i = wall.findIndex(([at]) => at >= m);
+      if (i > 0) {
+        const [a, u] = wall[i - 1],
+          [b, v] = wall[i];
+        offset = u + ((v - u) * (m - a)) / (b - a) - 0.35;
+      }
+    }
+    signBoard.position.copy(roadside(m, side, offset, mounted ? 2.85 : 0.59));
     signBoard.rotation.y = Math.atan2(f.nz, -f.nx);
     scene.add(signBoard);
   }
