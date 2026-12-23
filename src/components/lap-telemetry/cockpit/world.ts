@@ -46,7 +46,11 @@ export type Kind = keyof typeof KIND;
  * grass, gravel, crowds, worn paint and glass drawn from world position, so no
  * circuit needs textures. Each pattern settles to its average with distance.
  */
-export function worldMaterial(light: Lighting, shade: CarShade) {
+export function worldMaterial(
+  light: Lighting,
+  shade: CarShade,
+  crowd?: string,
+) {
   const mat = new T.MeshLambertMaterial({
     vertexColors: true,
     side: T.DoubleSide,
@@ -57,6 +61,7 @@ export function worldMaterial(light: Lighting, shade: CarShade) {
     withoutNormals(shader);
     Object.assign(shader.uniforms, shade, {
       lamps: { value: light.lamps },
+      crowd: { value: new T.Color(crowd ?? "#000000") },
       skyline: { value: light.sky.horizon },
       overhead: { value: light.sky.mid },
     });
@@ -67,7 +72,7 @@ export function worldMaterial(light: Lighting, shade: CarShade) {
         "#include <begin_vertex>\nvKind=kind; vWorld=position;",
       );
     shader.fragmentShader =
-      `uniform float lamps; uniform vec3 skyline,overhead; centroid varying float vKind; varying vec3 vWorld;
+      `uniform float lamps; uniform vec3 skyline,overhead,crowd; centroid varying float vKind; varying vec3 vWorld;
  ${NOISE}
  ${CAR_SHADE}
  ` +
@@ -98,11 +103,12 @@ export function worldMaterial(light: Lighting, shade: CarShade) {
  float who=hash2(vec2(floor(seat),row)), shade=hash2(vec2(floor(seat)+31.,row));
  vec2 body=vec2((fract(seat)-.5-(who-.5)*.3)*.52,(vKind-2.6)-.5-.24*shade);
  vec3 shirt=who<.13?vec3(.42,.03,.03):who<.24?vec3(.5,.49,.46):who<.31?vec3(.45,.16,.03):who<.4?vec3(.03,.06,.2):who<.44?vec3(.42,.3,.04):mix(vec3(.035),vec3(.13,.12,.115),shade);
+ if(who>.44&&length(crowd)>0.) shirt=crowd;
  float head=1.-smoothstep(.085,.105,length(body*vec2(1.,.82)));
  float torso=(1.-smoothstep(.17,.2,abs(body.x)+max(0.,body.y+.2)*.9))*step(body.y,-.09);
- vec3 person=mix(vec3(.03,.031,.035),shirt*(1.1+.8*shade),torso);
+ vec3 person=mix(vec3(.03,.031,.035)+crowd*.14,shirt*(1.1+.8*shade),torso);
  person=mix(person,mix(vec3(.46,.27,.18),vec3(.07,.05,.04),step(.55,fract(who*7.))),head);
- vec3 blur=vec3(.15,.112,.1)*(.75+.5*noise2d(vec2(seat*.3,row)));
+ vec3 blur=(vec3(.15,.112,.1)+crowd*.32)*(.75+.5*noise2d(vec2(seat*.3,row)));
  diffuseColor.rgb=abs(facet.y)>.5?blur*.8:mix(person,blur,smoothstep(70.,220.,away));
  }else if(vKind>3.5&&vKind<4.5){
  // Paint on the ground: scuffed, dusty, and worn through in places.

@@ -25,16 +25,20 @@ export interface Circuit {
     kerbs?: keyof typeof kerbPaint;
     trees?: "conifer" | "broadleaf";
     road?: string;
+    crowd?: string;
   };
   /** The last value paints a strip behind the kerb. */
   kerbs: [...Span, string?][];
-  walls: Record<Side, [number, number, string][]>;
+  walls: Record<Side, [number, number, string, number?][]>;
+  bankedRunoff?: Span[];
   runoff: [...Span, number, number, string][];
   gantries: [number, number, number, string, string?][];
   stands: [...Placement, number, number][];
   buildings: [...Placement, string][];
   screens: Placement[];
+  ferrisWheels?: [metre: number, side: Side, setback: number, radius: number][];
   poles: [...Span, number, number, number][];
+  flags?: [...Span, number, number, number, string[]][];
   fences: Span[];
   terrain: {
     axis: [number, number];
@@ -68,6 +72,7 @@ const paint: Record<string, string> = {
   grass: "#646f3d",
   white: "#dcdad2",
   kerb: "#bf2c35",
+  orange: "#e88836",
   gold: "#cdbd4c",
   sand: "#b98f4f",
   concrete: "#98958e",
@@ -80,6 +85,7 @@ const paint: Record<string, string> = {
 
 /** Two paints alternate along a kerb; three run lengthwise from the road out. */
 const kerbPaint = {
+  orange: ["orange", "white"],
   red: ["kerb", "white"],
   gold: ["kerb", "gold"],
   italy: ["green", "white", "kerb"],
@@ -171,7 +177,12 @@ function at(f: Gate, lateral: number, height = 0) {
 
 // Spatial batches let the frustum skip distant corners without one draw per
 // kerb, window, seat or tree. The world is static once the laps are selected.
-function scenery(scene: T.Scene, light: Lighting, carShade: CarShade) {
+function scenery(
+  scene: T.Scene,
+  light: Lighting,
+  carShade: CarShade,
+  crowd?: string,
+) {
   const inks = new Map<string, T.Color>();
   const shade = (ink: string) => {
     let c = inks.get(ink);
@@ -244,7 +255,7 @@ function scenery(scene: T.Scene, light: Lighting, carShade: CarShade) {
     }
   }
   function finish() {
-    const mat = worldMaterial(light, carShade);
+    const mat = worldMaterial(light, carShade, crowd);
     for (const { positions, colors, kinds } of batches.values()) {
       const g = new T.BufferGeometry();
       g.setAttribute("position", new T.Float32BufferAttribute(positions, 3));
@@ -299,7 +310,12 @@ export function buildCircuit(
   const gate = (m: number) =>
     gates[m % gates.length] ?? roadSection(detail.edges, m);
   const nearRoad = roadIndex(gates);
-  const { face, block, finish } = scenery(scene, light, shade);
+  const { face, block, finish } = scenery(
+    scene,
+    light,
+    shade,
+    detail.style?.crowd,
+  );
   let seed = detail.circuit;
   const random = () => {
     seed = (seed * 1664525 + 1013904223) >>> 0;
@@ -307,6 +323,15 @@ export function buildCircuit(
   };
   const roadside = (m: number, side: Side, off: number, y = 0) => {
     const f = gate(m);
+    // Continue the crossfall into banked gravel traps and their barriers.
+    if (off > 2)
+      for (const [s, a, b] of detail.bankedRunoff ?? [])
+        if (side === s && m > a && m < b)
+          y +=
+            sign(s) *
+            f.bank *
+            (off - 2) *
+            Math.min(1, (m - a) / 20, (b - m) / 20);
     return at(f, sign(side) * (f.width / 2 + off), y);
   };
   function local(m: number, side: Side | null, off: number) {
@@ -409,7 +434,7 @@ export function buildCircuit(
     grass(11, 26, -0.09);
     const wall = detail.walls[s];
     for (let i = 1; i < wall.length; i++) {
-      const [a, u, style] = wall[i - 1],
+      const [a, u, style, height] = wall[i - 1],
         [b, v] = wall[i];
       const n = Math.ceil((b - a) / 4.3);
       const pos = (t: number, y: number, dx = 0) =>
@@ -418,7 +443,7 @@ export function buildCircuit(
         const t = j / n,
           r = (j + 1) / n,
           rail = style === "rail",
-          h = rail ? 0.83 : 1.16;
+          h = height ?? (rail ? 0.83 : 1.16);
         const panel = (low: number, high: number, ink: string, dx = 0) =>
           face(
             pos(t, low, dx),
@@ -472,7 +497,7 @@ export function buildCircuit(
     }
   }
   for (const [s, a, b, u, v, ink] of detail.runoff) {
-    // Continue the road crossfall for the first two metres, then level out.
+    // Split where the ground can change slope.
     if (u < 2) strip(s, a, b, u, Math.min(v, 2), 0.006, ink);
     if (v > 2) strip(s, a, b, Math.max(u, 2), v, 0.006, ink);
   }
@@ -620,6 +645,46 @@ export function buildCircuit(
         house ? "plaster" : "steel",
       );
   }
+  // A distant silhouette parallel to the road. Flat strips keep the rim
+  // and spokes in the scenery batch alongside the cabins.
+  for (const [m, side, setback, radius] of detail.ferrisWheels ?? []) {
+    const f = gate(m);
+    const hub = roadside(m, side, setback, radius + 4);
+    const point = (x: number, y: number) =>
+      new T.Vector3(hub.x - f.nz * x, hub.y + y, hub.z + f.nx * x);
+    const rim = (i: number, r: number) => {
+      const a = (i * Math.PI) / 12;
+      return point(r * Math.cos(a), r * Math.sin(a));
+    };
+    for (let i = 0; i < 24; i++) {
+      const p = rim(i, radius);
+      face(
+        p,
+        rim(i + 1, radius),
+        rim(i + 1, radius - 0.6),
+        rim(i, radius - 0.6),
+        "steel",
+      );
+      face(hub, rim(i - 0.03, radius), rim(i + 0.03, radius), hub, "rail");
+      block(p, 0, 1.8, 2.2, 1.8, "glass");
+    }
+    for (const s of [-1, 1]) {
+      const foot = s * radius * 0.42;
+      face(
+        point(-0.6, 0),
+        point(0.6, 0),
+        point(foot + 0.8, -radius - 6),
+        point(foot - 0.8, -radius - 6),
+        "steel",
+      );
+    }
+  }
+  for (const [s, a, b, step, o, h, colors] of detail.flags ?? [])
+    for (let m = a, i = 0; m <= b; m += step, i++) {
+      const put = local(m, s, o);
+      put(0, h / 2 - 3, 0, 0.075, h + 6, 0.075, "steel");
+      put(1.05, h - 0.67, 0, 2.1, 1.3, 0.04, colors[i % colors.length]);
+    }
   for (const [s, a, b, step, o, h] of detail.poles)
     for (let m = a; m <= b; m += step) {
       const put = local(m, s, o);
