@@ -169,24 +169,26 @@ export function fenceMaterial() {
 }
 
 /** A row of words, one under the other, for walls and gantries. */
-export function lettering(words: string[]) {
+export function lettering(words: string[], seatLabels: string[] = []) {
   const row = 128;
   const canvas = document.createElement("canvas");
   canvas.width = 1024;
-  canvas.height = row * words.length;
+  canvas.height = row * (words.length + seatLabels.length);
   const ctx = canvas.getContext("2d")!;
   ctx.fillStyle = "#ffffff";
   ctx.textBaseline = "middle";
   ctx.font = `800 108px "Geist Variable", sans-serif`;
-  const spans = words.map((word, i) => {
+  const spans = [...words, ...seatLabels].map((word, i) => {
+    // Seat names may include ideographs taller than Latin capitals.
+    const seat = i >= words.length;
     const width = Math.min(1016, ctx.measureText(word).width);
     ctx.fillText(word, 4, row * (i + 0.53), 1016);
     return {
       aspect: width / 82,
       // The capitals' own box, so a word fills the height it is given.
       u: (width + 8) / 1024,
-      v0: 1 - (row * i + 110) / canvas.height,
-      v1: 1 - (row * i + 20) / canvas.height,
+      v0: 1 - (row * i + (seat ? 126 : 110)) / canvas.height,
+      v1: 1 - (row * i + (seat ? 2 : 20)) / canvas.height,
     };
   });
   const map = new T.CanvasTexture(canvas);

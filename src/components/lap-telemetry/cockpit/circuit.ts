@@ -35,7 +35,7 @@ export interface Circuit {
   bankedRunoff?: Span[];
   runoff: [...Span, number, number, string][];
   gantries: [number, number, number, string, string?][];
-  stands: [...Placement, number, number][];
+  stands: [...Placement, number, number, string?][];
   buildings: [...Placement, string][];
   screens: Placement[];
   ferrisWheels?: [metre: number, side: Side, setback: number, radius: number][];
@@ -401,10 +401,15 @@ export function buildCircuit(
       );
     }
   };
-  const { material, spans } = lettering([
-    layout.replace("-", " ").toUpperCase(),
-    "LAP TELEMETRY",
-  ]);
+  const {
+    material,
+    spans: [name, tag, ...seatSpans],
+  } = lettering(
+    [layout.replace("-", " ").toUpperCase(), "LAP TELEMETRY"],
+    detail.stands.flatMap((stand) => (stand[8] ? [stand[8]] : [])),
+  );
+  const spans = [name, tag];
+  let seatIndex = 0;
   const words = panels(scene, material),
     mesh = panels(scene, fenceMaterial());
   const wordUv = ({ u, v0, v1 }: (typeof spans)[number]) => [
@@ -571,6 +576,50 @@ export function buildCircuit(
   }
   for (const [m, w, h, color, kind] of detail.gantries) {
     const f = gate(m);
+    if (kind === "wing") {
+      // A glazed bridge tapering to a point at each end. Its supports
+      // are buildings, placed separately to match the pit complex.
+      const point = (t: number, z: number, y: number) =>
+        at(f, (w * t) / 2, h + 7 + y * (1 - t * t)).add(
+          new T.Vector3(-f.nz * z, 0, f.nx * z),
+        );
+      for (let i = -16; i < 16; i++) {
+        const a = i / 16,
+          b = (i + 1) / 16;
+        for (const side of [-1, 1]) {
+          const z = side * 10;
+          const panel = (low: number, high: number, ink: string) =>
+            face(
+              point(a, z, low),
+              point(b, z, low),
+              point(b, z, high),
+              point(a, z, high),
+              ink,
+            );
+          panel(-7, -4, color);
+          const section = Math.abs(a + b) / 2;
+          panel(
+            -4,
+            4,
+            section < 0.53
+              ? "carbon"
+              : section > 0.62 && section < 0.82
+                ? "glass"
+                : color,
+          );
+          panel(4, 7, color);
+          const y = side * 7;
+          face(
+            point(a, -10, y),
+            point(b, -10, y),
+            point(b, 10, y),
+            point(a, 10, y),
+            color,
+          );
+        }
+      }
+      continue;
+    }
     const shift = kind === "rightArm" ? w / 2 - f.width / 2 - 1.6 : 0;
     const put = local(m, null, 0);
     for (const side of [-1, 1])
@@ -620,6 +669,43 @@ export function buildCircuit(
         for (let i = 0; i < 3; i++)
           put(j * 0.7, 4.1 + i * 0.42, -0.295, 0.28, 0.27, 0.08, "#7e3034");
       }
+  }
+  // Join successive elliptical rings into one surface in the static batch.
+  function rings(
+    f: Gate,
+    base: T.Vector3,
+    w: number,
+    l: number,
+    radius: number,
+    bottom: number,
+  ) {
+    const ring = (radius: number, y: number) =>
+      Array.from({ length: 32 }, (_, i) => {
+        const a = (i * Math.PI) / 16;
+        const x = (w / 2) * radius * Math.cos(a);
+        const z = (l / 2) * radius * Math.sin(a);
+        return new T.Vector3(
+          base.x + f.nx * x - f.nz * z,
+          base.y + y,
+          base.z + f.nz * x + f.nx * z,
+        );
+      });
+    let lower = ring(radius, bottom);
+    return (radius: number, y: number, ink: string, material?: Kind) => {
+      const upper = ring(radius, y);
+      for (let i = 0; i < upper.length; i++) {
+        const j = (i + 1) % upper.length;
+        face(
+          lower[i],
+          lower[j],
+          upper[j],
+          upper[i],
+          ink,
+          material ? KIND[material] : undefined,
+        );
+      }
+      lower = upper;
+    };
   }
   function canopy(
     m: number,
@@ -671,7 +757,7 @@ export function buildCircuit(
       put(0, h - 0.5, mid, 0.6, 0.25, 5, "glow");
     }
   }
-  for (const [m, s, o, l, depth, y, rise, roof] of detail.stands) {
+  for (const [m, s, o, l, depth, y, rise, roof, label] of detail.stands) {
     const put = local(m, s, o),
       step = depth / 16;
     put(depth / 2, y / 2 - 5, 0, depth, y + 10, l, "concrete");
@@ -684,8 +770,9 @@ export function buildCircuit(
         step + 0.03,
         top - y + 0.4,
         l,
-        "concrete",
+        label ? "#c87973" : "concrete",
       );
+      if (label) continue;
       const groups = Math.round(l / 6.5);
       const span = l / groups;
       for (let j = 0; j < groups; j++)
@@ -702,7 +789,46 @@ export function buildCircuit(
           );
     }
     put(-0.18, y - 0.08, 0, 0.28, 0.29, l, "steel");
-    if (roof === 2) {
+    if (label) {
+      // The lettering follows the rake of the seats, above the step noses.
+      const f = gate(m);
+      const corner = (t: number, end: number) =>
+        roadside(
+          m,
+          s,
+          o + t * depth,
+          y + t * rise + rise / 16 + 0.1,
+        ).addScaledVector(
+          new T.Vector3(-f.nz, 0, f.nx),
+          end * sign(s) * l * 0.35,
+        );
+      words.add(
+        [corner(0.13, -1), corner(0.13, 1), corner(0.88, 1), corner(0.88, -1)],
+        wordUv(seatSpans[seatIndex++]),
+        bright,
+      );
+    }
+    if (roof === 3) {
+      // Circular canopies on single masts, with a folded rim.
+      const bays = Math.max(1, Math.round(l / 36));
+      const diameter = l / bays;
+      const h = y + rise + 7;
+      const f = gate(m);
+      for (let i = 0; i < bays; i++) {
+        const z = (i + 0.5) * diameter - l / 2;
+        const x = depth * 0.62;
+        const base = roadside(m, s, o + x).add(
+          new T.Vector3(-f.nz * z, 0, f.nx * z),
+        );
+        put(x, h / 2, z, 1.15, h, 1.15, "steel");
+        put(x, h + 4, z, 0.18, 9, 0.18, "steel");
+        const band = rings(f, base, diameter, diameter, 0, h - 3.4);
+        band(0.17, h - 3.2, "steel");
+        band(1, h, "#edf3fa");
+        band(1, h + 0.56, "steel");
+        band(0, h + 1.6, "pearl");
+      }
+    } else if (roof === 2) {
       canopy(m, s, o, l, depth, y + rise + 4);
     } else if (roof) {
       const h = y + rise + 6;
@@ -716,43 +842,58 @@ export function buildCircuit(
   }
   for (const [m, s, o, l, w, h, kind] of detail.buildings) {
     const put = local(m, s, o);
-    if (kind === "tower" || kind === "dome") {
+    if (kind === "pylon") {
+      // Cross braces on two planes keep the lattice open from either approach.
+      const base = roadside(m, s, o + w / 2);
+      for (const axis of [new T.Vector3(1, 0, 0), new T.Vector3(0, 0, 1)]) {
+        const point = (side: number, t: number, offset = 0) =>
+          base
+            .clone()
+            .addScaledVector(
+              axis,
+              (side * (1 - 0.78 * t) * Math.min(l, w)) / 2 + offset,
+            )
+            .setY(base.y + h * t);
+        for (const side of [-1, 1]) {
+          face(
+            point(side, 0),
+            point(side, 1),
+            point(side, 1, 0.35),
+            point(side, 0, 0.35),
+            "steel",
+          );
+          for (let i = 0; i < 6; i++) {
+            const a = i / 6,
+              b = (i + 1) / 6;
+            face(
+              point(side, a),
+              point(-side, b),
+              point(-side, b, 0.24),
+              point(side, a, 0.24),
+              "steel",
+            );
+          }
+        }
+      }
+      for (const t of [0.65, 0.81, 0.97]) {
+        put(w / 2, h * t, 0, w, 0.55, 0.6, "steel");
+        put(w / 2, h * t, 0, 0.6, 0.55, l, "steel");
+      }
+      continue;
+    }
+    if (kind === "tower" || kind === "dome" || kind === "drum") {
       // Join rings in the static scenery batch. Keep the whole silhouette
       // inside the same footprint the clearance check uses for a box.
       const base = roadside(m, s, o + w / 2);
-      const f = gate(m);
-      const ring = (radius: number, y: number) =>
-        Array.from({ length: 32 }, (_, i) => {
-          const a = (i * Math.PI) / 16;
-          const x = (w / 2) * radius * Math.cos(a);
-          const z = (l / 2) * radius * Math.sin(a);
-          return new T.Vector3(
-            base.x + f.nx * x - f.nz * z,
-            base.y + y,
-            base.z + f.nz * x + f.nx * z,
-          );
-        });
-      let lower = ring(kind === "dome" ? 1 : 0.63, -5);
-      const band = (
-        radius: number,
-        y: number,
-        ink: string,
-        material?: Kind,
-      ) => {
-        const upper = ring(radius, y);
-        for (let i = 0; i < upper.length; i++) {
-          const j = (i + 1) % upper.length;
-          face(
-            lower[i],
-            lower[j],
-            upper[j],
-            upper[i],
-            ink,
-            material ? KIND[material] : undefined,
-          );
+      const band = rings(gate(m), base, w, l, kind === "tower" ? 0.63 : 1, -5);
+      if (kind === "drum") {
+        for (let y = 0; y < h; y += 3.5) {
+          band(1, Math.min(h, y + 3.2), "#32616c", "glass");
+          band(1, Math.min(h, y + 3.5), "steel");
         }
-        lower = upper;
-      };
+        band(0, h, "steel");
+        continue;
+      }
       if (kind === "dome") {
         for (let i = 0; i <= 10; i++) {
           const a = (i * Math.PI) / 20;

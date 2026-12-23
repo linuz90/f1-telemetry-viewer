@@ -14,7 +14,8 @@ const SUN: Record<
   jeddah: [6.3, 18.4, 20],
   melbourne: [7.4, 19.5, 15],
   suzuka: [5.5, 18.1, 14],
-  shanghai: [6.0, 18.3, 15],
+  // The bridges shade the pit straight but clear the final corner at 16:18.
+  shanghai: [6.0, 18.3, 15, 59],
   // The disc is about 15° above the back straight at 16:19.
   miami: [6.6, 20.0, 16, 20],
   imola: [6.0, 20.3, 15],
@@ -76,6 +77,7 @@ export function sunElevation(
  * brightness of the sky across the onboard.
  */
 const AZIMUTH: Record<string, number> = {
+  shanghai: -1.49,
   spielberg: 2.91,
   catalunya: -2.23,
   miami: -3.06,
