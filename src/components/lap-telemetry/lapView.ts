@@ -17,8 +17,8 @@ let layer: MapLayer =
   MAP_LAYERS.find((entry) => entry.value === storedLayer)?.value ?? "time";
 
 /**
- * The Tips and Track panels and the Onboard stage. A panel never toggled
- * follows the window (`null` per panel); `last` is the one opened most
+ * The Tips and Track panels and the Onboard stage. Until toggled (`null`),
+ * Track follows the window and Tips stays closed; `last` is the one opened most
  * recently, which stays when the window has room for only one beside the
  * traces. The stage opens wherever there is a cockpit until it is folded.
  */

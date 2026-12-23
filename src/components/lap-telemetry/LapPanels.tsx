@@ -43,9 +43,10 @@ function panelWidths(width: number) {
 /**
  * Lap telemetry's arrangement. The traces stay in the middle; the tips open
  * in a panel on the left, the track map and both drivers' readouts in one on
- * the right, each from its own toggle. Both start open when there is room for
- * them; with room for only one, Track starts open and the one opened last
- * stays. Too narrow for any beside the traces, both start closed and open
+ * the right, each from its own toggle. Track starts open when there is room;
+ * Tips starts closed, its toggle lit with the count, so comparing two laps
+ * never narrows the traces unasked. With room for only one, the one opened
+ * last stays. Too narrow for any beside the traces, both start closed and open
  * above the traces, so a phone sees the traces first.
  *
  * In Lap telemetry's own window it fits the height too: the cockpit and the
@@ -89,7 +90,7 @@ export function LapPanels({
   const hasTips = tips !== null;
   const roomy = useMediaQuery(FIT_QUERY);
   const fit = !!slot && side && roomy;
-  const wantTips = hasTips && (stored.tips ?? both);
+  const wantTips = hasTips && (stored.tips ?? false);
   const wantTrack = stored.track ?? side;
   const crowded = side && !both && wantTips && wantTrack;
   const tipsOpen = wantTips && (!crowded || stored.last === "tips");
@@ -145,6 +146,7 @@ export function LapPanels({
                 icon={PanelLeft}
                 label="Tips"
                 meta={tipCount}
+                lit={tipCount > 0}
                 open={tipsOpen}
                 onClick={() => toggle("tips")}
               />
@@ -323,12 +325,15 @@ export function PanelToggle({
   icon: Icon,
   label,
   meta,
+  lit = false,
   open,
   onClick,
 }: {
   icon: LucideIcon;
   label: string;
   meta?: number;
+  /** Draws the eye while closed: there is something inside worth opening. */
+  lit?: boolean;
   open: boolean;
   onClick: () => void;
 }) {
@@ -341,16 +346,22 @@ export function PanelToggle({
         "flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-tone-600",
         open
           ? "bg-tone-800 text-tone-100"
-          : "bg-tone-900/60 text-tone-400 ring-1 ring-inset ring-tone-800 hover:text-tone-100",
+          : lit
+            ? "bg-active/10 text-active ring-1 ring-inset ring-active/30 hover:bg-active/20"
+            : "bg-tone-900/60 text-tone-400 ring-1 ring-inset ring-tone-800 hover:text-tone-100",
       )}
     >
-      <Icon className={cn("size-3.5", !open && "opacity-70")} />
+      <Icon className={cn("size-3.5", !open && !lit && "opacity-70")} />
       {label}
       {meta !== undefined && (
         <span
           className={cn(
             "tabular-nums",
-            open ? "text-tone-400" : "text-tone-500",
+            open
+              ? "text-tone-400"
+              : lit
+                ? "-my-0.5 min-w-4.5 rounded-full bg-active px-1 text-center font-semibold text-tone-950"
+                : "text-tone-500",
           )}
         >
           {meta}
