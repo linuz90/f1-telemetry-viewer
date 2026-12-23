@@ -28,6 +28,7 @@ export interface Circuit {
     crowd?: string;
     fenceBoards?: boolean;
     darkBoards?: boolean;
+    grassBanks?: boolean;
   };
   /** The last value paints a strip behind the kerb. */
   kerbs: [...Span, string?][];
@@ -35,13 +36,22 @@ export interface Circuit {
   bankedRunoff?: Span[];
   runoff: [...Span, number, number, string][];
   gantries: [number, number, number, string, string?][];
-  stands: [...Placement, number, number, string?][];
+  stands: [...Placement, number, number, string?, string?][];
   buildings: [...Placement, string][];
   screens: Placement[];
-  ferrisWheels?: [metre: number, side: Side, setback: number, radius: number][];
-  poles: [...Span, number, number, number][];
+  ferrisWheels?: [
+    metre: number,
+    side: Side,
+    setback: number,
+    radius: number,
+    angle?: number,
+    accent?: string,
+    cabins?: number,
+  ][];
+  poles: [...Span, number, number, number, number?][];
   cableways?: [...Span, setback: number, height: number][];
   palms?: [...Span, spacing: number, setback: number, height: number][];
+  decks?: [from: number, to: number, shoulder: number, fascia: string][];
   viaducts?: [
     x1: number,
     z1: number,
@@ -59,7 +69,7 @@ export interface Circuit {
     hills: [number, Side, number, number, number][];
     ridge: number[][];
   };
-  forest: [...Span, number, number][];
+  forest: [...Span, number, number, string?][];
   boards: { m: number; side: Side; distanceM: number }[];
   finish: number;
 }
@@ -157,11 +167,13 @@ function grassReach(
   nearRoad: ReturnType<typeof roadIndex>,
   side: Side,
   max: number,
+  decks: NonNullable<Circuit["decks"]>,
 ) {
   const n = gates.length;
   // Tight hairpins turn back on themselves within 40 m or so.
   const onRoad = (m: number, x: number, z: number) =>
     nearRoad(x, z, 1.5, (k) => {
+      if (decks.some(([a, b]) => k >= a && k <= b)) return false;
       const gap = Math.abs(k - m);
       return Math.min(gap, n - gap) >= 25;
     });
@@ -325,6 +337,8 @@ export function buildCircuit(
   const gate = (m: number) =>
     gates[m % gates.length] ?? roadSection(detail.edges, m);
   const nearRoad = roadIndex(gates);
+  const decks = detail.decks ?? [];
+  const onDeck = (m: number) => decks.some(([a, b]) => m >= a && m <= b);
   const { face, block, finish } = scenery(
     scene,
     light,
@@ -434,7 +448,40 @@ export function buildCircuit(
   );
   for (const s of ["L", "R"] as const) {
     strip(s, 0, len, -0.1, 0.12, 0.016, "edge");
-    const reach = grassReach(gates, nearRoad, s, 26);
+    const reach = grassReach(gates, nearRoad, s, 26, decks);
+    // Keep the upper shoulder on the deck. The lower road has its own verge.
+    for (const [a, b, shoulder] of decks) {
+      reach.fill(shoulder, a, b + 1);
+      // Slope down from the verge on each approach. A flat grass strip
+      // here would hang in mid-air above the lower road.
+      for (const [end, dir] of [
+        [a, -1],
+        [b, 1],
+      ]) {
+        const verge = (d: number, drop: number) => {
+          const m = (end + dir * d + len) % len;
+          return roadside(m, s, reach[m] + drop, -drop);
+        };
+        for (let d = 1; d <= 35; d++) {
+          const m = (end + dir * d + len) % len;
+          reach[m] = Math.min(reach[m], shoulder + Math.max(0, d - 12));
+          face(
+            verge(d - 1, 0),
+            verge(d, 0),
+            verge(d, 9),
+            verge(d - 1, 9),
+            "grass",
+          );
+        }
+        face(
+          verge(0, 0),
+          verge(0, 9),
+          roadside(end, s, shoulder, -9),
+          verge(0, 0),
+          "carbon",
+        );
+      }
+    }
     const grass = (u: number, v: number, y: number) => {
       for (let i = 0; i < len; i++) {
         const a = Math.min(v, reach[i]),
@@ -473,7 +520,7 @@ export function buildCircuit(
             ink,
           );
         const ink = style === "tyres" ? (j % 2 ? "ice" : "indigo") : style;
-        panel(-2, h, ink);
+        panel(onDeck(a + (b - a) * t) ? -0.75 : -2, h, ink);
         panel(h - 0.05, h, rail ? "steel" : "concrete", -0.015);
         if (rail)
           for (const y of [0.22, 0.5]) panel(y, y + 0.065, "pearl", -0.02);
@@ -557,6 +604,64 @@ export function buildCircuit(
     at(end, -end.width / 2, 0.016),
     "white",
   );
+  // Carry the actual road across the underpass, following grade and bank.
+  for (const [a, b, shoulder, fascia] of decks) {
+    const bottom = (i: number, s: Side) => roadside(i, s, shoulder + 0.15, -1);
+    for (let m = a; m < b; m++) {
+      face(
+        bottom(m, "L"),
+        bottom(m + 1, "L"),
+        bottom(m + 1, "R"),
+        bottom(m, "R"),
+        "carbon",
+      );
+      for (const s of ["L", "R"] as const)
+        face(
+          bottom(m, s),
+          bottom(m + 1, s),
+          roadside(m + 1, s, shoulder + 0.15, 1.1),
+          roadside(m, s, shoulder + 0.15, 1.1),
+          fascia,
+        );
+    }
+    for (const s of ["L", "R"] as const) {
+      const centre = (a + b) / 2;
+      const half = Math.min((b - a) / 3, name.aspect * 0.8);
+      const label = (x: number, y: number) =>
+        roadside(centre - sign(s) * x, s, shoulder + 0.28, y);
+      words.add(
+        [
+          label(-half, -0.75),
+          label(half, -0.75),
+          label(half, 0.85),
+          label(-half, 0.85),
+        ],
+        wordUv(name),
+        bright,
+      );
+    }
+    for (let m = a + 3; m < b; m += 4)
+      local(m, null, 0)(
+        0,
+        -1.07,
+        0,
+        gate(m).width + 2 * shoulder,
+        0.18,
+        0.4,
+        "steel",
+      );
+    // Bury the flat support top inside the slab, below the low edge of the bank.
+    for (const m of [a, b])
+      local(m, null, 0)(
+        0,
+        -5.5,
+        0,
+        gate(m).width + 2 * shoulder,
+        10,
+        1.6,
+        "carbon",
+      );
+  }
   // Elevated roads can cross several bends at an angle unrelated to a gate.
   for (const [x, z, endX, endZ, width, y] of detail.viaducts ?? []) {
     const dx = endX - x,
@@ -757,7 +862,18 @@ export function buildCircuit(
       put(0, h - 0.5, mid, 0.6, 0.25, 5, "glow");
     }
   }
-  for (const [m, s, o, l, depth, y, rise, roof, label] of detail.stands) {
+  for (const [
+    m,
+    s,
+    o,
+    l,
+    depth,
+    y,
+    rise,
+    roof,
+    label,
+    fascia,
+  ] of detail.stands) {
     const put = local(m, s, o),
       step = depth / 16;
     put(depth / 2, y / 2 - 5, 0, depth, y + 10, l, "concrete");
@@ -789,6 +905,21 @@ export function buildCircuit(
           );
     }
     put(-0.18, y - 0.08, 0, 0.28, 0.29, l, "steel");
+    if (detail.style?.grassBanks && !roof) {
+      const f = gate(m);
+      const verge = (z: number, drop: number) =>
+        roadside(m, s, o - 0.2 - drop, y - drop).add(
+          new T.Vector3(-f.nz * z, 0, f.nx * z),
+        );
+      const d = Math.min(o / 2, y + 5);
+      face(
+        verge(-l / 2, 0),
+        verge(l / 2, 0),
+        verge(l / 2, d),
+        verge(-l / 2, d),
+        "grass",
+      );
+    }
     if (label) {
       // The lettering follows the rake of the seats, above the step noses.
       const f = gate(m);
@@ -807,6 +938,10 @@ export function buildCircuit(
         wordUv(seatSpans[seatIndex++]),
         bright,
       );
+    }
+    if (fascia) {
+      put(depth / 2 - 0.3, y + rise / 2 + 0.35, 0, 0.65, 1.55, l, fascia);
+      put(depth, y + rise + 1.4, 0, 0.35, 1.6, l, fascia);
     }
     if (roof === 3) {
       // Circular canopies on single masts, with a folded rim.
@@ -937,6 +1072,10 @@ export function buildCircuit(
       house ? "plaster" : paleBody ? "pearl" : "concrete",
     );
     if (kind === "hall") continue;
+    if (kind === "garage") {
+      put(w / 2 - 3, h + 0.6, 0, w + 7, 0.65, l + 1, "carbon");
+      put(-0.3, h - 2, 0, 0.65, 4, l, "glass");
+    }
     if (kind === "tent" || house)
       put(w / 2, h + 0.3, 0, w + 1, 0.6, l + 1, house ? "tile" : "pearl");
     if (kind === "tent") continue;
@@ -970,18 +1109,32 @@ export function buildCircuit(
         house ? "plaster" : "steel",
       );
   }
-  // A distant silhouette parallel to the road. Flat strips keep the rim
+  // A distant silhouette. Flat strips keep the rim
   // and spokes in the scenery batch alongside the cabins.
-  for (const [m, side, setback, radius] of detail.ferrisWheels ?? []) {
+  for (const [
+    m,
+    side,
+    setback,
+    radius,
+    angle,
+    accent,
+    cabins = 24,
+  ] of detail.ferrisWheels ?? []) {
     const f = gate(m);
     const hub = roadside(m, side, setback, radius + 4);
+    const axis = angle ?? Math.atan2(f.nx, -f.nz);
     const point = (x: number, y: number) =>
-      new T.Vector3(hub.x - f.nz * x, hub.y + y, hub.z + f.nx * x);
+      new T.Vector3(
+        hub.x + Math.cos(axis) * x,
+        hub.y + y,
+        hub.z + Math.sin(axis) * x,
+      );
+    if (cabins > 24) block(hub, 0, 4, 5, 4, "pearl");
     const rim = (i: number, r: number) => {
-      const a = (i * Math.PI) / 12;
+      const a = (i * Math.PI * 2) / cabins;
       return point(r * Math.cos(a), r * Math.sin(a));
     };
-    for (let i = 0; i < 24; i++) {
+    for (let i = 0; i < cabins; i++) {
       const p = rim(i, radius);
       face(
         p,
@@ -990,8 +1143,14 @@ export function buildCircuit(
         rim(i, radius - 0.6),
         "steel",
       );
-      face(hub, rim(i - 0.03, radius), rim(i + 0.03, radius), hub, "rail");
-      block(p, 0, 1.8, 2.2, 1.8, "glass");
+      face(
+        hub,
+        rim(i - 0.03, radius),
+        rim(i + 0.03, radius),
+        hub,
+        accent ? "pearl" : "rail",
+      );
+      block(p, 0, 1.8, 2.2, 1.8, accent ?? "glass");
     }
     for (const s of [-1, 1]) {
       const foot = s * radius * 0.42;
@@ -1000,7 +1159,7 @@ export function buildCircuit(
         point(0.6, 0),
         point(foot + 0.8, -radius - 6),
         point(foot - 0.8, -radius - 6),
-        "steel",
+        accent ?? "steel",
       );
     }
   }
@@ -1026,11 +1185,11 @@ export function buildCircuit(
       put(0, h / 2 - 3, 0, 0.075, h + 6, 0.075, "steel");
       put(1.05, h - 0.67, 0, 2.1, 1.3, 0.04, colors[i % colors.length]);
     }
-  for (const [s, a, b, step, o, h] of detail.poles)
+  for (const [s, a, b, step, o, h, width = 3.5] of detail.poles)
     for (let m = a; m <= b; m += step) {
       const put = local(m, s, o);
       put(0, h / 2 - 3, 0, 0.22, h + 6, 0.22, "steel");
-      put(0, h, 0, 3.5, 0.95, 1.62, "glow");
+      put(0, h, 0, width, (width * 0.95) / 3.5, (width * 1.62) / 3.5, "glow");
     }
   for (const [m, s, o, w, h, y] of detail.screens) {
     const put = local(m, s, o);
@@ -1053,7 +1212,8 @@ export function buildCircuit(
       if (!nearRoad(p.x, p.z, 2))
         woods.add(p, h * (0.9 + random() * 0.2), false, palmLeaf, 0);
     }
-  for (const [s, a, b, off, h] of detail.forest) {
+  for (const [s, a, b, off, h, tint] of detail.forest) {
+    const foliage = tint ? new T.Color(tint) : null;
     for (let layer = 0; layer < 3; layer++)
       for (let m = a + random() * 5; m <= b; m += 2.6 + random() * 3.6) {
         const p = roadside(m, s, off + layer * 9 + random() * 5);
@@ -1068,7 +1228,7 @@ export function buildCircuit(
           p,
           height * (wood === "conifer" ? 1.2 : 1.35),
           palms.length > 0 || random() > 0.12,
-          leaf[Math.floor(random() * leaf.length)],
+          foliage ?? leaf[Math.floor(random() * leaf.length)],
           layer / 2,
         );
       }

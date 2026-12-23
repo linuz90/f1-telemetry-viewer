@@ -241,7 +241,10 @@ export function landscape(
   }
   // A coarse elevation field blends neighbouring parts of the circuit.
   // Cut the ground back under the ribbon so the crests stay clear.
-  const samples = gates.filter((_, i) => i % 9 === 0);
+  // Ground level at a crossing comes from the lower road.
+  const samples = gates.filter(
+    (_, i) => i % 9 === 0 && !detail.decks?.some(([a, b]) => i >= a && i <= b),
+  );
   const xs = samples.map((p) => p.x),
     zs = samples.map((p) => p.z);
   const step = 14,
