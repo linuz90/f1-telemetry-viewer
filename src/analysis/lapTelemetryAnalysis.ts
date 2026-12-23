@@ -325,6 +325,8 @@ export interface PreparedLap {
   d: Float64Array;
   /** Seconds since the line, pinned to the official lap time at the end. */
   t: Float64Array;
+  /** `t` steadied for replays (`replayClock`); gaps and tips read `t`. */
+  clock: Float64Array;
   /**
    * The rebuilt clock's lap time minus the official one, before pinning.
    * Undefined when the trace has no clock and time comes from speed.
@@ -562,6 +564,104 @@ function lapClock(
   return { t, clockDriftS };
 }
 
+/**
+ * Half-width of the average that steadies a replay, applied twice: long
+ * enough to cover runs of late samples, short enough to follow a hairpin.
+ */
+const STEADY_HALF_WINDOW_S = 0.25;
+
+/**
+ * A recorded sample can mix two game frames: the clock or the car's position
+ * is often one frame (17 ms) late against the distance, over a metre at
+ * speed. Played back, the car stalls and leaps. Moving average over time,
+ * shrinking symmetrically at the ends, so the end values stay exact.
+ */
+function steady(values: Float64Array, t: Float64Array): Float64Array {
+  const n = values.length;
+  const pass = (source: Float64Array) => {
+    const out = new Float64Array(n);
+    let lo = 0;
+    let hi = 0;
+    let sum = 0;
+    for (let i = 0; i < n; i += 1) {
+      const half = Math.min(STEADY_HALF_WINDOW_S, t[i] - t[0], t[n - 1] - t[i]);
+      while (hi < n && (hi <= i || t[hi] <= t[i] + half)) sum += source[hi++];
+      while (lo < i && t[lo] < t[i] - half) sum -= source[lo++];
+      out[i] = sum / (hi - lo);
+    }
+    out[0] = source[0];
+    out[n - 1] = source[n - 1];
+    return out;
+  };
+  return pass(pass(values));
+}
+
+/** The first and last samples sit a frame or two from the line, never this far. */
+const LINE_REACH_M = 10;
+/** Samples the direction to the line is read over, past any late one. */
+const LINE_REACH_SAMPLES = 8;
+
+/** Carries a position on to the line at both ends, where it would stand still. */
+function reachLine(d: Float64Array, values: Float64Array): Float64Array {
+  const n = d.length;
+  if (n <= LINE_REACH_SAMPLES + 2) return values;
+  for (const [end, near, far] of [
+    [0, 1, 1 + LINE_REACH_SAMPLES],
+    [n - 1, n - 2, n - 2 - LINE_REACH_SAMPLES],
+  ]) {
+    if (Math.abs(d[end] - d[near]) > LINE_REACH_M) continue;
+    values[end] =
+      values[near] +
+      ((values[near] - values[far]) * (d[end] - d[near])) / (d[near] - d[far]);
+  }
+  return values;
+}
+
+/** The lap's clock without its frame jitter: only its drift from the recorded speed is averaged. */
+function replayClock(
+  d: Float64Array,
+  t: Float64Array,
+  speed: Float64Array,
+): Float64Array {
+  const travel = new Float64Array(d.length);
+  for (let i = 1; i < d.length; i += 1) {
+    travel[i] =
+      travel[i - 1] +
+      (d[i] - d[i - 1]) / Math.max((speed[i] + speed[i - 1]) / 7.2, 1);
+  }
+  const drift = steady(
+    t.map((value, i) => value - travel[i]),
+    t,
+  );
+  const clock = travel.map((value, i) => value + drift[i]);
+  for (let i = 1; i < clock.length; i += 1)
+    clock[i] = Math.max(clock[i], clock[i - 1]);
+  clock[clock.length - 1] = t[t.length - 1];
+  return clock;
+}
+
+/**
+ * Moves late positions up the car's own path to where it was at each sample's
+ * distance. The path stays as recorded: only how far along it the car sits is
+ * averaged. Returns the resampler for every channel read with the position.
+ */
+function alongPath(
+  d: Float64Array,
+  t: Float64Array,
+  x: Float64Array,
+  z: Float64Array,
+): (values: Float64Array) => Float64Array {
+  const path = new Float64Array(d.length);
+  for (let i = 1; i < d.length; i += 1)
+    path[i] = path[i - 1] + Math.hypot(x[i] - x[i - 1], z[i] - z[i - 1]);
+  const ahead = steady(
+    path.map((value, i) => value - d[i]),
+    t,
+  );
+  return (values) =>
+    ahead.map((value, i) => valueAt(path, values, d[i] + value));
+}
+
 /** Share of a lap's samples a channel needs a value on to count as recorded. Judgement. */
 export const RECORDED_MIN_SHARE = 0.9;
 
@@ -671,21 +771,29 @@ export function prepareLap(
   const hasPosition = (sourceIndex: number) =>
     Number.isFinite(positionX?.[sourceIndex]) &&
     Number.isFinite(positionZ?.[sourceIndex]);
-  const position =
+  const raw =
     keep.filter(hasPosition).length >= keep.length * RECORDED_MIN_SHARE
       ? {
-          x: channel("motion.position.x", hasPosition),
+          x: reachLine(d, channel("motion.position.x", hasPosition)),
           y: recorded("motion.position.y")
             ? channel("motion.position.y")
             : undefined,
-          z: channel("motion.position.z", hasPosition),
+          z: reachLine(d, channel("motion.position.z", hasPosition)),
         }
       : undefined;
+  const steadied = raw && alongPath(d, t, raw.x, raw.z);
+  const position = raw &&
+    steadied && {
+      x: steadied(raw.x),
+      y: raw.y && steadied(raw.y),
+      z: steadied(raw.z),
+    };
   // Unwrapped after the gaps are held, so a gap that spans the wrap at ±π
   // is never blended through the opposite heading.
-  const yaw = recorded("motion.yaw")
+  const rawYaw = recorded("motion.yaw")
     ? unwrapAngles(channel("motion.yaw"))
     : undefined;
+  const yaw = rawYaw && steadied ? steadied(rawYaw) : rawYaw;
   // Surface types are categories: a missing sample is unknown, drawn as
   // road, never a value interpolated between two kinds of ground.
   const wheels = SURFACE_CHANNELS.filter(recorded).map((name) => trace[name]!);
@@ -721,6 +829,7 @@ export function prepareLap(
     trackLengthM,
     d,
     t,
+    clock: replayClock(d, t, speed),
     clockDriftS,
     speed,
     throttle: channel("throttle"),
@@ -760,6 +869,8 @@ export interface LapSeries {
   channels: Record<LapSeriesChannel, Float32Array>;
   /** Elapsed seconds at each grid point. */
   time: Float32Array;
+  /** The steadied `PreparedLap.clock`: what moves a car in a replay. */
+  clock: Float32Array;
   /** See `PreparedLap.ersRecorded`. */
   ersRecorded: { store: boolean; mode: boolean };
   /** World position at each grid point; see `PreparedLap.position`. */
@@ -849,6 +960,7 @@ export function buildLapSeries(laps: readonly PreparedLap[]): LapSeriesSet {
     return {
       key: lap.context.key,
       time: resample(lap, lap.t, grid),
+      clock: resample(lap, lap.clock, grid),
       channels: {
         speed: resample(lap, lap.speed, grid),
         throttle: resample(lap, lap.throttle, grid),

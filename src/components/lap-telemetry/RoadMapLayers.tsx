@@ -667,7 +667,7 @@ export function Cars({
   const hover = useHoverDistance(store);
   if (hover === null || pxPerM <= 0) return null;
   const { grid, laps, trackLengthM } = series;
-  const elapsed = valueAt(grid, laps[0].time, hover);
+  const elapsed = valueAt(grid, laps[0].clock, hover);
   // A comparison shown without gaps (a car and the one lapping it) has no
   // shared moment, so every car sits at the cursor.
   const together = laps.length > 1 && series.gaps.length === 0;
@@ -677,7 +677,7 @@ export function Cars({
       // One drawn line means the laps share it (the time layer's centre line).
       const line = drawn[index] ?? drawn[0];
       const distance =
-        index === 0 || together ? hover : valueAt(lap.time, grid, elapsed);
+        index === 0 || together ? hover : valueAt(lap.clock, grid, elapsed);
       const x = valueAt(grid, line.x, distance);
       const y = valueAt(grid, line.y, distance);
       const heading = line.driven ? lines[index]?.heading : undefined;

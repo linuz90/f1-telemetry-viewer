@@ -283,7 +283,7 @@ export function LapComparisonView({
   const playback = useLapPlayback({
     store: hoverStore,
     grid: series.grid,
-    time: series.laps[0].time,
+    time: series.laps[0].clock,
     range: domain,
     loop,
     stops: ready && mode === "Coach" ? stops : undefined,

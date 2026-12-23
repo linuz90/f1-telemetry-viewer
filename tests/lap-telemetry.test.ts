@@ -1477,8 +1477,8 @@ test("Lap Coach follows each clock through the finish and keeps the HUD at equal
   );
   const [a, b] = series.laps;
   series.grid.forEach((d, i) => {
-    a.time[i] = d / 80;
-    b.time[i] = d / 64;
+    a.clock[i] = d / 80;
+    b.clock[i] = d / 64;
     b.channels.throttle[i] = d / 40;
     a.channels.rpm[i] = 9000 + d;
   });
@@ -1492,7 +1492,7 @@ test("Lap Coach follows each clock through the finish and keeps the HUD at equal
   assert.equal(frame.reference?.throttle, 0.2);
   assert.equal(frame.rpm, 9800);
   assert.equal(frame.delta, coach.sample(800, 0).delta);
-  b.time.set(a.time);
+  b.clock.set(a.clock);
   assert.ok(
     Math.abs(
       coach.sample(3960, 1).ghost!.z -
@@ -1507,6 +1507,35 @@ test("Lap Coach follows each clock through the finish and keeps the HUD at equal
   assert.equal(ghostAt(3).opacity, 1);
   assert.equal(ghostAt(-2).behind, false);
   assert.equal(ghostAt(-4).behind, true);
+});
+
+test("a replay moves steadily through samples that mix two game frames", () => {
+  // 60 m/s: a metre a frame. Every third clock and every fourth position is
+  // a frame late, as Pits n' Giggles records them.
+  const late = (d: number, every: number) =>
+    Math.round(d) % every === 0 ? Math.max(0, d - 1) : d;
+  const prepared = lap("a", {}, {}, (channels) => {
+    const d = channels.lap_distance;
+    channels.speed = d.map(() => 216);
+    channels.lap_time_ms = d.map((m) => (late(m, 3) / 60) * 1000);
+    channels["motion.position.x"] = d.map((m) => late(m, 4));
+    channels["motion.position.z"] = d.map(() => 10);
+  });
+  const { grid, laps } = buildLapSeries([prepared]);
+  const end = laps[0].clock.at(-1)!;
+  assert.equal(end, laps[0].time.at(-1));
+  const step = end / 60 / (TRACK_LENGTH / 60);
+  let before = -1;
+  for (let t = 1; t < end - 1; t += step) {
+    const x = valueAt(
+      grid,
+      laps[0].position!.x,
+      valueAt(laps[0].clock, grid, t),
+    );
+    if (before >= 0)
+      assert.ok(Math.abs(x - before - 1) < 0.1, `${t}: ${x - before}`);
+    before = x;
+  }
 });
 
 test("height survives preparation and resampling independently of heading", () => {

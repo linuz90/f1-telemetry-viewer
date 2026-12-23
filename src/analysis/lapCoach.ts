@@ -157,10 +157,10 @@ export function buildLapCoach(
   }
   function sample(d: number, lead: number) {
     const car = pose(0, d);
-    const time = valueAt(grid, a.time, d);
-    const duration = b?.time.at(-1) ?? 0;
+    const time = valueAt(grid, a.clock, d);
+    const duration = b?.clock.at(-1) ?? 0;
     const ghostD =
-      duration > 0 ? valueAt(b.time, grid, (time + lead) % duration) : null;
+      duration > 0 ? valueAt(b.clock, grid, (time + lead) % duration) : null;
     const other = ghostD === null ? null : pose(1, ghostD);
     // The ghost's place in your car's frame. It fades only once most of the
     // two cars overlaps, and goes only where they coincide.
@@ -180,7 +180,7 @@ export function buildLapCoach(
     // Far off, only the clock tells: the track may double back past you.
     const behind =
       !!b &&
-      time + lead < valueAt(grid, b.time, d) - 0.005 &&
+      time + lead < valueAt(grid, b.clock, d) - 0.005 &&
       (ahead < -CAR_LENGTH_M / 2 || Math.hypot(dx, dz) > CAR_LENGTH_M);
     const i = lowerBound(grid, d);
     const pedals = (lap: typeof a) => ({
