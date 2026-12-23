@@ -719,8 +719,6 @@ export function LapTelemetrySection({
     <LapChips
       slots={slots}
       fastestKey={slots.length > 1 ? fastestKey : undefined}
-      // Alone, lap A gets the suggestions beside it instead of a bare add.
-      canAdd={canAdd && slots.length > 1}
       onOpenPicker={setPickerSlot}
       // Removing A promotes B; the lone lap is written as solo so the
       // default comparison does not come straight back.

@@ -22,27 +22,6 @@
 .coach-top {
   padding: clamp(6px, 1.3cqw, 20px);
 }
-.coach-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 30px;
-  padding: 0 9px;
-  border-radius: 8px;
-  font-size: var(--text-xs);
-  font-weight: 500;
-  background: rgb(9 9 11/0.76);
-  color: #e4e4e7;
-}
-.coach-button:hover {
-  background: #3f3f46;
-  color: white;
-}
-.coach-button svg {
-  width: 15px;
-  height: 15px;
-}
 .coach-controls {
   min-height: 40px;
 }
@@ -153,10 +132,6 @@
     min-height: 36px;
     min-width: 36px;
   }
-  /* As tall as the Coach / Free control beside it. */
-  .coach-top .coach-button {
-    min-height: 40px;
-  }
   .coach-help {
     display: none;
   }
@@ -168,11 +143,6 @@
   }
   .lap-coach.fixed .coach-view {
     aspect-ratio: auto;
-  }
-  .coach-button {
-    font-size: var(--text-2xs);
-    padding: 0 5px;
-    gap: 3px;
   }
   .coach-help {
     display: none;
