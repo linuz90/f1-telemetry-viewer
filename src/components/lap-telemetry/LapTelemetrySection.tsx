@@ -28,6 +28,7 @@ import {
   mergeCandidates,
   parseLapFocus,
   parseLapRefs,
+  recordedLapTracks,
   resolvePresets,
   sameLapRef,
   serializeLapRefs,
@@ -35,7 +36,11 @@ import {
   type LapFamily,
 } from "../../analysis/lapTelemetrySelection";
 import { sessionRowLabel } from "../../analysis/sessionKind";
-import type { TrackSessionKind } from "../../analysis/trackAnalysis";
+import {
+  getPreferredTrackTab,
+  type TrackSessionKind,
+} from "../../analysis/trackAnalysis";
+import { LAP_KIND_QUERY_PARAM } from "../../constants/routes";
 import { LAP_SLOT_COLORS } from "../../constants/colors";
 import {
   useLapRecordingList,
@@ -51,7 +56,7 @@ import type {
 } from "../../utils/lapRecording/types";
 import { sessionSaveSlugs } from "../../utils/deduplicateSessions";
 import { msToLapTime } from "../../utils/format";
-import { trackPath } from "../../utils/routes";
+import { trackPath, trackTabForSessionType } from "../../utils/routes";
 import { getTrackDisplayName } from "../../utils/tracks";
 import { buttonVariants } from "../ui/Button";
 import { LoadingRegion, Skeleton } from "../ui/Skeleton";
@@ -61,6 +66,7 @@ import { LapChips } from "./LapChips";
 import { LapComparisonView } from "./LapComparisonView";
 import { LapImportsRow } from "./LapImportsRow";
 import { LapPicker } from "./LapPicker";
+import { hasCockpit } from "./LapStage";
 import { LapTelemetryFrame } from "./LapTelemetryFrame";
 import { SLOT_NAMES, type SlotLap } from "./types";
 
@@ -78,6 +84,7 @@ export type LapTelemetryScope =
       track: string;
       formulaKey: string;
       sessionKind: TrackSessionKind;
+      lapTracks: ReturnType<typeof recordedLapTracks>;
     };
 
 // Set only by the Pits n' Giggles build; the standalone app has no lap analyzer.
@@ -117,13 +124,47 @@ function WorkspaceSkeleton({ label }: { label: string }) {
   );
 }
 
+function trackLinks(
+  tracks: ReturnType<typeof recordedLapTracks>,
+  formulaKey: string,
+  currentKind?: TrackSessionKind,
+) {
+  return tracks.map(({ id, kinds }) => {
+    const kind =
+      currentKind && kinds.includes(currentKind)
+        ? currentKind
+        : getPreferredTrackTab(kinds);
+    return {
+      id,
+      onboard: hasCockpit(id),
+      to: `${trackPath(formulaKey, id, "lap-telemetry")}&${LAP_KIND_QUERY_PARAM}=${kind}`,
+    };
+  });
+}
+
 /**
  * Lap telemetry's window while its page still loads, so a reload or a shared
  * link opens straight into it instead of flashing the page first.
  */
-export function LapTelemetryLoading({ track }: { track: string }) {
+export function LapTelemetryLoading({
+  track,
+  sessionType,
+}: {
+  track: string;
+  sessionType?: string;
+}) {
+  const { activeFormulaKey } = useTelemetry();
+  const { recordings, loading } = useLapRecordingList();
+  const tracks =
+    !loading && activeFormulaKey
+      ? trackLinks(
+          recordedLapTracks(recordings, activeFormulaKey),
+          activeFormulaKey,
+          sessionType ? trackTabForSessionType(sessionType) : undefined,
+        )
+      : undefined;
   return (
-    <LapTelemetryFrame track={track}>
+    <LapTelemetryFrame track={track} tracks={tracks}>
       <WorkspaceSkeleton label="Loading recorded laps" />
     </LapTelemetryFrame>
   );
@@ -446,7 +487,7 @@ export function LapTelemetrySection({
   // The picker shows two traces. Count the other attempts already loaded
   // in this data source without fetching or retaining the whole field.
   const client = useQueryClient();
-  const { mode } = useTelemetry();
+  const { mode, activeFormulaKey } = useTelemetry();
   const loadedLaps = useMemo(() => {
     if (!preparedLaps?.[0]?.context.isPlayer || preparedLaps.length < 2)
       return [];
@@ -565,7 +606,20 @@ export function LapTelemetrySection({
         (s) => s.slug === ownSlug || sessionSaveSlugs(s).includes(ownSlug),
       )
     : undefined;
+  const trackOptions = scope.kind === "track" ? scope.lapTracks : undefined;
+  const formulaKey = family?.formulaKey ?? activeFormulaKey;
+  const currentKind =
+    family?.kind ?? (summary && trackTabForSessionType(summary.sessionType));
+  const tracks = useMemo(() => {
+    if (recordingsLoading || !formulaKey) return undefined;
+    return trackLinks(
+      trackOptions ?? recordedLapTracks(recordings, formulaKey),
+      formulaKey,
+      currentKind,
+    );
+  }, [trackOptions, recordings, recordingsLoading, formulaKey, currentKind]);
   const frame = {
+    tracks,
     track:
       scope.kind === "track"
         ? scope.track

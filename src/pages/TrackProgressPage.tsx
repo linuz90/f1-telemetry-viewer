@@ -51,7 +51,7 @@ import {
   familyOf,
   LAPS_QUERY_PARAM,
   parseLapRefs,
-  recordingFormulaKey,
+  recordedLapTracks,
 } from "../analysis/lapTelemetrySelection";
 import { TrackFlag } from "../components/TrackFlag";
 import { Badge } from "../components/ui/Badge";
@@ -131,14 +131,12 @@ import {
   isTrackSessionTab,
   sessionSummaryPath,
   trackPath,
-  trackTabForSessionType,
   tracksPath,
 } from "../utils/routes";
 import {
   LAP_KIND_QUERY_PARAM,
   SESSION_TAB_QUERY_PARAM,
   TRACK_PAGE_TABS,
-  TRACK_SESSION_TABS,
   TRACK_TAB_QUERY_PARAM,
   type TrackPageTab,
 } from "../constants/routes";
@@ -170,7 +168,7 @@ export function TrackProgressPage() {
     formulaOptions,
   } = useTelemetry();
   const [data, setData] = useState<TrackSessionData[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loadedSessionKey, setLoadedSessionKey] = useState<string>();
   const requestedTab = searchParams.get(TRACK_TAB_QUERY_PARAM);
   // A lap selection on a kind's tab (an imported lap file, links from before
   // Lap telemetry had its own tab) opens Lap telemetry on that kind's laps.
@@ -270,21 +268,12 @@ export function TrackProgressPage() {
     .map((s) => s.slug)
     .join("|");
 
-  // A friend's imported laps can be all that is recorded at a circuit.
-  const recordedLapTabs = useMemo(() => {
-    const kinds = new Set(
-      lapRecordings
-        .filter(
-          // The section opens on eligible bests only.
-          (recording) =>
-            recording.drivers.some((driver) => driver.best) &&
-            isTrackSlugMatch(recording.trackName, trackId) &&
-            recordingFormulaKey(recording) === activeFormulaKey,
-        )
-        .map((recording) => trackTabForSessionType(recording.type)),
-    );
-    return TRACK_SESSION_TABS.filter((kind) => kinds.has(kind));
-  }, [activeFormulaKey, lapRecordings, trackId]);
+  const lapTracks = useMemo(
+    () => recordedLapTracks(lapRecordings, activeFormulaKey),
+    [activeFormulaKey, lapRecordings],
+  );
+  const recordedLapTabs =
+    lapTracks.find(({ id }) => id === canonicalTrackId)?.kinds ?? [];
 
   // Keep the exporter value for metadata lookup; presentation uses the curated name.
   const trackSourceName =
@@ -292,14 +281,22 @@ export function TrackProgressPage() {
   const displayTrackName = getTrackDisplayName(trackSourceName);
   const backToDashboardPath = dashboardPath(activeFormulaKey);
 
+  // Opening a lap link only needs the recording index and the chosen traces.
+  // Leave the track's session files until Exit unless the page is already open.
+  const loading = loadedSessionKey !== playerTrackSessionKey;
+  const deferSessions =
+    loading &&
+    pageTab === "lap-telemetry" &&
+    (recordingsLoading || recordedLapTabs.length > 0) &&
+    playerTrackSessions.length > 0;
   useEffect(() => {
+    if (deferSessions) return;
     if (!playerTrackSessions.length) {
       setData([]);
-      setLoading(false);
+      setLoadedSessionKey(playerTrackSessionKey);
       return;
     }
 
-    setLoading(true);
     let cancelled = false;
     Promise.all(
       playerTrackSessions.map(async (s) => {
@@ -319,13 +316,13 @@ export function TrackProgressPage() {
       );
       if (!cancelled) {
         setData(deduplicateTrackRuns(valid));
-        setLoading(false);
+        setLoadedSessionKey(playerTrackSessionKey);
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [playerTrackSessionKey, getSession]);
+  }, [playerTrackSessionKey, getSession, deferSessions]);
 
   // Race analysis aggregations must stay before early returns so hook ordering
   // remains stable while async session details are still loading.
@@ -395,12 +392,13 @@ export function TrackProgressPage() {
     const lapKind = lapKindIn(kinds);
     return (
       <LapTelemetrySection
-        key={lapKind}
+        key={`${canonicalTrackId}:${lapKind}`}
         scope={{
           kind: "track",
           track: trackSourceName,
           formulaKey: activeFormulaKey,
           sessionKind: lapKind,
+          lapTracks,
         }}
         source={
           kinds.length > 1 && (
@@ -431,6 +429,9 @@ export function TrackProgressPage() {
       />
     );
   };
+
+  if (deferSessions && recordedLapTabs.length)
+    return lapTelemetry(recordedLapTabs);
 
   if (loading || (!data.length && recordingsLoading))
     return pageTab === "lap-telemetry" ? (

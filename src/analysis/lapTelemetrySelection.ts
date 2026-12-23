@@ -9,7 +9,8 @@ import type {
 } from "../utils/lapRecording/types";
 import { trackTabForSessionType } from "../utils/routes";
 import { getFormulaComparisonKey } from "../utils/sessionTypes";
-import { isSameTrack } from "../utils/tracks";
+import { getTrackId, isSameTrack, sortTracksByCalendar } from "../utils/tracks";
+import { TRACK_SESSION_TABS } from "../constants/routes";
 
 /**
  * Which laps the Lap Telemetry section shows, and the candidates it offers.
@@ -158,6 +159,30 @@ export function familyOf(recording: LapRecordingSummary): LapFamily {
     formulaKey: recordingFormulaKey(recording),
     kind: trackTabForSessionType(recording.type),
   };
+}
+
+/** A track can have imported laps without any sessions in the calendar. */
+export function recordedLapTracks(
+  recordings: readonly LapRecordingSummary[],
+  formulaKey: string | undefined,
+) {
+  const byTrack = new Map<string, Set<TrackSessionKind>>();
+  for (const recording of recordings) {
+    if (
+      recordingFormulaKey(recording) !== formulaKey ||
+      !recording.drivers.some((driver) => driver.best)
+    )
+      continue;
+    const id = getTrackId(recording.trackName);
+    if (!id) continue;
+    const kinds = byTrack.get(id) ?? new Set<TrackSessionKind>();
+    kinds.add(trackTabForSessionType(recording.type));
+    byTrack.set(id, kinds);
+  }
+  return sortTracksByCalendar([...byTrack.keys()], formulaKey).map((id) => ({
+    id,
+    kinds: TRACK_SESSION_TABS.filter((kind) => byTrack.get(id)!.has(kind)),
+  }));
 }
 
 export function isInFamily(

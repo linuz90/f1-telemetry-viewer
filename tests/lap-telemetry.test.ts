@@ -30,6 +30,7 @@ import {
   isSoloSelection,
   lapAnalyzerUrl,
   parseLapRefs,
+  recordedLapTracks,
   resolvePresets,
   serializeLapRefs,
   type LapCandidate,
@@ -1293,6 +1294,25 @@ const ownSuzuka = (
   drivers: [
     { index: 3, name: "RUSSELL", best: { lapNumber: 4, lapTime: lapTimeMs } },
   ],
+});
+
+test("lap tracks group aliases in calendar order and offer only kinds with an eligible lap in scope", () => {
+  const race = ownSuzuka("race", "Race", 93_000);
+  const tracks = recordedLapTracks(
+    [
+      race,
+      { ...race, id: "other", formula: "F1 25", trackName: "Imola" },
+      { ...race, id: "partial", trackName: "Monza", drivers: [] },
+      { ...race, id: "import", trackName: "China", type: "Short Qualifying" },
+      { ...race, id: "alias", trackName: "Shanghai" },
+      { ...race, id: "duplicate", trackName: "Shanghai" },
+    ],
+    "f1-26",
+  );
+  assert.deepEqual(tracks, [
+    { id: "shanghai", kinds: ["qualifying", "race"] },
+    { id: "suzuka", kinds: ["race"] },
+  ]);
 });
 
 test("a friend's imported laps carry their name and never count as yours", () => {

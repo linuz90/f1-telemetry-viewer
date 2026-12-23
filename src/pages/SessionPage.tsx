@@ -32,10 +32,13 @@ export function SessionPage() {
   const backToDashboardPath = dashboardPath(activeFormulaKey);
 
   if (loading) {
-    const track = sessions.find((s) => s.slug === slug)?.track;
+    const summary = sessions.find((s) => s.slug === slug);
     return searchParams.get(SESSION_TAB_QUERY_PARAM) === "lap-telemetry" &&
-      track ? (
-      <LapTelemetryLoading track={track} />
+      summary ? (
+      <LapTelemetryLoading
+        track={summary.track}
+        sessionType={summary.sessionType}
+      />
     ) : (
       <SessionPageSkeleton />
     );

@@ -1,4 +1,4 @@
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, PanelTop } from "lucide-react";
 import {
   createContext,
   useContext,
@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  Link,
   useLocation,
   useNavigate,
   useNavigationType,
@@ -25,9 +26,10 @@ import {
   SESSION_TAB_QUERY_PARAM,
 } from "../../constants/routes";
 import { cn } from "../../utils/cn";
-import { getTrackDisplayName } from "../../utils/tracks";
+import { getTrackDisplayName, getTrackId } from "../../utils/tracks";
 import { TrackFlag } from "../TrackFlag";
 import { buttonVariants } from "../ui/Button";
+import { Menu, MenuLinkItem, MenuPopup, MenuTrigger } from "../ui/Menu";
 import { ScrollArea } from "../ui/ScrollArea";
 
 /**
@@ -60,6 +62,99 @@ function useExit(exitTo?: string) {
 const LapHeaderSlotContext = createContext<HTMLElement | null>(null);
 export const useLapHeaderSlot = () => useContext(LapHeaderSlotContext);
 
+interface TrackOption {
+  id: string;
+  onboard: boolean;
+  to: string;
+}
+
+function LapTrackTitle({
+  track,
+  detail,
+  tracks,
+}: {
+  track: string;
+  detail?: string;
+  tracks?: readonly TrackOption[];
+}) {
+  const location = useLocation();
+  const current = getTrackId(track);
+  const canSwitch = tracks?.some(({ id }) => id !== current);
+  const title = (
+    <>
+      <span className="flex items-center gap-2 text-sm font-semibold text-tone-50">
+        <TrackFlag track={track} className="shrink-0" />
+        <span className="truncate">{getTrackDisplayName(track)}</span>
+        {(canSwitch || !tracks) && (
+          <ChevronDown
+            aria-hidden
+            className={cn(
+              "size-3.5 shrink-0 text-tone-400",
+              !tracks && "opacity-50",
+            )}
+          />
+        )}
+      </span>
+      <span className="block truncate text-2xs text-tone-500">
+        {detail ?? "Lap telemetry"}
+      </span>
+    </>
+  );
+  if (!tracks || !canSwitch) return <h1 className="min-w-0">{title}</h1>;
+  return (
+    <Menu>
+      <h1 className="min-w-0">
+        <MenuTrigger
+          aria-label={`Switch track, ${getTrackDisplayName(track)}`}
+          className="-mx-1.5 block max-w-[calc(100%+0.75rem)] rounded-lg px-1.5 py-0.5 text-left outline-none transition-colors hover:bg-tone-800 focus-visible:ring-2 focus-visible:ring-tone-600 data-popup-open:bg-tone-800 max-lg:-my-1.5 max-lg:min-h-12"
+        >
+          {title}
+        </MenuTrigger>
+      </h1>
+      <MenuPopup
+        aria-label="Tracks with recorded laps"
+        className="max-h-[min(34rem,var(--available-height))] w-60"
+      >
+        {tracks.map(({ id, onboard, to }) => {
+          const active = id === current;
+          const name = getTrackDisplayName(id);
+          return (
+            <MenuLinkItem
+              key={id}
+              label={name}
+              render={
+                <Link
+                  to={active ? location : to}
+                  replace
+                  state={location.state}
+                />
+              }
+              aria-current={active ? "page" : undefined}
+              className="gap-2.5 text-sm text-tone-200 max-lg:min-h-12"
+            >
+              <TrackFlag track={id} className="shrink-0" />
+              <span className="flex-1 truncate">{name}</span>
+              {onboard && (
+                <PanelTop
+                  aria-label="Circuit supports Onboard"
+                  className="size-3.5 text-tone-400"
+                >
+                  <title>Circuit supports Onboard</title>
+                </PanelTop>
+              )}
+              <span className="size-3.5">
+                {active && (
+                  <Check aria-hidden className="size-3.5 text-active" />
+                )}
+              </span>
+            </MenuLinkItem>
+          );
+        })}
+      </MenuPopup>
+    </Menu>
+  );
+}
+
 /**
  * Lap telemetry's own window. It covers the app, top bar, page header and
  * tabs included, and works like an app of its own: a header with the way
@@ -71,6 +166,7 @@ export const useLapHeaderSlot = () => useContext(LapHeaderSlotContext);
  */
 export function LapTelemetryFrame({
   track,
+  tracks,
   detail,
   exitTo,
   leading,
@@ -80,6 +176,7 @@ export function LapTelemetryFrame({
 }: {
   /** Exporter track name, for the title and flag. */
   track: string;
+  tracks?: readonly TrackOption[];
   /** What the laps belong to, under the track's name. */
   detail?: string;
   /** Where Exit goes when no page is behind, as with a track's laps alone. */
@@ -132,15 +229,7 @@ export function LapTelemetryFrame({
             <ArrowLeft className="size-3.5" />
             Exit
           </button>
-          <div className="min-w-0">
-            <h1 className="flex items-center gap-2 text-sm font-semibold whitespace-nowrap text-tone-50">
-              <TrackFlag track={track} />
-              {getTrackDisplayName(track)}
-            </h1>
-            <p className="text-2xs whitespace-nowrap text-tone-500">
-              {detail ?? "Lap telemetry"}
-            </p>
-          </div>
+          <LapTrackTitle track={track} detail={detail} tracks={tracks} />
         </div>
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-3 max-lg:px-4 max-lg:pt-4">
           {leading}
