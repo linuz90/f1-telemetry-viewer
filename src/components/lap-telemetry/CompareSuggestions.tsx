@@ -13,7 +13,7 @@ import { driverLabel, recordingLabel, recordingTeamColor } from "./labels";
  * What lap A can be compared with, one tap each, when no comparison is fair
  * enough to pick by itself: the presets that resolve to a lap, then the full
  * picker. Set beside lap A in the header, each says whose lap it is and how it
- * stands against A.
+ * stands against A. From `lg` up they shrink to stay on the header's one row.
  */
 export function CompareSuggestions({
   a,
@@ -31,8 +31,8 @@ export function CompareSuggestions({
       !!preset.candidate,
   );
   return (
-    <div className="flex min-w-0 flex-wrap items-stretch gap-2">
-      <p className="self-center pr-1 text-xs text-tone-500 max-lg:basis-full">
+    <div className="flex min-w-0 flex-wrap items-stretch gap-2 lg:flex-1 lg:basis-120 lg:flex-nowrap">
+      <p className="shrink-0 self-center pr-1 text-xs text-tone-500 max-lg:basis-full">
         Compare with
       </p>
       {offered.map(({ id, label, candidate }) => {
@@ -66,10 +66,11 @@ export function CompareSuggestions({
                 </span>
               </span>
               <span className="block truncate text-2xs text-tone-500">
-                {label} ·{" "}
                 {Math.abs(gapS) < 0.0005
-                  ? "level with A"
+                  ? "Level with A"
                   : `${Math.abs(gapS).toFixed(3)} s ${gapS < 0 ? "quicker" : "slower"}`}
+                {" · "}
+                {label}
               </span>
             </span>
           </button>
@@ -78,7 +79,7 @@ export function CompareSuggestions({
       <button
         type="button"
         onClick={onMore}
-        className="flex items-center justify-center gap-1.5 rounded-xl border border-dashed border-tone-700 px-3 py-2 text-xs font-medium text-tone-400 transition-colors hover:bg-tone-800/50 hover:text-tone-200"
+        className="flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-dashed border-tone-700 px-3 py-2 text-xs font-medium text-tone-400 transition-colors hover:bg-tone-800/50 hover:text-tone-200"
       >
         <Plus className="size-3.5" />
         {offered.length > 0 ? "Another lap" : "Choose a lap"}
