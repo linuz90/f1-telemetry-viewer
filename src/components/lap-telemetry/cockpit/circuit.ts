@@ -99,9 +99,10 @@ const sign = (side: Side) => (side === "L" ? 1 : -1);
 /** Which metres of road pass within `reach` of a point. */
 function roadIndex(gates: Gate[]) {
   const cell = 8,
-    grid = new Map<string, number[]>();
+    grid = new Map<number, number[]>();
+  // Numbers, not strings: a lap asks this millions of times.
   const key = (x: number, z: number) =>
-    `${Math.floor(x / cell)},${Math.floor(z / cell)}`;
+    Math.floor(x / cell) * 65536 + Math.floor(z / cell);
   gates.forEach((g, m) => {
     const k = key(g.x, g.z);
     grid.get(k)?.push(m) ?? grid.set(k, [m]);
@@ -116,9 +117,10 @@ function roadIndex(gates: Gate[]) {
     for (let i = -cells; i <= cells; i++)
       for (let j = -cells; j <= cells; j++)
         for (const m of grid.get(key(x + i * cell, z + j * cell)) ?? []) {
+          if (!counts(m)) continue;
           const g = gates[m];
-          if (Math.hypot(g.x - x, g.z - z) < g.width / 2 + reach && counts(m))
-            return true;
+          const d2 = (g.x - x) ** 2 + (g.z - z) ** 2;
+          if (d2 < (g.width / 2 + reach) ** 2) return true;
         }
     return false;
   };
@@ -134,10 +136,11 @@ function grassReach(
   max: number,
 ) {
   const n = gates.length;
+  // Tight hairpins turn back on themselves within 40 m or so.
   const onRoad = (m: number, x: number, z: number) =>
     nearRoad(x, z, 1.5, (k) => {
       const gap = Math.abs(k - m);
-      return Math.min(gap, n - gap) >= 80;
+      return Math.min(gap, n - gap) >= 25;
     });
   const reach = gates.map((g, m) => {
     for (let d = 0; d <= max; d++) {
@@ -207,35 +210,7 @@ function scenery(scene: T.Scene, light: Lighting) {
     }
   }
   const v = new T.Vector3();
-  /** A shape at `p`, turned by `yaw` and scaled to the given size. */
-  function solid(
-    shape: T.BufferGeometry,
-    p: T.Vector3,
-    yaw: number,
-    w: number,
-    h: number,
-    l: number,
-    tint: T.Color,
-    kind: number,
-    tilt = 0,
-  ) {
-    const buf = batch(p);
-    const { position } = shape.attributes;
-    const cos = Math.cos(yaw),
-      sin = Math.sin(yaw);
-    for (let i = 0; i < position.count; i++) {
-      v.fromBufferAttribute(position, i);
-      const x = v.x * w - v.y * h * tilt,
-        z = v.z * l;
-      buf.positions.push(
-        p.x + x * cos + z * sin,
-        p.y + v.y * h,
-        p.z + z * cos - x * sin,
-      );
-      buf.colors.push(tint.r, tint.g, tint.b);
-      buf.kinds.push(kind);
-    }
-  }
+  /** A box at `p`, turned by `yaw` and scaled to the given size. */
   function block(
     p: T.Vector3,
     yaw: number,
@@ -244,9 +219,48 @@ function scenery(scene: T.Scene, light: Lighting) {
     l: number,
     ink: string,
     kind: Kind = texture[ink] ?? "plain",
-    tilt = 0,
   ) {
-    solid(cube, p, yaw, w, h, l, shade(ink), KIND[kind], tilt);
+    const buf = batch(p);
+    const tint = shade(ink);
+    const { position } = cube.attributes;
+    const cos = Math.cos(yaw),
+      sin = Math.sin(yaw);
+    for (let i = 0; i < position.count; i++) {
+      v.fromBufferAttribute(position, i);
+      const x = v.x * w,
+        z = v.z * l;
+      buf.positions.push(
+        p.x + x * cos + z * sin,
+        p.y + v.y * h,
+        p.z + z * cos - x * sin,
+      );
+      buf.colors.push(tint.r, tint.g, tint.b);
+      buf.kinds.push(KIND[kind]);
+    }
+  }
+  const crowns = new Map<
+    string,
+    { shape: T.BufferGeometry; at: T.Matrix4[]; tints: T.Color[] }
+  >();
+  /** A treetop, one of thousands sharing a few shapes, so it is instanced. */
+  function crown(
+    shape: T.BufferGeometry,
+    p: T.Vector3,
+    yaw: number,
+    w: number,
+    h: number,
+    tint: T.Color,
+  ) {
+    const id = `${shape.id},${Math.floor(p.x / 170)},${Math.floor(p.z / 170)}`;
+    let c = crowns.get(id);
+    if (!c) crowns.set(id, (c = { shape, at: [], tints: [] }));
+    c.at.push(
+      new T.Matrix4()
+        .makeRotationY(yaw)
+        .scale(v.set(w, h, w))
+        .setPosition(p),
+    );
+    c.tints.push(tint);
   }
   function finish() {
     const mat = worldMaterial(light);
@@ -259,9 +273,18 @@ function scenery(scene: T.Scene, light: Lighting) {
       mesh.castShadow = mesh.receiveShadow = true;
       scene.add(mesh);
     }
+    for (const { shape, at, tints } of crowns.values()) {
+      const mesh = new T.InstancedMesh(shape, mat, at.length);
+      at.forEach((m, i) => {
+        mesh.setMatrixAt(i, m);
+        mesh.setColorAt(i, tints[i]);
+      });
+      mesh.castShadow = mesh.receiveShadow = true;
+      scene.add(mesh);
+    }
     cube.dispose();
   }
-  return { face, block, solid, finish };
+  return { face, block, crown, finish };
 }
 
 /** Flat textured panels: words on walls, chain-link on fences. */
@@ -380,6 +403,14 @@ function treeShapes(random: () => number) {
     }
     return g;
   });
+  for (const g of [conifer, ...crowns]) {
+    const n = g.attributes.position.count;
+    const fill = (value: number, size: number) =>
+      new T.BufferAttribute(new Float32Array(n * size).fill(value), size);
+    // White, so each tree's own tint shows.
+    g.setAttribute("color", fill(1, 3));
+    g.setAttribute("kind", fill(KIND.foliage, 1));
+  }
   return { conifer, crowns };
 }
 
@@ -394,7 +425,7 @@ export function buildCircuit(
   const gate = (m: number) =>
     gates[m % gates.length] ?? roadSection(detail.edges, m);
   const nearRoad = roadIndex(gates);
-  const { face, block, solid, finish } = scenery(scene, light);
+  const { face, block, crown, finish } = scenery(scene, light);
   let seed = detail.circuit;
   const random = () => {
     seed = (seed * 1664525 + 1013904223) >>> 0;
@@ -529,17 +560,13 @@ export function buildCircuit(
           const word = spans[(Math.floor(a) + j) % spans.length];
           const long = (b - a) / n;
           const high = Math.min(0.56, (long * 0.84) / word.aspect);
-          const half = (high * word.aspect) / long / n / 2;
-          const mid = (t + r) / 2,
-            way = s === "L" ? 1 : -1,
-            low = 0.56 - high / 2;
+          const half = (high * word.aspect) / long / 2;
+          const low = 0.56 - high / 2;
+          // Along the panel's own straight face, not the curve it spans.
+          const on = (k: number, y: number) =>
+            pos(t, y, -0.03).lerp(pos(r, y, -0.03), 0.5 + k * half * sign(s));
           words.add(
-            [
-              pos(mid - half * way, low, -0.03),
-              pos(mid + half * way, low, -0.03),
-              pos(mid + half * way, low + high, -0.03),
-              pos(mid - half * way, low + high, -0.03),
-            ],
+            [on(-1, low), on(1, low), on(1, low + high), on(-1, low + high)],
             wordUv(word),
             pale.has(style) ? dark : bright,
           );
@@ -741,115 +768,107 @@ export function buildCircuit(
     put(0, y + h / 2, 0, w, h, 0.45, "carbon");
     put(0, y + 0.22, -0.24, w, 0.35, 0.08, "red");
   }
-  const { conifer, crowns } = treeShapes(random);
-  const spruce = detail.style?.trees === "conifer";
-  const leaf = (
-    spruce
-      ? ["#2f4a29", "#38562d", "#2a4226", "#456034"]
-      : ["#50692d", "#5e7633", "#476028", "#70803b"]
-  ).map((hex) => new T.Color(hex));
-  const spot = new T.Vector3(),
-    way = new T.Vector3(),
-    lean = new T.Vector3();
-  const cards = leafCards(scene);
-  for (const [s, a, b, off, h] of detail.forest) {
-    for (let layer = 0; layer < 3; layer++)
-      for (let m = a + random() * 5; m <= b; m += 2.6 + random() * 3.6) {
-        const p = roadside(m, s, off + layer * 9 + random() * 5);
-        // No crown hangs over any part of the track.
-        if (nearRoad(p.x, p.z, 5)) continue;
-        const height =
-          h *
-          (0.62 + random() * 0.45 + Math.sin(m * 0.11) * 0.082 + layer * 0.095);
-        p.y = terrainHeight(p.x, p.z) - 0.4;
-        const tint = leaf[Math.floor(random() * leaf.length)];
-        const turn = random() * 6;
-        // A few of the other kind keep either wood from looking planted.
-        if (spruce !== random() < 0.14) {
-          const wide = height * (0.17 + random() * 0.07);
-          solid(
-            conifer,
-            p,
+  if (detail.forest.length) {
+    const { conifer, crowns } = treeShapes(random);
+    const spruce = detail.style?.trees === "conifer";
+    const leaf = (
+      spruce
+        ? ["#2f4a29", "#38562d", "#2a4226", "#456034"]
+        : ["#50692d", "#5e7633", "#476028", "#70803b"]
+    ).map((hex) => new T.Color(hex));
+    const spot = new T.Vector3(),
+      way = new T.Vector3(),
+      lean = new T.Vector3();
+    const cards = leafCards(scene);
+    for (const [s, a, b, off, h] of detail.forest) {
+      for (let layer = 0; layer < 3; layer++)
+        for (let m = a + random() * 5; m <= b; m += 2.6 + random() * 3.6) {
+          const p = roadside(m, s, off + layer * 9 + random() * 5);
+          // No crown hangs over any part of the track.
+          if (nearRoad(p.x, p.z, 5)) continue;
+          const height =
+            h *
+            (0.62 +
+              random() * 0.45 +
+              Math.sin(m * 0.11) * 0.082 +
+              layer * 0.095);
+          p.y = terrainHeight(p.x, p.z) - 0.4;
+          const tint = leaf[Math.floor(random() * leaf.length)];
+          const turn = random() * 6;
+          // A few of the other kind keep either wood from looking planted.
+          if (spruce !== random() < 0.14) {
+            const wide = height * (0.17 + random() * 0.07);
+            crown(conifer, p, turn, wide, height * 1.12, tint);
+            if (!layer)
+              for (let k = 0; k < 26; k++) {
+                // Boughs in tiers, drooping, shorter towards the tip.
+                const t = (k + random()) / 26,
+                  around = k * 2.4 + turn,
+                  r = wide * 1.02 * (1 - t) + 0.12;
+                way.set(Math.cos(around), 0.55, Math.sin(around));
+                lean.set(Math.cos(around), 0.35, Math.sin(around)).normalize();
+                spot.set(
+                  p.x + way.x * r * 0.72,
+                  p.y + height * 1.12 * (0.09 + 0.88 * t),
+                  p.z + way.z * r * 0.72,
+                );
+                const size = r * 0.5 + 0.32;
+                cards.add(spot, way, lean, size, random() * 6, tint, 1.25);
+              }
+            continue;
+          }
+          const wide = 2.6 + height * 0.13 + random() * 1.3;
+          if (!layer)
+            block(
+              spot.copy(p).setY(p.y + height * 0.2),
+              turn,
+              0.45,
+              height * 0.45,
+              0.45,
+              "#54463a",
+            );
+          crown(
+            crowns[Math.floor(random() * 3)],
+            spot.copy(p).setY(p.y + height * 0.62),
             turn,
-            wide,
-            height * 1.12,
-            wide,
+            wide * (layer ? 1 : 0.84),
+            height * (layer ? 0.44 : 0.37),
             tint,
-            KIND.foliage,
           );
           if (!layer)
-            for (let k = 0; k < 26; k++) {
-              // Boughs in tiers, drooping, shorter towards the tip.
-              const t = (k + random()) / 26,
+            for (let k = 0; k < 34; k++) {
+              // Spread evenly over the crown, a little inside and outside it.
+              const y = 1 - (2 * (k + 0.5)) / 34,
                 around = k * 2.4 + turn,
-                r = wide * 1.02 * (1 - t) + 0.12;
-              way.set(Math.cos(around), 0.55, Math.sin(around));
-              lean.set(Math.cos(around), 0.35, Math.sin(around)).normalize();
+                r = Math.sqrt(1 - y * y);
+              lean.set(Math.cos(around) * r, y, Math.sin(around) * r);
+              const reach = 0.86 + random() * 0.3;
               spot.set(
-                p.x + way.x * r * 0.72,
-                p.y + height * 1.12 * (0.09 + 0.88 * t),
-                p.z + way.z * r * 0.72,
+                p.x + lean.x * wide * reach,
+                p.y + height * (0.6 + 0.43 * y * reach),
+                p.z + lean.z * wide * reach,
               );
-              const size = r * 0.5 + 0.32;
-              cards.add(spot, way, lean, size, random() * 6, tint, 1.25);
+              way.copy(lean).setY(lean.y + random() - 0.5);
+              const size = wide * (0.34 + random() * 0.16);
+              cards.add(spot, way, lean, size, random() * 6, tint, 1.35);
             }
-          continue;
-        }
-        const wide = 2.6 + height * 0.13 + random() * 1.3;
-        if (!layer)
-          block(
-            spot.copy(p).setY(p.y + height * 0.2),
-            turn,
-            0.45,
-            height * 0.45,
-            0.45,
-            "#54463a",
-          );
-        solid(
-          crowns[Math.floor(random() * 3)],
-          spot.copy(p).setY(p.y + height * 0.62),
-          turn,
-          wide * (layer ? 1 : 0.84),
-          height * (layer ? 0.44 : 0.37),
-          wide * (layer ? 1 : 0.84),
-          tint,
-          KIND.foliage,
-        );
-        if (!layer)
-          for (let k = 0; k < 34; k++) {
-            // Spread evenly over the crown, a little inside and outside it.
-            const y = 1 - (2 * (k + 0.5)) / 34,
-              around = k * 2.4 + turn,
-              r = Math.sqrt(1 - y * y);
-            lean.set(Math.cos(around) * r, y, Math.sin(around) * r);
-            const reach = 0.86 + random() * 0.3;
+          // A second, lower clump breaks up the outline.
+          crown(
+            crowns[3],
             spot.set(
-              p.x + lean.x * wide * reach,
-              p.y + height * (0.6 + 0.43 * y * reach),
-              p.z + lean.z * wide * reach,
-            );
-            way.copy(lean).setY(lean.y + random() - 0.5);
-            const size = wide * (0.34 + random() * 0.16);
-            cards.add(spot, way, lean, size, random() * 6, tint, 1.35);
-          }
-        // A second, lower clump breaks up the outline.
-        solid(
-          crowns[3],
-          spot.set(
-            p.x + Math.cos(turn) * wide * 0.62,
-            p.y + height * 0.45,
-            p.z + Math.sin(turn) * wide * 0.62,
-          ),
-          turn,
-          wide * 0.72,
-          height * 0.3,
-          wide * 0.72,
-          tint,
-          KIND.foliage,
-        );
-      }
+              p.x + Math.cos(turn) * wide * 0.62,
+              p.y + height * 0.45,
+              p.z + Math.sin(turn) * wide * 0.62,
+            ),
+            turn,
+            wide * 0.72,
+            height * 0.3,
+            tint,
+          );
+        }
+    }
+    cards.finish();
   }
-  cards.finish();
   words.finish();
   mesh.finish();
   finish();

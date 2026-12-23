@@ -51,7 +51,11 @@ export function worldMaterial(light: Lighting) {
       "attribute float kind; varying float vKind; varying vec3 vWorld;\n" +
       shader.vertexShader.replace(
         "#include <begin_vertex>",
-        "#include <begin_vertex>\nvKind=kind; vWorld=position;",
+        `#include <begin_vertex>
+ vKind=kind; vWorld=position;
+ #ifdef USE_INSTANCING
+ vWorld=(instanceMatrix*vec4(position,1.)).xyz;
+ #endif`,
       );
     shader.fragmentShader =
       `uniform float lamps; varying float vKind; varying vec3 vWorld;
@@ -66,11 +70,11 @@ export function worldMaterial(light: Lighting) {
  float close=1.-smoothstep(18.,90.,away);
  if(vKind>.5&&vKind<1.5){
  float patches=noise2d(ground*.055)*.6+noise2d(ground*.31)*.4;
- float blades=noise2d(ground*vec2(5.,5.))*.6+noise2d(ground*13.)*.4;
+ float blades=close>0.?noise2d(ground*5.)*.6+noise2d(ground*13.)*.4:.5;
  diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.30,.27,.105),smoothstep(.45,.85,patches)*.42);
  diffuseColor.rgb*=.84+.32*patches+(blades-.5)*.62*close;
  }else if(vKind>1.5&&vKind<2.5){
- float stones=noise2d(ground*11.)*.5+noise2d(ground*27.)*.5;
+ float stones=close>0.?noise2d(ground*11.)*.5+noise2d(ground*27.)*.5:.5;
  diffuseColor.rgb*=.9+.2*noise2d(ground*.35)+(stones-.5)*.85*close;
  }else if(vKind>2.5&&vKind<3.5){
  // People about half a metre apart, in shirts of a few bright colours.
@@ -218,6 +222,8 @@ export function lettering(words: string[]) {
 
 const SHADOW_REACH = 150;
 const SHADOW_STEP = 30;
+/** Turning swings the map's centre further than the car itself moves. */
+const SHADOW_SWING = 60;
 
 /**
  * The sun and its shadows. The world never moves, so the shadow map is drawn
@@ -247,7 +253,9 @@ export function sunlight(renderer: T.WebGLRenderer, light: Lighting) {
     shadow.camera.updateProjectionMatrix();
   }
   const last = new T.Vector3(Infinity, 0, 0),
-    centre = new T.Vector3();
+    centre = new T.Vector3(),
+    car = new T.Vector3(),
+    lastCar = new T.Vector3();
   const right = new T.Vector3(0, 1, 0).cross(light.key).normalize(),
     up = light.key.clone().cross(right).normalize();
   const texel = (2 * SHADOW_REACH) / 2048;
@@ -262,8 +270,14 @@ export function sunlight(renderer: T.WebGLRenderer, light: Lighting) {
         p.y,
         p.z + Math.sin(heading) * ahead,
       );
-      if (centre.distanceTo(last) < SHADOW_STEP) return;
+      car.set(p.x, p.y, p.z);
+      if (
+        car.distanceTo(lastCar) < SHADOW_STEP &&
+        centre.distanceTo(last) < SHADOW_SWING
+      )
+        return;
       last.copy(centre);
+      lastCar.copy(car);
       // Whole texels, so standing shadows hold still when the map moves.
       for (const axis of [right, up]) {
         const along = centre.dot(axis);

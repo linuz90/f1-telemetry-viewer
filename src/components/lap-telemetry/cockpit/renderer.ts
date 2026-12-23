@@ -107,11 +107,13 @@ export function createRenderer(
       scene.traverse((obj) => {
         if (obj instanceof T.Mesh) {
           obj.geometry.dispose();
+          if (obj instanceof T.InstancedMesh) obj.dispose();
           if (!obj.material.map?.isRenderTargetTexture)
             obj.material.map?.dispose();
           obj.material.dispose();
         }
       });
+      sun.dispose();
       for (const pass of composer.passes) pass.dispose();
       mirrors.dispose();
       composer.dispose();

@@ -79,8 +79,8 @@ export function asphalt(
  }
  float wear=(.1+.19*amount)*haze*(.68+.46*noise+.15*dry)+.155*amount*marks;
  float lanes=noise2d(vec2(d*.011,x*.42));
- float grain=noise2d(vRoad.xy*vec2(15.,24.))*.6+noise2d(vRoad.xy*41.)*.4;
  float close=1.-smoothstep(10.,60.,length(vWorld-cameraPosition));
+ float grain=close>0.?noise2d(vRoad.xy*vec2(15.,24.))*.6+noise2d(vRoad.xy*41.)*.4:.5;
  diffuseColor.rgb*=1.-min(.56,wear)+.17*(grain-.5)*close+.07*(noise-.5)+.15*(lanes-.5);
  diffuseColor.rgb*=1.-.38*wet;
  `,
