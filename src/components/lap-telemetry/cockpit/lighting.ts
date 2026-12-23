@@ -76,6 +76,8 @@ export function lightingFor(
 
   const overcast = color("#b4bcc3");
   const tone = (c: T.Color, t: number) => mix(c, overcast, cloud * t);
+  // The floodlit twilight at Sakhir stays blue down to the horizon.
+  const cool = layout === "sakhir";
   const sky = {
     top: mix(
       mix(color("#0c1120"), color("#1b2b56"), 1 - night),
@@ -83,16 +85,16 @@ export function lightingFor(
       day,
     ),
     mid: mix(
-      mix(color("#171c2c"), color("#4b5884"), 1 - night),
+      mix(color("#171c2c"), color(cool ? "#436993" : "#4b5884"), 1 - night),
       tone(color("#a3c4dc"), 0.85),
       day,
     ),
     horizon: mix(
-      mix(color("#2a2e40"), color("#a58a93"), 1 - night),
+      mix(color("#2a2e40"), color(cool ? "#607789" : "#a58a93"), 1 - night),
       tone(mix(color("#d9e4ea"), color("#f2d3ae"), warm), 0.8),
       day,
     ),
-    glow: mix(color("#000000"), color("#ff9a5c"), dusk)
+    glow: mix(color("#000000"), color(cool ? "#638cc1" : "#ff9a5c"), dusk)
       .lerp(color("#fff3dc"), day)
       .multiplyScalar(1 - 0.9 * cloud),
   };
@@ -103,7 +105,7 @@ export function lightingFor(
     sun,
     key,
     sunColor: mix(
-      mix(color("#f3f1ff"), color("#ffb98c"), 1 - night),
+      mix(color("#f3f1ff"), color(cool ? "#f4f5ff" : "#ffb98c"), 1 - night),
       mix(color("#fff3e2"), color("#ffc890"), warm),
       day,
     ),
@@ -113,7 +115,7 @@ export function lightingFor(
     shadow: (1 - night) * (1 - 0.88 * cloud),
     sky,
     fog: mix(
-      mix(color("#23273a"), color("#6d6a80"), 1 - night),
+      mix(color("#23273a"), color(cool ? "#556882" : "#6d6a80"), 1 - night),
       tone(mix(color("#c6d4dc"), color("#e6cbaa"), warm), 0.7),
       day,
     ),

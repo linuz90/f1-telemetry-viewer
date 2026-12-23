@@ -27,6 +27,7 @@ export interface Circuit {
     road?: string;
     crowd?: string;
     fenceBoards?: boolean;
+    darkBoards?: boolean;
   };
   /** The last value paints a strip behind the kerb. */
   kerbs: [...Span, string?][];
@@ -620,6 +621,56 @@ export function buildCircuit(
           put(j * 0.7, 4.1 + i * 0.42, -0.295, 0.28, 0.27, 0.08, "#7e3034");
       }
   }
+  function canopy(
+    m: number,
+    s: Side,
+    o: number,
+    l: number,
+    depth: number,
+    h: number,
+  ) {
+    const put = local(m, s, o);
+    // Repeated fabric bays with a raised mast and a scalloped front edge.
+    const bays = Math.max(1, Math.round(l / 18));
+    // Warm the fabric as the lamps come up, keeping the folds visible.
+    const fabric = ["#786b59", "#897965"].map(
+      (ink) =>
+        "#" +
+        new T.Color(paint.pearl)
+          .lerp(new T.Color(ink), light.lamps)
+          .getHexString(),
+    );
+    const f = gate(m);
+    const along = new T.Vector3(-f.nz, 0, f.nx);
+    const point = (x: number, z: number, height: number) =>
+      roadside(m, s, o + x, height).addScaledVector(along, z);
+    for (let i = 0; i < bays; i++) {
+      const a = l * (i / bays - 0.5);
+      const b = l * ((i + 1) / bays - 0.5);
+      const mid = (a + b) / 2;
+      const peak = point(depth * 0.64, mid, h + 5);
+      const rim = [
+        point(-3, a, h),
+        point(-5, mid, h + 1.5),
+        point(-3, b, h),
+        point(depth, b, h),
+        point(depth, a, h),
+      ];
+      put(depth * 0.64, h + 1, mid, 0.13, 13, 0.13, "pearl");
+      put(depth, h / 2, mid, 0.45, h, 0.45, "steel");
+      for (let k = 0; k < rim.length; k++)
+        face(
+          rim[k],
+          rim[(k + 1) % rim.length],
+          peak,
+          peak,
+          fabric[k % 2],
+          KIND.glow,
+        );
+      put(depth / 2, h - 0.25, mid, depth, 0.28, 0.3, "steel");
+      put(0, h - 0.5, mid, 0.6, 0.25, 5, "glow");
+    }
+  }
   for (const [m, s, o, l, depth, y, rise, roof] of detail.stands) {
     const put = local(m, s, o),
       step = depth / 16;
@@ -651,7 +702,9 @@ export function buildCircuit(
           );
     }
     put(-0.18, y - 0.08, 0, 0.28, 0.29, l, "steel");
-    if (roof) {
+    if (roof === 2) {
+      canopy(m, s, o, l, depth, y + rise + 4);
+    } else if (roof) {
       const h = y + rise + 6;
       for (let z = -l / 2 + 3; z < l / 2; z += 13) {
         put(depth - 0.9, h / 2, z, 0.49, h, 0.56, "steel");
@@ -663,6 +716,64 @@ export function buildCircuit(
   }
   for (const [m, s, o, l, w, h, kind] of detail.buildings) {
     const put = local(m, s, o);
+    if (kind === "tower" || kind === "dome") {
+      // Join rings in the static scenery batch. Keep the whole silhouette
+      // inside the same footprint the clearance check uses for a box.
+      const base = roadside(m, s, o + w / 2);
+      const f = gate(m);
+      const ring = (radius: number, y: number) =>
+        Array.from({ length: 32 }, (_, i) => {
+          const a = (i * Math.PI) / 16;
+          const x = (w / 2) * radius * Math.cos(a);
+          const z = (l / 2) * radius * Math.sin(a);
+          return new T.Vector3(
+            base.x + f.nx * x - f.nz * z,
+            base.y + y,
+            base.z + f.nz * x + f.nx * z,
+          );
+        });
+      let lower = ring(kind === "dome" ? 1 : 0.63, -5);
+      const band = (
+        radius: number,
+        y: number,
+        ink: string,
+        material?: Kind,
+      ) => {
+        const upper = ring(radius, y);
+        for (let i = 0; i < upper.length; i++) {
+          const j = (i + 1) % upper.length;
+          face(
+            lower[i],
+            lower[j],
+            upper[j],
+            upper[i],
+            ink,
+            material ? KIND[material] : undefined,
+          );
+        }
+        lower = upper;
+      };
+      if (kind === "dome") {
+        for (let i = 0; i <= 10; i++) {
+          const a = (i * Math.PI) / 20;
+          band(Math.cos(a), h * Math.sin(a), "pearl");
+        }
+      } else {
+        band(0.63, h * 0.18, "concrete");
+        for (let i = 1; i <= 7; i++) {
+          const r = 0.79 + i * 0.03;
+          const y = h * (0.18 + i * 0.11);
+          band(r - 0.06, y - 0.55, "glass");
+          band(r, y - 0.4, "steel");
+          band(r, y, "red", "glow");
+          band(r - 0.06, y + 0.16, "pearl");
+        }
+        band(0, h, "pearl");
+        put(w / 2, h + 3, 0, 0.16, 7, 0.16, "steel");
+        put(w / 2, h + 5.5, 1.8, 0.06, 2, 3.6, "red");
+      }
+      continue;
+    }
     const house = kind === "house";
     if (kind === "terrace") {
       for (let z = 1 - l / 2; z < l / 2; z += 5)
@@ -672,7 +783,9 @@ export function buildCircuit(
         put(w / 2, y, 0, w + 3, 0.36, l + 2, "pearl");
       continue;
     }
-    const paleBody = kind === "stadium" || kind === "hall";
+    if (kind === "pavilion") canopy(m, s, o, l, w, h + 1);
+    const paleBody =
+      kind === "stadium" || kind === "hall" || kind === "pavilion";
     put(
       w / 2,
       h / 2 - 3,
@@ -832,11 +945,12 @@ export function buildCircuit(
       canvas.width = mounted ? 192 : 512;
       canvas.height = mounted ? 480 : 320;
       const ctx = canvas.getContext("2d")!;
-      ctx.fillStyle = "#e6e5df";
+      const dark = detail.style?.darkBoards;
+      ctx.fillStyle = dark ? "#15171a" : "#e6e5df";
       ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.strokeStyle = ctx.fillStyle = "#15171a";
+      ctx.strokeStyle = ctx.fillStyle = dark ? "#e6e5df" : "#15171a";
       ctx.lineWidth = 12;
-      ctx.strokeRect(14, 14, canvas.width - 28, canvas.height - 28);
+      if (!dark) ctx.strokeRect(14, 14, canvas.width - 28, canvas.height - 28);
       ctx.font = '800 216px "Geist Variable", sans-serif';
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
