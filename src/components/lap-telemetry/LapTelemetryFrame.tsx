@@ -182,7 +182,8 @@ let pageOverflow = "";
 
 /**
  * Covers the app with the element at `ref`: the page behind stops scrolling
- * and goes inert, and focus moves in, then back to what opened it.
+ * and goes inert, and focus moves in, then back to what opened it, or to the
+ * page's tabs when that is gone (a link inside the tab the window replaced).
  */
 export function useLapFullScreen(
   full: boolean,
@@ -230,8 +231,12 @@ export function useLapFullScreen(
       if (--covers === 0) root.style.overflow = pageOverflow;
       observer.disconnect();
       for (const element of covered) element.removeAttribute("inert");
-      if (focus && opener instanceof HTMLElement)
-        opener.focus({ preventScroll: true });
+      if (!focus) return;
+      const back =
+        opener?.isConnected && opener !== document.body
+          ? opener
+          : document.querySelector('[role="tab"][aria-selected="true"]');
+      if (back instanceof HTMLElement) back.focus({ preventScroll: true });
     };
   }, [full, ref]);
 }

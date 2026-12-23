@@ -65,18 +65,22 @@ function useScrollMemory() {
   useLayoutEffect(() => {
     const remember = () => scrollPositions.set(location.key, window.scrollY);
     const saved = scrollPositions.get(location.key);
+    let frame = 0;
     if (loaded.current && navigationType === "POP" && saved != null) {
       // Two frames: the restored page may grow its log after the first paint.
-      requestAnimationFrame(() =>
-        requestAnimationFrame(() => window.scrollTo(0, saved)),
-      );
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => window.scrollTo(0, saved));
+      });
     } else {
       if (navigationType !== "REPLACE") window.scrollTo(0, 0);
       remember();
     }
     loaded.current = true;
     window.addEventListener("scroll", remember, { passive: true });
-    return () => window.removeEventListener("scroll", remember);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", remember);
+    };
   }, [location.key, navigationType]);
 }
 
