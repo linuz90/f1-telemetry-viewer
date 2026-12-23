@@ -35,6 +35,7 @@ import {
   type LapCandidate,
   type LapFamily,
 } from "../../analysis/lapTelemetrySelection";
+import { lapConditions } from "../../analysis/lapConditions";
 import { sessionRowLabel } from "../../analysis/sessionKind";
 import {
   getPreferredTrackTab,
@@ -199,8 +200,7 @@ function prepareCandidate(
       lapTimeMs: candidate.lapTimeMs,
       sectorEndsMs: recorded?.sectorEndsMs,
       compound: candidate.compound,
-      weather: manifest.weather,
-      timeOfDay: manifest.timeOfDay,
+      ...lapConditions(manifest, candidate.ref, trace.frame_id),
       ersMaxCapacityJ: manifest.ersMaxCapacityJ,
     },
     manifest.trackLengthM,

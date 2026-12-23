@@ -117,8 +117,15 @@ export interface LapRecordingManifest {
   sessionSlug?: string;
   playerIndex?: number;
   sectorStartsM?: [number, number];
+  /** The weather when the session was saved. */
   weather?: string;
-  /** The game's local time of day for the session, minutes since midnight. */
+  /**
+   * Each change of weather through the session, by the game's frame, as the
+   * laps' `frame_id` counts it. Pits n' Giggles records it since late December
+   * 2026; its own server doesn't send it.
+   */
+  weatherLog?: { frame: number; weather: string }[];
+  /** The game's local time of day at the save, minutes since midnight. */
   timeOfDay?: number;
   ersMaxCapacityJ?: number;
   /** Imported into this browser (a friend's file), not read from the telemetry folder. */

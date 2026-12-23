@@ -70,7 +70,7 @@ interface Props {
   layout: string;
   /** The cockpit is shown: the layout has one and the stage is not folded. */
   open: boolean;
-  /** Lap A's session: its local time of day (minutes) and weather light the scene. */
+  /** The game's clock (minutes) and weather for lap A, which light the scene. */
   timeOfDay?: number;
   weather?: string;
   /** Colours the sidewalls of its tyres. */
@@ -617,16 +617,17 @@ function Cockpit({
           </div>
           <div className="pointer-events-auto grid shrink-0 justify-items-end gap-2">
             <Tooltip
-              text={
+              text={`${
                 session.recorded
-                  ? "Lit for the session's time of day and weather"
-                  : "No time of day recorded: lit for the race's usual start"
-              }
+                  ? "Lit for the time this lap began, counted back from when the session was saved."
+                  : "No time of day recorded: lit for the race's usual start."
+              }${weather ? "" : " Its weather wasn't recorded, so the sky is drawn clear."}`}
             >
               <div className="rounded bg-zinc-950/70 px-2 py-1 text-2xs tabular-nums">
                 {clock(session.minutes)}
                 {session.recorded ? "" : " race time"}
-                {weather ? ` · ${weather}` : ""}
+                {" · "}
+                {weather ?? "weather not recorded"}
               </div>
             </Tooltip>
             {frame.marker && (

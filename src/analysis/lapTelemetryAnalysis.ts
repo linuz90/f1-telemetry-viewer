@@ -304,8 +304,9 @@ export interface LapContext {
   /** Official elapsed time at the ends of sectors 1 and 2, from the paired session JSON. */
   sectorEndsMs?: [number, number];
   compound?: string;
+  /** The lap's weather, or undefined where the recording can't tell. */
   weather?: string;
-  /** The session's local time of day, minutes since midnight. */
+  /** The game's clock when the lap began, minutes since midnight. */
   timeOfDay?: number;
   /** Battery store size from the paired session JSON, joules. */
   ersMaxCapacityJ?: number;

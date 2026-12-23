@@ -38,6 +38,7 @@ import {
   manifestCandidates,
   parseLapRefs,
 } from "../src/analysis/lapTelemetrySelection";
+import { lapConditions } from "../src/analysis/lapConditions";
 import { openDroppedFile } from "../src/context/lapImports";
 import { loadEmbeddedSessions } from "../src/context/zipLoader";
 import { toSlug } from "../src/utils/parseFilename";
@@ -725,6 +726,75 @@ test("the API lists, describes and serves recorded laps from a telemetry folder"
       missing,
     );
   }
+});
+
+test("each lap has the weather recorded while it was driven, and the clock when it began", async () => {
+  const count = fullLap.channels.lap_distance.length;
+  const lap = (lapNumber: number) => ({
+    lapNumber,
+    lapTimeMs: 90_000,
+    channels: {
+      ...fullLap.channels,
+      // Laps back to back, a frame a sample.
+      frame_id: Array.from(
+        { length: count },
+        (_, i) => 500 + (lapNumber - 1) * count + i,
+      ),
+    },
+  });
+  const recording = await openLapRecording(
+    await buildPngt({
+      sessionType: "Race",
+      drivers: [{ index: 21, name: "ME", laps: [lap(1), lap(2), lap(3)] }],
+      weather: {
+        // Rain starts early in lap 2, a storm long after the last lap.
+        frame_id: [400, 500, 500 + count, 510 + count, 520 + count, 9e6],
+        weather: [0, 0, 0, 3, 3, 6],
+      },
+    }),
+    {
+      fileName: "Race_Melbourne_2026_12_24_20_00_00.pngt",
+      pairing: { sessionSlug: "race", weather: "Clear", timeOfDay: 902 },
+    },
+  );
+  const at = async (lapNumber: number) => {
+    const ref = { driverIndex: 21, lapNumber };
+    const trace = await recording.readLap(21, lapNumber);
+    return lapConditions(recording.manifest, ref, trace?.frame_id);
+  };
+  assert.deepEqual(await at(1), { timeOfDay: 897.5, weather: "Clear" });
+  assert.deepEqual(await at(2), { timeOfDay: 899, weather: "Light Rain" });
+  assert.deepEqual(await at(3), { timeOfDay: 900.5, weather: "Light Rain" });
+});
+
+test("tyres for the other kind of road leave a lap's weather unknown", () => {
+  const conditions = (weather: string | undefined, tyreCompound: string) =>
+    lapConditions(
+      {
+        weather,
+        drivers: [
+          {
+            index: 0,
+            name: "ME",
+            laps: [
+              {
+                lapNumber: 1,
+                lapTime: 90_000,
+                tyreCompound,
+              } as LapRecordingManifest["drivers"][number]["laps"][number],
+            ],
+          },
+        ],
+      },
+      { driverIndex: 0, lapNumber: 1 },
+    ).weather;
+  // Shanghai, October 2026: six laps on Inters, saved once it had cleared.
+  assert.equal(conditions("Clear", "Inters"), undefined);
+  assert.equal(conditions("Light Rain", "Hard"), undefined);
+  assert.equal(conditions("Overcast", "Hard"), "Overcast");
+  assert.equal(conditions("Thunderstorm", "Wet"), "Thunderstorm");
+  assert.equal(conditions("Clear", "Unknown"), "Clear");
+  assert.equal(conditions(undefined, "Soft"), undefined);
 });
 
 test("judgeLapCoverage matches the shared completeness cases", async () => {

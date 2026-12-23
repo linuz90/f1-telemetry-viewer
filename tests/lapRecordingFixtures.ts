@@ -1,8 +1,11 @@
 import JSZip from "jszip";
 
-/** Build a 1-D little-endian float32 `.npy` the way numpy writes it. */
-export function encodeNpy(values: ArrayLike<number>): Uint8Array {
-  let header = `{'descr': '<f4', 'fortran_order': False, 'shape': (${values.length},), }`;
+/** Build a 1-D little-endian float32 or int32 `.npy` the way numpy writes it. */
+export function encodeNpy(
+  values: ArrayLike<number>,
+  type: "f4" | "i4" = "f4",
+): Uint8Array {
+  let header = `{'descr': '<${type}', 'fortran_order': False, 'shape': (${values.length},), }`;
   // numpy pads the header so the data starts on a 64-byte boundary.
   const unpadded = 10 + header.length + 1;
   header =
@@ -13,7 +16,8 @@ export function encodeNpy(values: ArrayLike<number>): Uint8Array {
   bytes.set(new TextEncoder().encode(header), 10);
   const view = new DataView(bytes.buffer, 10 + header.length);
   for (let i = 0; i < values.length; i += 1)
-    view.setFloat32(i * 4, values[i], true);
+    if (type === "f4") view.setFloat32(i * 4, values[i], true);
+    else view.setInt32(i * 4, Math.round(values[i]), true);
   return bytes;
 }
 
@@ -21,10 +25,13 @@ export type FixtureChannels = Record<string, ArrayLike<number>>;
 
 export async function encodeLapNpz(
   channels: FixtureChannels,
+  type?: "f4" | "i4",
 ): Promise<Uint8Array> {
   const zip = new JSZip();
   for (const [name, values] of Object.entries(channels)) {
-    zip.file(`${name}.npy`, encodeNpy(values), { compression: "DEFLATE" });
+    zip.file(`${name}.npy`, encodeNpy(values, type), {
+      compression: "DEFLATE",
+    });
   }
   return zip.generateAsync({ type: "uint8array" });
 }
@@ -64,6 +71,8 @@ export async function buildPngt(options: {
   timestamp?: string;
   /** The session JSON text and where the archive keeps it, deflated unless `stored`. */
   sessionData?: { path: string; text: string; stored?: boolean };
+  /** The game's weather codes by frame. Makes the file a version 3 one. */
+  weather?: { frame_id: number[]; weather: number[] };
   drivers: FixtureDriver[];
 }): Promise<Uint8Array> {
   const zip = new JSZip();
@@ -71,7 +80,7 @@ export async function buildPngt(options: {
     "header.json",
     JSON.stringify({
       format: "pngt",
-      version: 1,
+      version: options.weather ? 3 : 1,
       ...(options.sessionData && {
         contents: {
           lap_telemetry: {
@@ -95,6 +104,9 @@ export async function buildPngt(options: {
     "session.json",
     `{"session_uid": ${options.sessionUid ?? "6148745969696205249"}, "session_name": "Fixture", "session_type": ${JSON.stringify(options.sessionType ?? "Short Qualifying")}, "app_version": "5.0.0-beta.1", "game_year": 25, "formula": "F1 26", "game_version": "1.0", "timestamp": ${JSON.stringify(options.timestamp ?? "2026-10-05T20:49:14.000000+00:00")}, "track": {"id": 0, "name": ${JSON.stringify(options.track ?? "Melbourne")}}, "laps": {"count": 0, "session_best": null}}`,
   );
+  // Version 3 packs whole numbers and names how; these keep each value as it is.
+  const type = options.weather ? "i4" : "f4";
+  const plain = { encoding: { scale: 1, order: 0 } };
   // Every array a lap holds needs a manifest entry, apart from the two every lap has.
   const sensorKeys = new Set(
     options.drivers.flatMap((driver) =>
@@ -103,17 +115,39 @@ export async function buildPngt(options: {
   );
   sensorKeys.delete("lap_distance");
   sensorKeys.delete("lap_time_ms");
+  if (options.weather) sensorKeys.delete("frame_id");
   zip.file(
     "manifest.json",
     JSON.stringify({
       sensors: Object.fromEntries(
         [...sensorKeys].map((key) => [
           key,
-          { label: key, unit: "", type: "continuous" },
+          {
+            label: key,
+            unit: "",
+            type: "continuous",
+            ...(options.weather && plain),
+          },
         ]),
       ),
+      ...(options.weather && {
+        mandatory_channels: {
+          lap_distance: plain,
+          lap_time_ms: plain,
+          frame_id: plain,
+        },
+        environment_channels: { frame_id: plain },
+        environment_sensors: {
+          weather: { label: "Weather", unit: "", type: "discrete", ...plain },
+        },
+      }),
     }),
   );
+  if (options.weather)
+    zip.file(
+      "environment_telemetry.npz",
+      await encodeLapNpz(options.weather, type),
+    );
   zip.file(
     "drivers.json",
     JSON.stringify({
@@ -156,7 +190,7 @@ export async function buildPngt(options: {
       // The exporter stores each lap's .npz uncompressed in the outer zip.
       zip.file(
         `drivers/${folder}/lap_${String(lap.lapNumber).padStart(3, "0")}.npz`,
-        await encodeLapNpz(lap.channels),
+        await encodeLapNpz(lap.channels, type),
         { compression: "STORE" },
       );
     }

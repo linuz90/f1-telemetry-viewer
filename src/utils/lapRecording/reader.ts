@@ -574,6 +574,7 @@ export async function openLapRecording(
     playerIndex: pairing?.playerIndex,
     sectorStartsM: pairing?.sectorStartsM,
     weather: pairing?.weather,
+    weatherLog: readWeatherLog(file),
     timeOfDay: pairing?.timeOfDay,
     ersMaxCapacityJ: pairing?.ersMaxCapacityJ,
     position:
@@ -587,6 +588,36 @@ export async function openLapRecording(
     readLap: async (driverIndex, lapNumber) =>
       readFileLap(file, driverIndex, lapNumber, LAP_CHANNELS),
   };
+}
+
+/** The game's weather codes, named as its session JSON names them. */
+const WEATHER_NAMES = [
+  "Clear",
+  "Light Cloud",
+  "Overcast",
+  "Light Rain",
+  "Heavy Rain",
+  "Storm",
+  "Thunderstorm",
+];
+
+/** The recorded weather, one entry per change, or undefined without any. */
+function readWeatherLog(file: PngtFile): LapRecordingManifest["weatherLog"] {
+  try {
+    const codes = file.environmentTelemetry.getSensor("weather");
+    const frames = file.environmentTelemetry.getSensor("frame_id");
+    if (!codes || !frames) return undefined;
+    const log: NonNullable<LapRecordingManifest["weatherLog"]> = [];
+    codes.forEach((code, i) => {
+      const weather = WEATHER_NAMES[code];
+      if (weather && weather !== log.at(-1)?.weather)
+        log.push({ frame: frames[i], weather });
+    });
+    return log.length ? log : undefined;
+  } catch {
+    // Damaged weather leaves the laps readable, under the save's own.
+    return undefined;
+  }
 }
 
 /**

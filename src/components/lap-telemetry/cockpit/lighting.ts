@@ -9,6 +9,7 @@ const WEATHER: Record<string, [cloud: number, wet: number]> = {
   "Light Rain": [0.9, 0.6],
   "Heavy Rain": [1, 1],
   Storm: [1, 1],
+  Thunderstorm: [1, 1],
 };
 
 export interface Lighting {
