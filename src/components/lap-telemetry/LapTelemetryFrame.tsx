@@ -1,188 +1,155 @@
-import { Maximize2, Minimize2 } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import {
   createContext,
-  useCallback,
   useContext,
   type RefObject,
   useEffect,
   useRef,
   useState,
   useSyncExternalStore,
-  type CSSProperties,
   type ReactNode,
 } from "react";
-import { flushSync } from "react-dom";
-import { LAP_TELEMETRY_ANCHOR } from "../../analysis/lapTelemetrySelection";
+import {
+  useLocation,
+  useNavigate,
+  useNavigationType,
+  useSearchParams,
+} from "react-router-dom";
+import {
+  LAP_FOCUS_QUERY_PARAM,
+  LAPS_QUERY_PARAM,
+} from "../../analysis/lapTelemetrySelection";
+import { SESSION_TAB_QUERY_PARAM } from "../../constants/routes";
 import { cn } from "../../utils/cn";
+import { getTrackDisplayName } from "../../utils/tracks";
+import { TrackFlag } from "../TrackFlag";
 import { buttonVariants } from "../ui/Button";
-import { scrollBelowPageTabsClass } from "../ui/pageTabs";
-import { Panel } from "../ui/Panel";
-
-/** Past this a line of traces is too long to read across. */
-const FULL_BLEED_MAX_PX = 2560;
+import { ScrollArea } from "../ui/ScrollArea";
 
 /**
- * What the frame hands the laps' own top row once they are shown: the
- * source picker on its left, the frame's actions and full screen on its
- * right, so the workspace opens on one row instead of a title over it.
+ * History state for a link or tab that opens Lap telemetry over its own page:
+ * Exit then goes back to that page as it was. Without it (a shared link, a
+ * link from another page), Exit opens the page's first tab.
  */
-interface LapFrameChrome {
-  leading?: ReactNode;
-  controls: ReactNode;
+export const LAP_TELEMETRY_ENTRY = { lapTelemetryOverPage: true };
+
+function useExit(exitTo?: string) {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  return () => {
+    if (location.state?.lapTelemetryOverPage) return navigate(-1);
+    if (exitTo) return navigate(exitTo);
+    const next = new URLSearchParams(params);
+    for (const key of [
+      SESSION_TAB_QUERY_PARAM,
+      LAPS_QUERY_PARAM,
+      LAP_FOCUS_QUERY_PARAM,
+    ])
+      next.delete(key);
+    setParams(next, { replace: true });
+  };
 }
-const LapFrameChromeContext = createContext<LapFrameChrome | null>(null);
-export const useLapFrameChrome = () => useContext(LapFrameChromeContext);
+
+/** Where the laps put their verdict in the header, once they are compared. */
+const LapHeaderSlotContext = createContext<HTMLElement | null>(null);
+export const useLapHeaderSlot = () => useContext(LapHeaderSlotContext);
 
 /**
- * The Lap telemetry workspace. It has no title, since the tab names it. On
- * the page it runs past the page column out to the app's gutters, since
- * traces read better long. Full screen, it covers the app, page header and
- * tabs included, and scrolls on its own. Both are the same elements
- * restyled, so the laps' zoom and picked tip survive the switch. The app is
- * measured by its root, not the window: Pits n' Giggles pins its own sidebar
- * beside it.
+ * Lap telemetry's own window. It covers the app, top bar, page header and
+ * tabs included, and works like an app of its own: a header with the way
+ * out, the laps and the gap between them, over one scrolling workspace. The
+ * page stays mounted behind it. The header holds still from `lg` up; on
+ * smaller screens only the row with Exit does, since the lap chips would take
+ * half a phone. It starts at the app root's left edge, not the window's: Pits
+ * n' Giggles pins its own sidebar beside it.
  */
 export function LapTelemetryFrame({
+  track,
+  detail,
+  exitTo,
   leading,
   summary,
   action,
-  canExpand = false,
   children,
 }: {
+  /** Exporter track name, for the title and flag. */
+  track: string;
+  /** What the laps belong to, under the track's name. */
+  detail?: string;
+  /** Where Exit goes when no page is behind, as with a track's laps alone. */
+  exitTo?: string;
   /** Picks where the laps come from, such as qualifying or race. */
   leading?: ReactNode;
-  /** The lap chips, beside the source picker until the laps draw them. */
+  /** The lap chips. */
   summary?: ReactNode;
   action?: ReactNode;
-  /**
-   * Laps are shown: offer full screen, and let their top row carry the
-   * frame's controls (`useLapFrameChrome`).
-   */
-  canExpand?: boolean;
   children: ReactNode;
 }) {
-  const [full, setFull] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  /**
-   * How far the card's own scroll fell short of the page's on the way in:
-   * it cannot scroll above the card's top or past its end.
-   */
-  const entryShift = useRef(0);
-  const appWidth = useSyncExternalStore(
-    subscribeToResize,
-    () => appRoot().clientWidth,
-    () => 0,
-  );
-  const appLeft = useSyncExternalStore(
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  const left = useSyncExternalStore(
     subscribeToResize,
     () => appRoot().getBoundingClientRect().left,
     () => 0,
   );
-
-  // What is in view stays where it is: the card's own scroll takes over
-  // from the page's, and hands it back on the way out, so leaving without
-  // scrolling puts the page back exactly. Full screen opens like a modal, a
-  // quick fade up from just under full size; it closes at once, so the page
-  // is never seen at its old scroll.
-  const switchTo = (next: boolean) => {
-    const frame = ref.current;
-    if (!frame) return;
-    const offset = next
-      ? -frame.getBoundingClientRect().top
-      : frame.scrollTop - entryShift.current;
-    flushSync(() => setFull(next));
-    if (!next) {
-      window.scrollTo({
-        top: window.scrollY + frame.getBoundingClientRect().top + offset,
-        behavior: "instant",
-      });
-      return;
-    }
-    frame.scrollTop = offset;
-    entryShift.current = frame.scrollTop - offset;
-    if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      frame.animate(
-        [
-          { opacity: 0, transform: "scale(0.98)" },
-          { opacity: 1, transform: "none" },
-        ],
-        { duration: 180, easing: "cubic-bezier(0.23, 1, 0.32, 1)" },
-      );
-    }
-  };
-
-  const exit = useCallback(() => switchTo(false), []);
-  useLapFullScreen(full, ref, exit);
-
-  // On the page, equal negative margins centre the card on the app, since
-  // the page column is centred; the root's client width leaves out a classic
-  // scrollbar, where 100vw would count it.
-  const gutter = appWidth >= 640 ? 24 : 16;
-  const width = Math.min(appWidth - 2 * gutter, FULL_BLEED_MAX_PX);
-  // Full screen drops the margin the page's `space-y` gives the card, which
-  // would leave a strip of page under it.
-  const style: CSSProperties = full
-    ? ({
-        "--lap-sticky-top": "0px",
-        margin: 0,
-        left: appLeft,
-      } as CSSProperties)
-    : appWidth > 0
-      ? { width, marginInline: `calc((100% - ${width}px) / 2)` }
-      : {};
-
-  const hosted = canExpand || full;
-  const controls = (
-    <span className="ml-auto flex shrink-0 items-center gap-2">
-      {action}
-      <button
-        type="button"
-        onClick={() => switchTo(!full)}
-        title={full ? "Exit full screen (Esc)" : "Full screen"}
-        aria-label={full ? "Exit full screen" : "Full screen"}
-        className={buttonVariants({ variant: "ghost", size: "icon" })}
-      >
-        {full ? (
-          <Minimize2 className="size-4" />
-        ) : (
-          <Maximize2 className="size-4" />
-        )}
-      </button>
-    </span>
-  );
+  const exit = useExit(exitTo);
+  // Opened from the page, it fades up from just under full size like a
+  // modal. A reload or a change of laps inside it shows it in place.
+  const opening = useNavigationType() === "PUSH";
+  useLapFullScreen(true, ref);
 
   return (
     <div
       ref={ref}
+      role="region"
+      aria-label="Lap telemetry"
       className={cn(
-        full && "fixed inset-0 z-50 overflow-y-auto overscroll-contain",
+        "fixed inset-0 z-50 overflow-y-auto overscroll-contain bg-tone-900 lg:flex lg:flex-col lg:overflow-hidden",
+        opening &&
+          "motion-safe:transition-[opacity,scale] motion-safe:duration-200 motion-safe:ease-out motion-safe:starting:scale-98 motion-safe:starting:opacity-0",
       )}
-      style={style}
+      style={{ left }}
     >
-      <Panel
-        id={LAP_TELEMETRY_ANCHOR}
-        className={cn(
-          "space-y-4",
-          full ? "min-h-full rounded-none ring-0" : scrollBelowPageTabsClass,
-        )}
-      >
-        {hosted ? (
-          <LapFrameChromeContext.Provider value={{ leading, controls }}>
-            {children}
-          </LapFrameChromeContext.Provider>
-        ) : (
-          <>
-            {(leading || summary || action) && (
-              <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
-                {leading}
-                {summary}
-                {action && <span className="ml-auto">{action}</span>}
-              </div>
+      <header className="max-lg:contents lg:flex lg:shrink-0 lg:items-center lg:gap-4 lg:border-b lg:border-tone-800 lg:bg-canvas lg:px-4 lg:py-2">
+        <div className="flex shrink-0 items-center gap-3 max-lg:sticky max-lg:top-0 max-lg:z-30 max-lg:border-b max-lg:border-tone-800 max-lg:bg-canvas max-lg:px-4 max-lg:py-2">
+          <button
+            type="button"
+            onClick={exit}
+            title="Exit Lap telemetry"
+            className={cn(
+              buttonVariants({ variant: "secondary", size: "sm" }),
+              "h-9 pl-2.5",
             )}
-            {children}
-          </>
-        )}
-      </Panel>
+          >
+            <ArrowLeft className="size-3.5" />
+            Exit
+          </button>
+          <div className="min-w-0">
+            <h1 className="flex items-center gap-2 text-sm font-semibold whitespace-nowrap text-tone-50">
+              <TrackFlag track={track} />
+              {getTrackDisplayName(track)}
+            </h1>
+            <p className="text-2xs whitespace-nowrap text-tone-500">
+              {detail ?? "Lap telemetry"}
+            </p>
+          </div>
+        </div>
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-3 max-lg:px-4 max-lg:pt-4">
+          {leading}
+          {summary}
+          <div ref={setSlot} className="min-w-0 flex-1 empty:hidden" />
+          {action && <div className="ml-auto shrink-0">{action}</div>}
+        </div>
+      </header>
+      <ScrollArea
+        tone="subtle"
+        className="space-y-4 px-4 pt-4 pb-6 max-lg:overflow-visible lg:min-h-0 lg:flex-1 lg:overscroll-contain lg:pt-0 lg:[container-type:size]"
+      >
+        <LapHeaderSlotContext.Provider value={slot}>
+          {children}
+        </LapHeaderSlotContext.Provider>
+      </ScrollArea>
     </div>
   );
 }
@@ -202,10 +169,14 @@ function subscribeToResize(listener: () => void) {
   };
 }
 
+/**
+ * Covers the app with the element at `ref`: the page behind stops scrolling
+ * and goes inert. `exit` runs on Esc; without it, Esc does nothing here.
+ */
 export function useLapFullScreen(
   full: boolean,
   ref: RefObject<HTMLElement | null>,
-  exit: () => void,
+  exit?: () => void,
 ) {
   useEffect(() => {
     if (!full) return;
@@ -217,7 +188,7 @@ export function useLapFullScreen(
     // menu closing or the traces' zoom resetting, so the check waits until
     // every listener has run.
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || !exit) return;
       setTimeout(() => {
         if (!event.defaultPrevented) exit();
       });

@@ -5,7 +5,6 @@ import { SESSION_TAB_QUERY_PARAM } from "../constants/routes";
 import { useTelemetry } from "../context/TelemetryContext";
 import {
   LAP_FOCUS_QUERY_PARAM,
-  LAP_TELEMETRY_ANCHOR,
   lapRefKey,
   LAPS_QUERY_PARAM,
   serializeLapRefs,
@@ -211,9 +210,9 @@ export function lapTelemetryHref(
   focusAtM?: number,
 ): string {
   if (focusAtM === undefined) {
-    return `?${SESSION_TAB_QUERY_PARAM}=lap-telemetry&${LAPS_QUERY_PARAM}=${refs.map(lapRefKey).join(",")}#${LAP_TELEMETRY_ANCHOR}`;
+    return `?${SESSION_TAB_QUERY_PARAM}=lap-telemetry&${LAPS_QUERY_PARAM}=${refs.map(lapRefKey).join(",")}`;
   }
-  return `?${SESSION_TAB_QUERY_PARAM}=lap-telemetry&${LAPS_QUERY_PARAM}=${serializeLapRefs(refs)}&${LAP_FOCUS_QUERY_PARAM}=${Math.round(focusAtM)}#${LAP_TELEMETRY_ANCHOR}`;
+  return `?${SESSION_TAB_QUERY_PARAM}=lap-telemetry&${LAPS_QUERY_PARAM}=${serializeLapRefs(refs)}&${LAP_FOCUS_QUERY_PARAM}=${Math.round(focusAtM)}`;
 }
 
 /**

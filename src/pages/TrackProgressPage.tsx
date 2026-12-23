@@ -14,6 +14,7 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import {
   Link,
+  useLocation,
   useNavigate,
   useParams,
   useSearchParams,
@@ -41,7 +42,11 @@ import {
 import { Panel, panelGridClass } from "../components/ui/Panel";
 import { LoadingRegion, Skeleton } from "../components/ui/Skeleton";
 import { SessionLog } from "../components/sessions/SessionLog";
-import { LapTelemetrySection } from "../components/lap-telemetry/LapTelemetrySection";
+import { LAP_TELEMETRY_ENTRY } from "../components/lap-telemetry/LapTelemetryFrame";
+import {
+  LapTelemetryLoading,
+  LapTelemetrySection,
+} from "../components/lap-telemetry/LapTelemetrySection";
 import {
   LAPS_QUERY_PARAM,
   recordingFormulaKey,
@@ -147,6 +152,7 @@ import { formatLapDelta } from "../utils/stats/core";
 export function TrackProgressPage() {
   const { trackId } = useParams<{ trackId: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const { sessions } = useSessionList();
   const { recordings: lapRecordings } = useLapRecordingList();
@@ -362,7 +368,12 @@ export function TrackProgressPage() {
     (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime(),
   );
 
-  if (loading) return <TrackPageSkeleton />;
+  if (loading)
+    return pageTab === "lap-telemetry" ? (
+      <LapTelemetryLoading track={trackSourceName} />
+    ) : (
+      <TrackPageSkeleton />
+    );
 
   if (!data.length) {
     const isUploadWithNoData = mode === "upload" && sessions.length === 0;
@@ -458,6 +469,7 @@ export function TrackProgressPage() {
               formulaKey: activeFormulaKey,
               sessionKind: lapTab,
             }}
+            exitTo={tracksPath(activeFormulaKey)}
           />
         </div>
       );
@@ -591,12 +603,19 @@ export function TrackProgressPage() {
       : getPreferredTrackTab(lapKinds);
 
   const setTab = (tab: TrackPageTab) => {
-    setPageTab(tab);
     const nextParams = new URLSearchParams(searchParams);
     if (tab === "overview") nextParams.delete(TRACK_TAB_QUERY_PARAM);
     else nextParams.set(TRACK_TAB_QUERY_PARAM, tab);
     nextParams.delete(LAPS_QUERY_PARAM);
-    revealPageTabBar(tab);
+    // Lap telemetry opens over the page, so Back and its Exit close it. The
+    // tab follows the URL: switching first would shrink the page and lose
+    // the scroll they return to.
+    if (tab === "lap-telemetry") {
+      setSearchParams(nextParams, { state: LAP_TELEMETRY_ENTRY });
+      return;
+    }
+    setPageTab(tab);
+    revealPageTabBar();
     setSearchParams(nextParams, { replace: true });
   };
   const handleRaceLengthChange = (raceLaps: string) => {
@@ -1103,7 +1122,10 @@ export function TrackProgressPage() {
                     const nextParams = new URLSearchParams(searchParams);
                     nextParams.delete(LAPS_QUERY_PARAM);
                     nextParams.set(TRACK_TAB_QUERY_PARAM, "lap-telemetry");
-                    setSearchParams(nextParams, { replace: true });
+                    setSearchParams(nextParams, {
+                      replace: true,
+                      state: location.state,
+                    });
                   }}
                 />
               )

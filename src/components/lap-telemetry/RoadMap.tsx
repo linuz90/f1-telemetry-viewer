@@ -542,9 +542,6 @@ export function RoadMap({
             <Crosshair className="size-3.5" />
           </MapButton>
         </div>
-        <span className="pointer-events-none absolute top-2.5 left-3 font-mono text-2xs tabular-nums text-tone-500">
-          {pxPerM > 0 ? `${Math.round(box[2])} m across` : ""}
-        </span>
       </div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 pt-1 pb-2 text-2xs text-tone-400">
         {layer === "laps"
@@ -577,6 +574,9 @@ export function RoadMap({
             A plain line is a lap without deploy mode recorded
           </span>
         )}
+        <span className="ml-auto font-mono tabular-nums text-tone-500">
+          {pxPerM > 0 ? `${Math.round(box[2])} m across` : ""}
+        </span>
       </div>
     </div>
   );

@@ -22,6 +22,7 @@ import {
 import { driverLabel } from "../lap-telemetry/labels";
 import { InputBar, SteeringWheel } from "../lap-telemetry/LapReadout";
 import { PlaybackControls } from "../lap-telemetry/PlaybackControls";
+import { LAP_TELEMETRY_ENTRY } from "../lap-telemetry/LapTelemetryFrame";
 import { buttonVariants } from "../ui/Button";
 import { Panel } from "../ui/Panel";
 import { Skeleton } from "../ui/Skeleton";
@@ -160,6 +161,7 @@ export function IncidentReplay({
       {lapTelemetryHref && (
         <Link
           to={lapTelemetryHref}
+          state={LAP_TELEMETRY_ENTRY}
           className={cn(
             buttonVariants({ variant: "secondary", size: "sm" }),
             "mt-4",

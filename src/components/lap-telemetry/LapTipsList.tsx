@@ -76,37 +76,35 @@ export function LapGapHeadline({
   const same = comparability.filter((item) => item.tone === "same");
   return (
     <div className="min-w-0">
-      <p className="flex flex-wrap items-baseline gap-x-2.5">
+      <p className="flex items-baseline gap-x-2.5 max-lg:flex-wrap">
         <span
           className={cn(
-            "font-mono text-2xl font-semibold tabular-nums tracking-tight",
+            "shrink-0 font-mono text-xl leading-6 font-semibold tabular-nums tracking-tight",
             timeClass(totalS),
           )}
         >
           {signed(totalS, " s")}
         </span>
-        <span className="text-sm text-tone-400">
+        <span className="min-w-0 truncate text-sm text-tone-400">
           {totalS > 0 ? "behind" : totalS < 0 ? "ahead of" : "level with"}{" "}
           {comparisonName} at the line
         </span>
       </p>
       {comparability.length > 0 && (
         <p
-          className="mt-1 flex items-start gap-1.5 text-xs text-tone-500"
-          title={
-            differs.length > 0 && same.length > 0
-              ? same.map((item) => item.label).join(" · ")
-              : undefined
-          }
+          className="flex items-center gap-1.5 text-2xs text-tone-500"
+          title={[...differs, ...same].map((item) => item.label).join(" · ")}
         >
           {differs.length > 0 ? (
-            <CircleAlert className="mt-0.5 size-3 shrink-0 text-amber-300" />
+            <CircleAlert className="size-3 shrink-0 text-amber-300" />
           ) : (
-            <CircleCheck className="mt-0.5 size-3 shrink-0 text-tone-600" />
+            <CircleCheck className="size-3 shrink-0 text-tone-600" />
           )}
-          {(differs.length > 0 ? differs : same)
-            .map((item) => item.label)
-            .join(" · ")}
+          <span className="min-w-0 truncate">
+            {(differs.length > 0 ? differs : same)
+              .map((item) => item.label)
+              .join(" · ")}
+          </span>
         </p>
       )}
     </div>

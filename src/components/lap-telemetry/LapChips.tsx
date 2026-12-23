@@ -19,13 +19,13 @@ export function LapChips({
   onRemove: (slotIndex: number) => void;
 }) {
   return (
-    <div className="flex flex-wrap items-stretch gap-2">
+    <div className="flex min-w-0 flex-wrap items-stretch gap-2 lg:flex-nowrap">
       {slots.map((slot, index) => (
         <div
           key={slot.key}
           className={cn(
             insetTileClass,
-            "flex min-w-0 max-w-full items-stretch",
+            "flex min-w-0 max-w-full items-stretch lg:max-w-68 2xl:max-w-96",
           )}
         >
           <button

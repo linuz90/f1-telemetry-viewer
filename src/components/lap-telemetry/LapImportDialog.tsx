@@ -5,7 +5,6 @@ import { useNavigate } from "react-router-dom";
 import {
   familyOf,
   importedLapRefs,
-  LAP_TELEMETRY_ANCHOR,
   lapRefKey,
   LAPS_QUERY_PARAM,
 } from "../../analysis/lapTelemetrySelection";
@@ -101,7 +100,7 @@ function OwnerForm({ entry }: { entry: LapImport }) {
       ? `&${LAPS_QUERY_PARAM}=${refs.map(lapRefKey).join(",")}`
       : "";
     navigate(
-      `${trackPath(family.formulaKey, family.track, family.kind)}${laps}#${LAP_TELEMETRY_ANCHOR}`,
+      `${trackPath(family.formulaKey, family.track, family.kind)}${laps}`,
     );
   };
 

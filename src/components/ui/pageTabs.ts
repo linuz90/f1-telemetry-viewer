@@ -16,11 +16,10 @@ import { TRACK_KIND_META } from "../sessionTypeMeta";
 /**
  * Session and track pages switch tabs in place, under a tall hero. The tab
  * bar sticks under the top bar (`h-14`), so a long tab can switch without
- * scrolling back up. Its background runs out to the window's edges, since a
- * tab can be wider than the page column (Lap telemetry at full width).
+ * scrolling back up.
  */
 export const pageTabBarClass =
-  "sticky top-14 z-30 bg-canvas/90 pt-3 shadow-[0_0_0_100vmax_var(--color-canvas)] backdrop-blur-md [clip-path:inset(0_-100vmax)]";
+  "sticky top-14 z-30 bg-canvas/90 pt-3 backdrop-blur-md";
 
 /**
  * The row of tabs scrolls sideways on narrow screens. The tabs' underline
@@ -101,11 +100,10 @@ export const PAGE_TAB_PANEL_ID = "page-tab-panel";
  * over its content) scrolls back to where the bar stops sticking, and a
  * switch from where the bar is below the screen (a summary card above it)
  * brings it up under the top bar. A switch made with the bar in its own
- * place keeps the scroll, except into Lap telemetry, a workspace that takes
- * the whole screen: it always brings the bar up. Called before the switch
- * renders; the panel's min height keeps those positions reachable.
+ * place keeps the scroll. Called before the switch renders; the panel's min
+ * height keeps those positions reachable.
  */
-export function revealPageTabBar(tab?: PageTabKey) {
+export function revealPageTabBar() {
   const bar = document.getElementById(PAGE_TAB_BAR_ID);
   const panel = document.getElementById(PAGE_TAB_PANEL_ID);
   if (!bar || !panel) return;
@@ -115,7 +113,7 @@ export function revealPageTabBar(tab?: PageTabKey) {
   const scrolledIn = panel.getBoundingClientRect().top - panelStart;
   if (scrolledIn < -1) {
     window.scrollBy(0, scrolledIn);
-  } else if (tab === "lap-telemetry" || barBox.bottom > window.innerHeight) {
+  } else if (barBox.bottom > window.innerHeight) {
     window.scrollBy(0, barBox.top - parseFloat(getComputedStyle(bar).top));
   }
 }

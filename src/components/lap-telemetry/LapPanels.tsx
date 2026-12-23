@@ -1,22 +1,18 @@
 import { PanelLeft, PanelRight, type LucideIcon } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { cn } from "../../utils/cn";
-import { pageTabsBottom } from "../ui/pageTabs";
 import { ScrollArea } from "../ui/ScrollArea";
-import { useLapFrameChrome } from "./LapTelemetryFrame";
+import { useLapHeaderSlot } from "./LapTelemetryFrame";
 import { useLapPanels } from "./lapView";
 
 /** The narrowest the traces get beside the panels. */
 const TRACES_MIN_PX = 600;
 const PANEL_GAP_PX = 16;
-/**
- * Where the toolbar sticks: flush under the page's stuck tab bar, or at the
- * top of the window in full screen, where `LapTelemetryFrame` sets the
- * variable.
- */
-const TOOLBAR_TOP = `var(--lap-sticky-top, ${pageTabsBottom})`;
-const TOOLBAR_HEIGHT = "3rem";
-const PANEL_TOP = `calc(${TOOLBAR_TOP} + ${TOOLBAR_HEIGHT})`;
+/** The toolbar sticks to the top of `LapTelemetryFrame`'s scrolling area. */
+export const TOOLBAR_HEIGHT = "3rem";
+/** A side panel fills that area under the toolbar and scrolls on its own. */
+const PANEL_MAX_HEIGHT = `calc(100cqh - ${TOOLBAR_HEIGHT} - 1rem)`;
 
 /** A panel fades in as it opens, so the traces making room reads as its doing. */
 const panelClass =
@@ -36,17 +32,14 @@ function panelWidths(width: number) {
  */
 export function LapPanels({
   summary,
-  after,
   tips,
   tipCount,
   tools,
   traces,
   track,
 }: {
-  /** The lap chips and the gap at the line, above the toolbar. */
+  /** The gap at the line: in the header, or above the toolbar without one. */
   summary: ReactNode;
-  /** Under the summary row, such as suggestions for a lap B. */
-  after?: ReactNode;
   /** The tips and the battery ledger; null without a lap B, which drops the Tips panel. */
   tips: ReactNode | null;
   tipCount: number;
@@ -57,7 +50,7 @@ export function LapPanels({
   track: ReactNode;
 }) {
   const [ref, width] = useElementWidth<HTMLDivElement>();
-  const chrome = useLapFrameChrome();
+  const slot = useLapHeaderSlot();
   const [stored, setStored] = useLapPanels();
   const sizes = panelWidths(width);
   const side = width >= sizes.track + PANEL_GAP_PX + TRACES_MIN_PX;
@@ -87,23 +80,14 @@ export function LapPanels({
 
   return (
     <div ref={ref} className="space-y-4">
-      {(summary || chrome) && (
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
-          {chrome?.leading}
-          {summary}
-          {chrome?.controls}
-        </div>
-      )}
-      {after}
+      {slot ? createPortal(summary, slot) : summary}
       <div>
         <div
           className={cn(
             "flex items-center gap-x-4 gap-y-2",
-            side ? "sticky z-20 bg-tone-900" : "flex-wrap pb-3",
+            side ? "sticky top-0 z-20 bg-tone-900" : "flex-wrap pb-3",
           )}
-          style={
-            side ? { top: TOOLBAR_TOP, height: TOOLBAR_HEIGHT } : undefined
-          }
+          style={side ? { height: TOOLBAR_HEIGHT } : undefined}
         >
           {hasTips && (
             <div
@@ -147,16 +131,12 @@ export function LapPanels({
             <aside
               aria-label="Tips"
               className={cn(panelClass, side && "sticky self-start")}
-              style={side ? { top: PANEL_TOP } : undefined}
+              style={side ? { top: TOOLBAR_HEIGHT } : undefined}
             >
               <ScrollArea
                 tone="subtle"
                 className="space-y-6 pr-2"
-                style={
-                  side
-                    ? { maxHeight: `calc(100dvh - ${PANEL_TOP} - 1rem)` }
-                    : undefined
-                }
+                style={side ? { maxHeight: PANEL_MAX_HEIGHT } : undefined}
               >
                 {tips}
               </ScrollArea>
@@ -168,14 +148,16 @@ export function LapPanels({
           {trackOpen && (
             <aside
               aria-label="Track"
-              className={cn(
-                panelClass,
-                "space-y-2",
-                side && "sticky self-start",
-              )}
-              style={side ? { top: PANEL_TOP } : undefined}
+              className={cn(panelClass, side && "sticky self-start")}
+              style={side ? { top: TOOLBAR_HEIGHT } : undefined}
             >
-              {track}
+              <ScrollArea
+                tone="subtle"
+                className="space-y-2"
+                style={side ? { maxHeight: PANEL_MAX_HEIGHT } : undefined}
+              >
+                {track}
+              </ScrollArea>
             </aside>
           )}
         </div>

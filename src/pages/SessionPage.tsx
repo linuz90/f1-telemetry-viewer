@@ -1,10 +1,12 @@
-import { Link, Navigate, useParams } from "react-router-dom";
+import { Link, Navigate, useParams, useSearchParams } from "react-router-dom";
 import { Upload, ArrowLeft } from "lucide-react";
 import { useSession } from "../hooks/useSession";
 import { useTelemetry } from "../context/TelemetryContext";
 import { sessionKind } from "../analysis/sessionKind";
 import { dashboardPath, sessionPath } from "../utils/routes";
 import { getFormulaComparisonKey } from "../utils/sessionTypes";
+import { SESSION_TAB_QUERY_PARAM } from "../constants/routes";
+import { LapTelemetryLoading } from "../components/lap-telemetry/LapTelemetrySection";
 import { ActionEmptyState } from "../components/ActionEmptyState";
 import { DemoPreviewState } from "../components/DemoPreviewState";
 import { RaceView } from "./session/RaceView";
@@ -26,9 +28,18 @@ export function SessionPage() {
   const { session, loading, error } = useSession(slug);
   const { mode, sessions, setShowUploadModal, activeFormulaKey } =
     useTelemetry();
+  const [searchParams] = useSearchParams();
   const backToDashboardPath = dashboardPath(activeFormulaKey);
 
-  if (loading) return <SessionPageSkeleton />;
+  if (loading) {
+    const track = sessions.find((s) => s.slug === slug)?.track;
+    return searchParams.get(SESSION_TAB_QUERY_PARAM) === "lap-telemetry" &&
+      track ? (
+      <LapTelemetryLoading track={track} />
+    ) : (
+      <SessionPageSkeleton />
+    );
+  }
 
   if (error || !session) {
     const isUploadWithNoData = mode === "upload" && sessions.length === 0;

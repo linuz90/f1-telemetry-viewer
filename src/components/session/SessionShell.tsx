@@ -49,6 +49,7 @@ import {
 } from "../ui/pageTabs";
 import { PageTab } from "../ui/PageTab";
 import { SessionKindIcon } from "../SessionKindIcon";
+import { LAP_TELEMETRY_ENTRY } from "../lap-telemetry/LapTelemetryFrame";
 import {
   formatDayLabel,
   sessionClock,
@@ -92,7 +93,12 @@ export function useSessionTab<K extends PageTabKey>(
     if (tab === tabs[0].key && !hasLapRefs)
       next.delete(SESSION_TAB_QUERY_PARAM);
     else next.set(SESSION_TAB_QUERY_PARAM, tab);
-    revealPageTabBar(tab);
+    // Lap telemetry opens over the page, so Back and its Exit close it.
+    if (tab === "lap-telemetry") {
+      setParams(next, { state: LAP_TELEMETRY_ENTRY });
+      return;
+    }
+    revealPageTabBar();
     setParams(next, { replace: true });
   };
   return [active, setTab];
@@ -215,7 +221,10 @@ export function SessionShell<K extends PageTabKey>({
   const newer = index > 0 ? list[index - 1] : undefined;
   const older = index >= 0 ? list[index + 1] : undefined;
 
+  // Lap telemetry covers this page, so J and K must not switch it underneath.
+  const covered = activeTab === "lap-telemetry";
   useEffect(() => {
+    if (covered) return;
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
       if (
@@ -232,7 +241,7 @@ export function SessionShell<K extends PageTabKey>({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [navigate, newer, older]);
+  }, [covered, navigate, newer, older]);
 
   const daySessions = scoped.filter(
     (s) => sessionDayKey(s) === dayKey && getTrackId(s.track) === trackId,

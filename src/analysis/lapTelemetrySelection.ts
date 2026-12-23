@@ -28,8 +28,6 @@ export const LAPS_QUERY_PARAM = "laps";
  * just A but want a default B, so a bare single ref cannot mean "no B".
  */
 const SOLO_MARKER = "solo";
-/** Element id the section mounts on, so entry-point links can scroll to it. */
-export const LAP_TELEMETRY_ANCHOR = "lap-telemetry";
 /**
  * Lap distance in metres the linked laps open on, such as where a
  * race-control incident happened. It belongs to the laps `?laps=` names, so

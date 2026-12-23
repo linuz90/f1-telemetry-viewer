@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, CircleOff, ExternalLink } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import {
   Link,
   useLocation,
@@ -19,7 +19,6 @@ import {
   isInFamily,
   isSoloSelection,
   LAP_FOCUS_QUERY_PARAM,
-  LAP_TELEMETRY_ANCHOR,
   lapAnalyzerUrl,
   lapIdentity,
   lapRefKey,
@@ -35,6 +34,7 @@ import {
   type LapCandidate,
   type LapFamily,
 } from "../../analysis/lapTelemetrySelection";
+import { sessionRowLabel } from "../../analysis/sessionKind";
 import type { TrackSessionKind } from "../../analysis/trackAnalysis";
 import { LAP_SLOT_COLORS } from "../../constants/colors";
 import {
@@ -49,6 +49,7 @@ import type {
   LapRecordingManifest,
   LapTrace,
 } from "../../utils/lapRecording/types";
+import { sessionSaveSlugs } from "../../utils/deduplicateSessions";
 import { msToLapTime } from "../../utils/format";
 import { trackPath } from "../../utils/routes";
 import { getTrackDisplayName } from "../../utils/tracks";
@@ -93,20 +94,38 @@ const KIND_NOUNS: Record<TrackSessionKind, string> = {
 /** A glyph and one line: why there is nothing to compare here. */
 function EmptyNote({ children }: { children: ReactNode }) {
   return (
-    <div className="flex items-start gap-3">
-      <CircleOff className="mt-0.5 size-4 shrink-0 text-tone-600" />
-      <p className="text-sm text-tone-400">{children}</p>
+    <div className="mx-auto flex min-h-[50dvh] max-w-md flex-col items-center justify-center gap-3 text-center">
+      <CircleOff className="size-6 shrink-0 text-tone-600" />
+      <p className="text-sm text-pretty text-tone-400">{children}</p>
     </div>
   );
 }
 
-/** Stand-ins for the span picker and traces of `LapComparisonView`. */
-function TraceSkeletons() {
+/** Stand-ins for the toolbar, tips, traces and map of `LapPanels`. */
+function WorkspaceSkeleton({ label }: { label: string }) {
   return (
-    <>
-      <Skeleton className="h-8 w-44" />
-      <Skeleton className="h-96 rounded-xl" />
-    </>
+    <LoadingRegion label={label}>
+      <div className="flex h-12 items-center">
+        <Skeleton className="h-7 w-44" />
+      </div>
+      <div className="grid gap-4 lg:grid-cols-[352px_minmax(0,1fr)_352px]">
+        <Skeleton className="h-80 rounded-xl max-lg:hidden" />
+        <Skeleton className="h-[60dvh] rounded-xl" />
+        <Skeleton className="h-80 rounded-xl max-lg:hidden" />
+      </div>
+    </LoadingRegion>
+  );
+}
+
+/**
+ * Lap telemetry's window while its page still loads, so a reload or a shared
+ * link opens straight into it instead of flashing the page first.
+ */
+export function LapTelemetryLoading({ track }: { track: string }) {
+  return (
+    <LapTelemetryFrame track={track}>
+      <WorkspaceSkeleton label="Loading recorded laps" />
+    </LapTelemetryFrame>
   );
 }
 
@@ -151,16 +170,19 @@ function prepareCandidate(
 /**
  * Lap Telemetry: distance-aligned traces of one or two recorded laps, the
  * time gap, and tips explaining where lap A lost or gained time against B.
- * Mounted on session pages and on each Track Progress tab; only the default
- * laps and the candidate pool differ.
+ * It opens over session and track pages as its own window
+ * (`LapTelemetryFrame`); only the default laps and the candidate pool differ.
  */
 export function LapTelemetrySection({
   scope,
   source,
+  exitTo,
 }: {
   scope: LapTelemetryScope;
-  /** Picks where the laps come from, on the workspace's top row. */
+  /** Picks where the laps come from, in the window's header. */
   source?: ReactNode;
+  /** Where Exit goes when the page behind has nothing else to show. */
+  exitTo?: string;
 }) {
   const {
     recordings,
@@ -463,23 +485,6 @@ export function LapTelemetrySection({
     return others;
   }, [client, mode, preparedLaps, familyRecordings, selected, sectorStarts]);
 
-  // Scroll once per navigation, after the section has laps to show: on a
-  // reload or shared link the list loads after the first render.
-  const scrolledFor = useRef<string | null>(null);
-  const hasLaps = !!preparedLaps;
-  useEffect(() => {
-    if (
-      location.hash === `#${LAP_TELEMETRY_ANCHOR}` &&
-      hasLaps &&
-      scrolledFor.current !== location.key
-    ) {
-      scrolledFor.current = location.key;
-      document
-        .getElementById(LAP_TELEMETRY_ANCHOR)
-        ?.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
-  }, [hasLaps, location.key, location.hash]);
-
   const presetPool = useMemo(
     () => mergeCandidates(familyPool, sessionPool),
     [familyPool, sessionPool],
@@ -539,8 +544,8 @@ export function LapTelemetrySection({
 
   const writeSelection = (next: readonly LapCandidate[]) => {
     // Built by hand so refs stay readable (`slug~21~1,slug~21~1`):
-    // URLSearchParams would percent-encode every `~` and `,`. Dropping the
-    // hash keeps an entry-point link from scrolling again on every change.
+    // URLSearchParams would percent-encode every `~` and `,`. The state keeps
+    // Exit's way back to the page (`LAP_TELEMETRY_ENTRY`).
     const params = new URLSearchParams(location.search);
     params.delete(LAPS_QUERY_PARAM);
     params.delete(LAP_FOCUS_QUERY_PARAM);
@@ -550,27 +555,38 @@ export function LapTelemetrySection({
       {
         pathname: location.pathname,
         search: `?${rest ? `${rest}&` : ""}${laps}`,
-        hash: "",
       },
-      { replace: true, preventScrollReset: true },
+      { replace: true, state: location.state },
     );
   };
 
-  // The section always fills its own tab, so every state below says what is
-  // happening rather than leaving the tab blank.
+  const summary = ownSlug
+    ? sessions.find(
+        (s) => s.slug === ownSlug || sessionSaveSlugs(s).includes(ownSlug),
+      )
+    : undefined;
+  const frame = {
+    track:
+      scope.kind === "track"
+        ? scope.track
+        : (summary?.track ?? family?.track ?? ""),
+    detail: summary ? `Lap telemetry · ${sessionRowLabel(summary)}` : undefined,
+    exitTo,
+    leading: source,
+  };
+
+  // The window covers its page, so every state below says what is happening
+  // rather than leaving it blank.
   if (recordingsLoading) {
     return (
-      <LapTelemetryFrame leading={source}>
-        <LoadingRegion label="Loading recorded laps" className="space-y-4">
-          <Skeleton className="h-11.5 w-64 rounded-xl" />
-          <TraceSkeletons />
-        </LoadingRegion>
+      <LapTelemetryFrame {...frame}>
+        <WorkspaceSkeleton label="Loading recorded laps" />
       </LapTelemetryFrame>
     );
   }
   if (scope.kind === "session" && !sessionRecording) {
     return (
-      <LapTelemetryFrame leading={source}>
+      <LapTelemetryFrame {...frame}>
         <EmptyNote>
           {recordingsFailed
             ? "Could not load the lap recordings."
@@ -588,7 +604,7 @@ export function LapTelemetrySection({
     urlRefs.length === 0
   ) {
     return (
-      <LapTelemetryFrame leading={source}>
+      <LapTelemetryFrame {...frame}>
         <EmptyNote>
           {recordingsFailed
             ? "Could not load the lap recordings."
@@ -619,7 +635,7 @@ export function LapTelemetrySection({
         recording.id !== sessionRecording.id && recording.completeLapCount > 0,
     );
     return (
-      <LapTelemetryFrame leading={source}>
+      <LapTelemetryFrame {...frame}>
         <EmptyNote>
           This session was recorded, but no lap start to finish
           {partial ? (
@@ -703,7 +719,7 @@ export function LapTelemetrySection({
     <LapChips
       slots={slots}
       fastestKey={slots.length > 1 ? fastestKey : undefined}
-      // Alone, lap A gets the suggestions row below instead of a bare add.
+      // Alone, lap A gets the suggestions beside it instead of a bare add.
       canAdd={canAdd && slots.length > 1}
       onOpenPicker={setPickerSlot}
       // Removing A promotes B; the lone lap is written as solo so the
@@ -713,9 +729,6 @@ export function LapTelemetrySection({
       }
     />
   );
-  // Once laps are shown the comparison view draws the chips, beside the gap
-  // at the line; until then the frame's top row does.
-  const chipsInView = !!preparedLaps;
   const suggestions = (
     <>
       {slots.length === 1 && canAdd && (
@@ -736,9 +749,13 @@ export function LapTelemetrySection({
 
   return (
     <LapTelemetryFrame
-      leading={source}
-      summary={!chipsInView && chips}
-      canExpand={!!preparedLaps}
+      {...frame}
+      summary={
+        <>
+          {chips}
+          {suggestions}
+        </>
+      }
       action={
         analyzerUrl && (
           <a
@@ -753,11 +770,10 @@ export function LapTelemetrySection({
         )
       }
     >
-      {!chipsInView && suggestions}
       {traceFailed && (
-        <p className="text-sm text-tone-500">
+        <EmptyNote>
           Could not load the recorded traces for these laps.
-        </p>
+        </EmptyNote>
       )}
       {nothingSelected && (
         <EmptyNote>
@@ -766,11 +782,7 @@ export function LapTelemetrySection({
             : "No complete lap to show here yet."}
         </EmptyNote>
       )}
-      {loading && (
-        <LoadingRegion label="Loading lap traces" className="space-y-4">
-          <TraceSkeletons />
-        </LoadingRegion>
-      )}
+      {loading && <WorkspaceSkeleton label="Loading lap traces" />}
 
       {preparedLaps && (
         <LapComparisonView
@@ -783,8 +795,6 @@ export function LapTelemetrySection({
           hideGap={lappedIncident}
           sectorStarts={sectorStarts}
           track={family?.track}
-          chips={chips}
-          after={suggestions}
         />
       )}
 

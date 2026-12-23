@@ -1,5 +1,5 @@
 import { CircleHelp, PanelTop, X } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   coachStops,
   tipDistance,
@@ -84,8 +84,6 @@ export function LapComparisonView({
   loadedLaps,
   sectorStarts,
   track,
-  chips,
-  after,
   incidentAtM,
   hideGap = false,
 }: {
@@ -95,10 +93,6 @@ export function LapComparisonView({
   sectorStarts?: [number, number];
   /** Exporter track name, for the outline map. */
   track?: string;
-  /** The section's lap chips, set here beside the gap at the line. */
-  chips?: ReactNode;
-  /** Under the chips: suggestions for a lap B while there is none. */
-  after?: ReactNode;
   /** Lap distance of a linked race-control incident, opened zoomed on. */
   incidentAtM?: number;
   /**
@@ -141,7 +135,7 @@ export function LapComparisonView({
   useEffect(() => {
     if (!zoom) return;
     // Skips Esc already claimed by an open menu or dialog, and claims it so
-    // full screen stays on (`LapTelemetryFrame`).
+    // Drive stays on (`useLapFullScreen`).
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       event.preventDefault();
@@ -703,19 +697,15 @@ export function LapComparisonView({
   return (
     <LapPanels
       summary={
-        (chips || (comparison && comparisonSlot && !hideGap)) && (
-          <>
-            {chips && <div className="min-w-0 max-w-full">{chips}</div>}
-            {comparison && comparisonSlot && !hideGap && (
-              <LapGapHeadline
-                comparison={comparison}
-                comparisonName={comparisonName}
-              />
-            )}
-          </>
+        comparison &&
+        comparisonSlot &&
+        !hideGap && (
+          <LapGapHeadline
+            comparison={comparison}
+            comparisonName={comparisonName}
+          />
         )
       }
-      after={after}
       tips={tips || null}
       tipCount={comparison?.tips.length ?? 0}
       tools={tools}
