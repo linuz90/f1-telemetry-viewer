@@ -1538,6 +1538,33 @@ test("a replay moves steadily through samples that mix two game frames", () => {
   }
 });
 
+test("a replay never steps back at the finish, whatever the last samples hold", () => {
+  const finish = (
+    key: string,
+    speed: (d: number) => number,
+    lastPosition: number,
+  ) =>
+    lap(key, {}, { lapTimeMs: (TRACK_LENGTH / 60) * 1000 }, (channels) => {
+      // A sample a metre, up to 2 m before the line.
+      const d = Array.from({ length: TRACK_LENGTH - 2 }, (_, i) => i + 1);
+      channels.lap_distance = d;
+      const at = (value: (m: number) => number) =>
+        d.map((m) => (m > lastPosition ? NaN : value(m)));
+      channels.speed = d.map(speed);
+      channels.lap_time_ms = d.map((m) => (m / 60) * 1000);
+      channels["motion.position.x"] = at((m) => m);
+      channels["motion.position.z"] = at(() => 10);
+    });
+  for (const { clock, position } of [
+    finish("lost", () => 216, TRACK_LENGTH - 13),
+    finish("slow", (m) => (m > TRACK_LENGTH - 16 ? 72 : 216), TRACK_LENGTH),
+  ])
+    for (let i = 1; i < clock.length; i += 1) {
+      assert.ok(clock[i] >= clock[i - 1], `clock at sample ${i}`);
+      assert.ok(position!.x[i] >= position!.x[i - 1], `car at sample ${i}`);
+    }
+});
+
 test("height survives preparation and resampling independently of heading", () => {
   const a = lap("a", {}, {}, (channels) => {
     channels["motion.position.x"] = channels.lap_distance.map((d) => d);

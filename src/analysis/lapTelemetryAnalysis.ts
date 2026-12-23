@@ -634,9 +634,10 @@ function replayClock(
     t,
   );
   const clock = travel.map((value, i) => value + drift[i]);
+  const end = t[t.length - 1];
   for (let i = 1; i < clock.length; i += 1)
-    clock[i] = Math.max(clock[i], clock[i - 1]);
-  clock[clock.length - 1] = t[t.length - 1];
+    clock[i] = Math.min(end, Math.max(clock[i], clock[i - 1]));
+  clock[clock.length - 1] = end;
   return clock;
 }
 
@@ -658,8 +659,11 @@ function alongPath(
     path.map((value, i) => value - d[i]),
     t,
   );
-  return (values) =>
-    ahead.map((value, i) => valueAt(path, values, d[i] + value));
+  const along = ahead.map((value, i) => d[i] + value);
+  // Averaging past lost positions could otherwise back the car up.
+  for (let i = 1; i < along.length; i += 1)
+    along[i] = Math.max(along[i], along[i - 1]);
+  return (values) => along.map((value) => valueAt(path, values, value));
 }
 
 /** Share of a lap's samples a channel needs a value on to count as recorded. Judgement. */
