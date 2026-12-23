@@ -249,6 +249,8 @@ export function addWheel(car: T.Group, brand: string) {
     ).rotation.z = s * 0.45;
   }
   const updateGloves = addGloves(car, rim, brand);
+  // In place from the start: the car's shading is baked before any frame.
+  updateGloves(0);
   const updateDisplay = addDisplay(panel);
   return (frame: CoachFrame) => {
     rim.rotation.z = -frame.car.steer * Math.PI;

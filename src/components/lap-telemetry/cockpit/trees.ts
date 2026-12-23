@@ -1,4 +1,5 @@
 import * as T from "three";
+import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
 import type { Lighting } from "./lighting";
 import { NOISE } from "./world";
 
@@ -244,19 +245,40 @@ function photograph(renderer: T.WebGLRenderer, wood: Wood, random: Random) {
   const mesh = new T.Mesh(draw.geometry(), material);
   const camera = new T.OrthographicCamera(0, shapes.length, 1, 0, -1, 1);
   const previous = renderer.getRenderTarget();
+  // Smooth edges need a multisampled film of over 100 MB, so both shots share
+  // one, and only plain prints of them stay in memory.
+  const film = new T.WebGLRenderTarget(TILE * shapes.length, TILE, {
+    samples: 4,
+  });
+  const print = new FullScreenQuad(
+    new T.ShaderMaterial({
+      uniforms: { film: { value: film.texture } },
+      vertexShader:
+        "varying vec2 vUv; void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}",
+      fragmentShader:
+        "uniform sampler2D film; varying vec2 vUv; void main(){gl_FragColor=texture2D(film,vUv);}",
+      depthTest: false,
+      depthWrite: false,
+    }),
+  );
   const shots = [false, true].map((normals) => {
     const target = new T.WebGLRenderTarget(TILE * shapes.length, TILE, {
-      samples: 4,
+      depthBuffer: false,
       generateMipmaps: true,
       minFilter: T.LinearMipmapLinearFilter,
       anisotropy: 4,
     });
     material.uniforms.normals.value = normals;
-    renderer.setRenderTarget(target);
+    renderer.setRenderTarget(film);
     renderer.render(mesh, camera);
+    renderer.setRenderTarget(target);
+    print.render(renderer);
     return target;
   });
   renderer.setRenderTarget(previous);
+  film.dispose();
+  (print.material as T.Material).dispose();
+  print.dispose();
   mesh.geometry.dispose();
   material.uniforms.map.value.dispose();
   material.dispose();
@@ -368,7 +390,7 @@ export function forest(
  vec2 fine=vUv*vec2(${shapes.length}.,1.);
  // Close by, the photograph is magnified: noise gives the leaves their edges back.
  float close=1.-smoothstep(14.,60.,away);
- float grain=noise2d(fine*330.);
+ float grain=close>0.?noise2d(fine*330.):.5;
  float cover=t.a+(grain-.5)*.5*close;
  cover=clamp((cover-.42)/max(fwidth(cover),.02)+.5,0.,1.);
  if(cover<.03) discard;

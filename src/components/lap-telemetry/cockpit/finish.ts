@@ -147,7 +147,7 @@ export function surroundings(
  // The haze over a circuit takes most of the blue out of what paint shows.
  c=mix(vec3(dot(c,vec3(.3,.55,.15))),c,.55);
  c=mix(road,c,smoothstep(-.05,-.01,n.y));
- float row=smoothstep(.93,.98,sin(around*13.))*smoothstep(.025,.0,abs(n.y-.42));
+ float row=smoothstep(.93,.98,sin(around*13.))*(1.-smoothstep(0.,.025,abs(n.y-.42)));
  c+=vec3(1.,.94,.82)*row*lamps*14.;
  gl_FragColor=vec4(c,1.);
  }`,
@@ -248,14 +248,18 @@ export function fitOut(
             `#include <roughnessmap_fragment>
  #ifdef FINISH
  roughnessFactor=vFinish.x;
+ // Derivatives are only defined outside the branch.
+ vec3 face=abs(cross(dFdx(vCar),dFdy(vCar)));
+ vec3 grain=fwidth(vCar);
  if(vFinish.y>.02){
  // A 2×2 twill of 4 mm tows, on whichever plane the surface faces.
- vec3 face=abs(cross(dFdx(vCar),dFdy(vCar)));
- vec2 tow=(face.y>face.x&&face.y>face.z?vCar.xz:face.x>face.z?vCar.zy:vCar.xy)/.0042;
+ bool top=face.y>face.x&&face.y>face.z, side=face.x>face.z;
+ vec2 tow=(top?vCar.xz:side?vCar.zy:vCar.xy)/.0042;
+ vec2 step_=(top?grain.xz:side?grain.zy:grain.xy)/.0042;
  vec2 cell=floor(tow);
  float over=step(2.,mod(cell.x+cell.y,4.));
  vec2 bow=abs(fract(tow)-.5);
- float clear=vFinish.y*(1.-smoothstep(.22,.7,length(fwidth(tow))));
+ float clear=vFinish.y*(1.-smoothstep(.22,.7,length(step_)));
  diffuseColor.rgb*=1.+clear*(over*.5-.2-.3*(over>.5?bow.y:bow.x));
  roughnessFactor+=clear*(.5-over)*.03;
  }

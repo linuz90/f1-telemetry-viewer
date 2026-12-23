@@ -6,6 +6,8 @@ const VERTEX =
   "varying vec2 vUv; void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}";
 /** Blurs at half the time between frames, as a 180° film shutter does. */
 const SHUTTER = 0.5;
+/** Further than this between frames, in metres, is a jump and not driving. */
+const CUT_M = 12;
 
 function pass(fragmentShader: string, uniforms: Record<string, T.IUniform>) {
   return new T.ShaderMaterial({
@@ -121,6 +123,8 @@ export function addLens(renderer: T.WebGLRenderer, light: Lighting) {
     quad.render(renderer);
   }
   const before = new T.Matrix4();
+  const eye = new T.Vector3(),
+    lastEye = new T.Vector3();
   let moved = false;
   return {
     resize(width: number, height: number) {
@@ -160,7 +164,10 @@ export function addLens(renderer: T.WebGLRenderer, light: Lighting) {
       }
 
       const { was, shutter } = film.uniforms;
-      shutter.value = moving && moved ? SHUTTER : 0;
+      eye.setFromMatrixPosition(camera.matrixWorld);
+      const drove = eye.distanceTo(lastEye) < CUT_M;
+      lastEye.copy(eye);
+      shutter.value = moving && moved && drove ? SHUTTER : 0;
       was.value
         .copy(before)
         .multiply(camera.matrixWorld)

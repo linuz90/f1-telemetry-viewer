@@ -43,8 +43,8 @@ export type Kind = keyof typeof KIND;
 
 /**
  * The scenery's one material: vertex paint under the session's sun, with
- * grass, gravel, crowds and leaves drawn from world position, so no circuit
- * needs textures. Each pattern settles to its average with distance.
+ * grass, gravel, crowds, worn paint and glass drawn from world position, so no
+ * circuit needs textures. Each pattern settles to its average with distance.
  */
 export function worldMaterial(light: Lighting, shade: CarShade) {
   const mat = new T.MeshLambertMaterial({
@@ -78,6 +78,8 @@ export function worldMaterial(light: Lighting, shade: CarShade) {
  vec2 ground=vWorld.xz;
  float away=length(vWorld-cameraPosition);
  float close=1.-smoothstep(18.,90.,away);
+ // Derivatives are only defined outside the branches that use them.
+ vec3 facet=normalize(cross(dFdx(vWorld),dFdy(vWorld)));
  if(vKind>.5&&vKind<1.5){
  float patches=noise2d(ground*.055)*.55+noise2d(ground*.31)*.45;
  // Tufts at three sizes, the finest only where a pixel can show them.
@@ -92,7 +94,6 @@ export function worldMaterial(light: Lighting, shade: CarShade) {
  diffuseColor.rgb*=.9+.2*noise2d(ground*.35)+(stones-.5)*.85*close;
  }else if(vKind>2.5&&vKind<3.5){
  // People half a metre apart: a head over shoulders, many in dark clothes.
- vec3 facet=normalize(cross(dFdx(vWorld),dFdy(vWorld)));
  float seat=vColor.r/.52, row=floor(vColor.g*9.+.31);
  float who=hash2(vec2(floor(seat),row)), shade=hash2(vec2(floor(seat)+31.,row));
  vec2 body=vec2((fract(seat)-.5-(who-.5)*.3)*.52,(vKind-2.6)-.5-.24*shade);
@@ -105,7 +106,7 @@ export function worldMaterial(light: Lighting, shade: CarShade) {
  diffuseColor.rgb=abs(facet.y)>.5?blur*.8:mix(person,blur,smoothstep(70.,220.,away));
  }else if(vKind>3.5&&vKind<4.5){
  // Paint on the ground: scuffed, dusty, and worn through in places.
- float worn=noise2d(ground*.8)*.45+noise2d(ground*3.7)*.35+noise2d(ground*15.)*.2;
+ float worn=noise2d(ground*.8)*.45+noise2d(ground*3.7)*.35+(close>0.?mix(.5,noise2d(ground*15.),close):.5)*.2;
  float dust=dot(diffuseColor.rgb,vec3(.3,.5,.2));
  diffuseColor.rgb=mix(diffuseColor.rgb,vec3(dust*.6+.07),.1+.2*worn);
  diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.15,.147,.14),smoothstep(.62,.86,worn)*.5);
@@ -116,7 +117,6 @@ export function worldMaterial(light: Lighting, shade: CarShade) {
         .replace(
           "#include <opaque_fragment>",
           `if(vKind>5.5){
- vec3 facet=normalize(cross(dFdx(vWorld),dFdy(vWorld)));
  vec3 look=normalize(vWorld-cameraPosition), off=reflect(look,facet);
  float glance=pow(1.-abs(dot(look,facet)),4.);
  outgoingLight=mix(outgoingLight,mix(skyline,overhead,smoothstep(0.,.35,off.y))*.8,.16+.6*glance);

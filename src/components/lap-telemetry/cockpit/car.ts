@@ -38,8 +38,7 @@ export function makeCar(ghost: boolean, accent: string, band = "#929298") {
     ice = "#e4e4e7",
     rubber = "#191b20";
   const materials = new Map<string, T.MeshPhongMaterial>();
-  const body = bodyMaterial();
-  const tread = treadMaterial();
+  const solid = ghost ? null : { body: bodyMaterial(), tread: treadMaterial() };
   const finishes: Record<string, Finish> = {
     [carbon]: [0.42, 1],
     [graphite]: [0.36, 0.8],
@@ -53,10 +52,10 @@ export function makeCar(ghost: boolean, accent: string, band = "#929298") {
     z = 0,
     parent = root,
   ) {
-    if (!ghost) {
+    if (solid) {
       if (ink !== rubber && !g.attributes.finish)
         painted(g, finishes[ink] ?? [0.5, 0], ink);
-      const mesh = new T.Mesh(g, ink === rubber ? tread : body);
+      const mesh = new T.Mesh(g, ink === rubber ? solid.tread : solid.body);
       mesh.position.set(x, y, z);
       parent.add(mesh);
       return mesh;
@@ -73,19 +72,21 @@ export function makeCar(ghost: boolean, accent: string, band = "#929298") {
         transparent: true,
         emissive: color.clone().multiplyScalar(0.38),
         // The ghost keeps pace with you, so the lens must not smear it as it
-        // does the road: it takes away the alpha that marks what moves.
+        // does the road: it clears the alpha that marks what moves.
         blending: T.CustomBlending,
         blendSrc: T.SrcAlphaFactor,
         blendDst: T.OneMinusSrcAlphaFactor,
         blendSrcAlpha: T.ZeroFactor,
-        blendDstAlpha: T.OneMinusSrcAlphaFactor,
+        blendDstAlpha: T.ZeroFactor,
       });
       // Running level, parts of the ghost cross your eyes: those dissolve,
       // so the rest can stay in view without blocking the road.
       mat.onBeforeCompile = (shader) => {
         shader.fragmentShader = shader.fragmentShader.replace(
           "#include <opaque_fragment>",
-          "diffuseColor.a *= smoothstep(0.8, 3.0, vViewPosition.z);\n#include <opaque_fragment>",
+          `diffuseColor.a *= smoothstep(0.8, 3.0, vViewPosition.z);
+ if (diffuseColor.a < 0.01) discard;
+ #include <opaque_fragment>`,
         );
       };
       materials.set(ink, mat);
