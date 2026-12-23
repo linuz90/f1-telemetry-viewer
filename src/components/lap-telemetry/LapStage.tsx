@@ -10,7 +10,6 @@ import {
   Keyboard,
 } from "lucide-react";
 import {
-  useCallback,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -117,11 +116,11 @@ export function LapStage(props: Props) {
   } = props;
   const ref = useRef<HTMLDivElement>(null);
   const [drive, setDrive] = useState(false);
+  const tabbed = useRef(false);
   const [lead, setLead] = useState(0);
   const [showLines, setShowLines] = useState(true);
-  const close = useCallback(() => setDrive(false), []);
   const driving = drive && open;
-  useLapFullScreen(driving, ref, close);
+  useLapFullScreen(driving, ref);
   const traced = lines.flatMap((line, i) => (line.recorded ? [i] : []));
   const [from, to] = loop ?? range;
   const d = useHoverDistance(store) ?? from;
@@ -177,13 +176,22 @@ export function LapStage(props: Props) {
         ))
     )
       return;
+    if (event.key === "Tab") tabbed.current = true;
+    // Space presses the button Tab reached; after a click it still plays.
+    if (
+      event.key === " " &&
+      tabbed.current &&
+      target instanceof HTMLElement &&
+      target.closest("button,a")
+    )
+      return;
     const column = driving ? ref.current : ref.current?.parentElement;
     const bounds = column?.getBoundingClientRect();
     if (!bounds || bounds.bottom < 0 || bounds.top > innerHeight) return;
     switch (event.key.toLowerCase()) {
       case "escape":
         if (!driving) return;
-        close();
+        setDrive(false);
         break;
       case " ":
         if (!event.repeat) playback.toggle();
@@ -223,8 +231,15 @@ export function LapStage(props: Props) {
     event.preventDefault();
   });
   useEffect(() => {
+    const clicked = () => {
+      tabbed.current = false;
+    };
     document.addEventListener("keydown", key);
-    return () => document.removeEventListener("keydown", key);
+    document.addEventListener("pointerdown", clicked);
+    return () => {
+      document.removeEventListener("keydown", key);
+      document.removeEventListener("pointerdown", clicked);
+    };
   }, []);
 
   const shortcuts = [
@@ -244,7 +259,7 @@ export function LapStage(props: Props) {
         "@container",
         // Drive keeps the instruments dark, the transport included.
         driving
-          ? "lap-coach fixed inset-0 z-50 m-0! flex flex-col bg-zinc-950 text-white"
+          ? "lap-coach fixed inset-0 left-(--lap-window-left) z-50 m-0! flex flex-col bg-zinc-950 text-white"
           : "shrink-0 space-y-1.5",
       )}
       role="region"

@@ -137,8 +137,8 @@ export function LapComparisonView({
 
   useEffect(() => {
     if (!zoom) return;
-    // Skips Esc already claimed by an open menu or dialog, and claims it so
-    // Drive stays on (`useLapFullScreen`).
+    // Skips Esc already claimed by an open menu or dialog, or by Drive, which
+    // it leaves first.
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       event.preventDefault();

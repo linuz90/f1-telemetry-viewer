@@ -2,6 +2,7 @@ import { ArrowLeft } from "lucide-react";
 import {
   createContext,
   useContext,
+  type CSSProperties,
   type RefObject,
   useEffect,
   useRef,
@@ -19,7 +20,10 @@ import {
   LAP_FOCUS_QUERY_PARAM,
   LAPS_QUERY_PARAM,
 } from "../../analysis/lapTelemetrySelection";
-import { SESSION_TAB_QUERY_PARAM } from "../../constants/routes";
+import {
+  LAP_KIND_QUERY_PARAM,
+  SESSION_TAB_QUERY_PARAM,
+} from "../../constants/routes";
 import { cn } from "../../utils/cn";
 import { getTrackDisplayName } from "../../utils/tracks";
 import { TrackFlag } from "../TrackFlag";
@@ -43,6 +47,7 @@ function useExit(exitTo?: string) {
     const next = new URLSearchParams(params);
     for (const key of [
       SESSION_TAB_QUERY_PARAM,
+      LAP_KIND_QUERY_PARAM,
       LAPS_QUERY_PARAM,
       LAP_FOCUS_QUERY_PARAM,
     ])
@@ -59,10 +64,10 @@ export const useLapHeaderSlot = () => useContext(LapHeaderSlotContext);
  * Lap telemetry's own window. It covers the app, top bar, page header and
  * tabs included, and works like an app of its own: a header with the way
  * out, the laps and the gap between them, over the workspace, which
- * `LapPanels` fits to the window. The page stays mounted behind it. The header holds still from `lg` up; on
- * smaller screens only the row with Exit does, since the lap chips would take
- * half a phone. It starts at the app root's left edge, not the window's: Pits
- * n' Giggles pins its own sidebar beside it.
+ * `LapPanels` fits to the window. The page stays mounted behind it. The header
+ * holds still from `lg` up; on smaller screens only the row with Exit does,
+ * since the lap chips would take half a phone. It starts at the app root's
+ * left edge, not the window's: Pits n' Giggles pins its own sidebar beside it.
  */
 export function LapTelemetryFrame({
   track,
@@ -104,12 +109,14 @@ export function LapTelemetryFrame({
       ref={ref}
       role="region"
       aria-label="Lap telemetry"
+      tabIndex={-1}
       className={cn(
-        "fixed inset-0 z-50 overflow-y-auto overscroll-contain bg-tone-900 lg:flex lg:flex-col lg:overflow-hidden",
+        "fixed inset-0 z-50 m-0 overflow-y-auto overscroll-contain bg-tone-900 outline-none lg:flex lg:flex-col lg:overflow-hidden",
         opening &&
           "motion-safe:transition-[opacity,scale] motion-safe:duration-200 motion-safe:ease-out motion-safe:starting:scale-98 motion-safe:starting:opacity-0",
       )}
-      style={{ left }}
+      // Drive, inside, starts at the same edge.
+      style={{ left, "--lap-window-left": `${left}px` } as CSSProperties}
     >
       <header className="max-lg:contents lg:flex lg:shrink-0 lg:items-center lg:gap-4 lg:border-b lg:border-tone-800 lg:bg-canvas lg:px-4 lg:py-2">
         <div className="flex shrink-0 items-center gap-3 max-lg:sticky max-lg:top-0 max-lg:z-30 max-lg:border-b max-lg:border-tone-800 max-lg:bg-canvas max-lg:px-4 max-lg:py-2">
@@ -169,30 +176,28 @@ function subscribeToResize(listener: () => void) {
   };
 }
 
+/** Drive covers the window that covers the page, and they can close together. */
+let covers = 0;
+let pageOverflow = "";
+
 /**
  * Covers the app with the element at `ref`: the page behind stops scrolling
- * and goes inert. `exit` runs on Esc; without it, Esc does nothing here.
+ * and goes inert, and focus moves in, then back to what opened it.
  */
 export function useLapFullScreen(
   full: boolean,
   ref: RefObject<HTMLElement | null>,
-  exit?: () => void,
 ) {
   useEffect(() => {
     if (!full) return;
     // The page behind keeps its place instead of scrolling under the card.
     const root = document.documentElement;
-    const overflow = root.style.overflow;
-    root.style.overflow = "hidden";
-    // Esc leaves full screen only when nothing else claimed it, such as a
-    // menu closing or the traces' zoom resetting, so the check waits until
-    // every listener has run.
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || !exit) return;
-      setTimeout(() => {
-        if (!event.defaultPrevented) exit();
-      });
-    };
+    if (covers++ === 0) {
+      pageOverflow = root.style.overflow;
+      root.style.overflow = "hidden";
+    }
+    const opener = document.activeElement;
+    const focus = !ref.current?.contains(opener);
     // The page under the card is out of reach while it covers it, for Tab
     // and screen readers alike: every branch of the app beside the card's
     // own ancestors goes inert, including one the page mounts meanwhile,
@@ -220,12 +225,13 @@ export function useLapFullScreen(
       records.forEach((record) => cover(record.target as Element)),
     );
     for (const parent of parents) observer.observe(parent, { childList: true });
-    window.addEventListener("keydown", onKeyDown);
+    if (focus) ref.current?.focus({ preventScroll: true });
     return () => {
-      root.style.overflow = overflow;
-      window.removeEventListener("keydown", onKeyDown);
+      if (--covers === 0) root.style.overflow = pageOverflow;
       observer.disconnect();
       for (const element of covered) element.removeAttribute("inert");
+      if (focus && opener instanceof HTMLElement)
+        opener.focus({ preventScroll: true });
     };
-  }, [full, ref, exit]);
+  }, [full, ref]);
 }

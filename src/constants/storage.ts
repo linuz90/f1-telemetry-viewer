@@ -4,6 +4,9 @@ export const PLAYER_ONLY_CHANGED_EVENT = "player-only-changed";
 export const SESSION_FILTERS_STORAGE_KEY = "session-list-filters";
 export const SESSION_FILTERS_CHANGED_EVENT = "session-list-filters-changed";
 
+/** Window scroll by history entry, kept across a reload (session storage). */
+export const SCROLL_POSITIONS_STORAGE_KEY = "scroll-positions";
+
 export const CHANGELOG_SEEN_STORAGE_KEY = "changelog-last-seen";
 
 export const LAP_TRACE_PANES_STORAGE_KEY = "f1.lapTelemetry.panes";

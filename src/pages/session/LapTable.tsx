@@ -3,6 +3,7 @@ import type {
   DriverLapEvent,
 } from "../../analysis/lapChartModel";
 import { Link } from "react-router-dom";
+import { LAP_TELEMETRY_ENTRY } from "../../components/lap-telemetry/LapTelemetryFrame";
 import type { DriverData } from "../../types/telemetry";
 import type { StintCompareLaps } from "../../analysis/stintCompare";
 import {
@@ -284,6 +285,7 @@ export function LapTable({
                   {href && (
                     <Link
                       to={href}
+                      state={LAP_TELEMETRY_ENTRY}
                       className="ml-2 whitespace-nowrap text-active sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
                     >
                       Lap telemetry ↗

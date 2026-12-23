@@ -48,7 +48,9 @@ import {
   LapTelemetrySection,
 } from "../components/lap-telemetry/LapTelemetrySection";
 import {
+  familyOf,
   LAPS_QUERY_PARAM,
+  parseLapRefs,
   recordingFormulaKey,
 } from "../analysis/lapTelemetrySelection";
 import { TrackFlag } from "../components/TrackFlag";
@@ -133,6 +135,7 @@ import {
   tracksPath,
 } from "../utils/routes";
 import {
+  LAP_KIND_QUERY_PARAM,
   SESSION_TAB_QUERY_PARAM,
   TRACK_PAGE_TABS,
   TRACK_TAB_QUERY_PARAM,
@@ -155,7 +158,8 @@ export function TrackProgressPage() {
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const { sessions } = useSessionList();
-  const { recordings: lapRecordings } = useLapRecordingList();
+  const { recordings: lapRecordings, loading: recordingsLoading } =
+    useLapRecordingList();
   const {
     getSession,
     mode,
@@ -183,7 +187,14 @@ export function TrackProgressPage() {
   // The kind whose laps the Lap telemetry tab shows; spectator and
   // recorded-laps-only states reuse it for their single list.
   const [lapKindChoice, setLapKindChoice] = useState<TrackSessionKind | null>(
-    () => (isTrackSessionTab(requestedTab) ? requestedTab : null),
+    () =>
+      [requestedTab, searchParams.get(LAP_KIND_QUERY_PARAM)].find(
+        isTrackSessionTab,
+      ) ?? null,
+  );
+  // A lap link that names no kind opens on its first lap's own.
+  const [linkedLap] = useState(
+    () => parseLapRefs(searchParams.get(LAPS_QUERY_PARAM))[0]?.recordingSlug,
   );
   // Setups tab conditions; null until picked, then dry when there is one.
   const [setupConditions, setSetupConditions] =
@@ -368,7 +379,7 @@ export function TrackProgressPage() {
     (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime(),
   );
 
-  if (loading)
+  if (loading || (!data.length && recordingsLoading))
     return pageTab === "lap-telemetry" ? (
       <LapTelemetryLoading track={trackSourceName} />
     ) : (
@@ -597,9 +608,12 @@ export function TrackProgressPage() {
     recordedLapTabs.includes(kind),
   );
   const lapKinds = recordedKinds.length > 0 ? recordedKinds : availableKinds;
+  const linkedRecording = lapRecordings.find(({ id }) => id === linkedLap);
+  const wantedKind =
+    lapKindChoice ?? (linkedRecording && familyOf(linkedRecording).kind);
   const lapKind: TrackSessionKind =
-    isTrackSessionTab(lapKindChoice) && lapKinds.includes(lapKindChoice)
-      ? lapKindChoice
+    wantedKind && lapKinds.includes(wantedKind)
+      ? wantedKind
       : getPreferredTrackTab(lapKinds);
 
   const setTab = (tab: TrackPageTab) => {
@@ -607,6 +621,7 @@ export function TrackProgressPage() {
     if (tab === "overview") nextParams.delete(TRACK_TAB_QUERY_PARAM);
     else nextParams.set(TRACK_TAB_QUERY_PARAM, tab);
     nextParams.delete(LAPS_QUERY_PARAM);
+    nextParams.delete(LAP_KIND_QUERY_PARAM);
     // Lap telemetry opens over the page, so Back and its Exit close it. The
     // tab follows the URL: switching first would shrink the page and lose
     // the scroll they return to.
@@ -1122,6 +1137,7 @@ export function TrackProgressPage() {
                     const nextParams = new URLSearchParams(searchParams);
                     nextParams.delete(LAPS_QUERY_PARAM);
                     nextParams.set(TRACK_TAB_QUERY_PARAM, "lap-telemetry");
+                    nextParams.set(LAP_KIND_QUERY_PARAM, value);
                     setSearchParams(nextParams, {
                       replace: true,
                       state: location.state,

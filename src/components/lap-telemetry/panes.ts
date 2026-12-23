@@ -268,8 +268,7 @@ export function usePaneHeights() {
   const setPaneHeight = (id: PaneId, height: number | null) => {
     setHeights((current) => {
       const next = { ...current };
-      if (height === null || clampHeight(height) === PANE_DEFAULT_HEIGHT)
-        delete next[id];
+      if (height === null) delete next[id];
       else next[id] = clampHeight(height);
       return next;
     });
