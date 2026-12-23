@@ -89,6 +89,10 @@ export function buildCoachChecks(
 
 // The game reports the chassis reference point above the pavement.
 const CHASSIS_HEIGHT_M = 0.138;
+const CAR_LENGTH_M = 5.4;
+const CAR_WIDTH_M = 1.9;
+/** The ghost starts to fade this share of a car away from yours. */
+const FADE_OVERLAP = 0.4;
 
 export function buildLapCoach(
   series: LapSeriesSet,
@@ -158,9 +162,26 @@ export function buildLapCoach(
     const ghostD =
       duration > 0 ? valueAt(b.time, grid, (time + lead) % duration) : null;
     const other = ghostD === null ? null : pose(1, ghostD);
-    const behind = !!b && time + lead < valueAt(grid, b.time, d) - 0.005;
-    const separation = other ? Math.hypot(other.x - car.x, other.z - car.z) : 0;
-    const fade = clamp((separation - 4.5) / (13 - 4.5), 0, 1);
+    // The ghost's place in your car's frame. It fades only once most of the
+    // two cars overlaps, and goes only where they coincide.
+    const dx = other ? other.x - car.x : 0,
+      dz = other ? other.z - car.z : 0;
+    const cos = Math.cos(car.heading),
+      sin = Math.sin(car.heading);
+    const ahead = dx * cos + dz * sin,
+      aside = dz * cos - dx * sin;
+    const apart = clamp(
+      Math.max(Math.abs(ahead) / CAR_LENGTH_M, Math.abs(aside) / CAR_WIDTH_M) /
+        FADE_OVERLAP,
+      0,
+      1,
+    );
+    // Later than you and clear of your car; until then its nose is in view.
+    // Far off, only the clock tells: the track may double back past you.
+    const behind =
+      !!b &&
+      time + lead < valueAt(grid, b.time, d) - 0.005 &&
+      (ahead < -CAR_LENGTH_M / 2 || Math.hypot(dx, dz) > CAR_LENGTH_M);
     const i = lowerBound(grid, d);
     const pedals = (lap: typeof a) => ({
       throttle: valueAt(grid, lap.channels.throttle, d) / 100,
@@ -171,7 +192,7 @@ export function buildLapCoach(
       ghost: other && {
         ...other,
         behind,
-        opacity: fade * fade * (3 - 2 * fade),
+        opacity: apart * apart * (3 - 2 * apart),
       },
       time,
       rpm: valueAt(grid, a.channels.rpm, d),

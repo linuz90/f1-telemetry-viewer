@@ -1499,6 +1499,14 @@ test("Lap Coach follows each clock through the finish and keeps the HUD at equal
         roadSection(cockpit.edges, (40 * 4323) / 4000).z,
     ) < 0.001,
   );
+  // At 80 m/s: the ghost goes only where the cars coincide, is solid from
+  // about two metres, and counts as behind once its nose is out of view.
+  const ghostAt = (metres: number) => coach.sample(800, metres / 80).ghost!;
+  assert.equal(ghostAt(0).opacity, 0);
+  assert.ok(ghostAt(1).opacity > 0.4 && ghostAt(1).opacity < 1);
+  assert.equal(ghostAt(3).opacity, 1);
+  assert.equal(ghostAt(-2).behind, false);
+  assert.equal(ghostAt(-4).behind, true);
 });
 
 test("height survives preparation and resampling independently of heading", () => {

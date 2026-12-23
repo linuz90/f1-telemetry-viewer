@@ -37,6 +37,15 @@ export function makeCar(ghost: boolean, accent: string) {
         transparent: ghost,
         emissive: ghost ? color.clone().multiplyScalar(0.38) : 0,
       });
+      if (ghost)
+        // Running level, parts of the ghost cross your eyes: those dissolve,
+        // so the rest can stay in view without blocking the road.
+        mat.onBeforeCompile = (shader) => {
+          shader.fragmentShader = shader.fragmentShader.replace(
+            "#include <opaque_fragment>",
+            "diffuseColor.a *= smoothstep(0.8, 3.0, vViewPosition.z);\n#include <opaque_fragment>",
+          );
+        };
       if (!ghost && ink === rubber) {
         // Circumferential wear bands stay legible on a spinning slick.
         const data = new Uint8Array(256 * 4);

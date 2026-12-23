@@ -87,7 +87,11 @@ export function createRenderer(
       if (!other) return null;
       if (other.behind) return { x: 0.94, y: 0.66, arrow: "↓", opacity: 1 };
       if (other.opacity === 0) return null;
-      tag.set(other.x, other.y + 1.4, other.z).project(camera);
+      // Over the ghost's wing at a distance, down at eye level alongside,
+      // where the same height would put the label up in the sky.
+      const near = Math.hypot(other.x - frame.car.x, other.z - frame.car.z);
+      const height = T.MathUtils.mapLinear(Math.min(near, 8), 0, 8, 1.1, 1.4);
+      tag.set(other.x, other.y + height, other.z).project(camera);
       const offscreen = tag.z > 1 || Math.abs(tag.x) > 0.91;
       const right = tag.z > 1 ? tag.x < 0 : tag.x > 0;
       return {

@@ -117,7 +117,7 @@ export function LapStage(props: Props) {
   } = props;
   const ref = useRef<HTMLDivElement>(null);
   const [drive, setDrive] = useState(false);
-  const [lead, setLead] = useState(1);
+  const [lead, setLead] = useState(0);
   const [showLines, setShowLines] = useState(true);
   const close = useCallback(() => setDrive(false), []);
   const driving = drive && open;
@@ -331,7 +331,8 @@ export function LapStage(props: Props) {
               >
                 <span className="size-1.5 rounded-full bg-chart-compare" />
                 <span>
-                  <span className={wideLabel}>Ghost </span>+{lead} s
+                  <span className={wideLabel}>Ghost </span>
+                  {lead ? `+${lead}` : 0} s
                 </span>
               </button>
             )}
