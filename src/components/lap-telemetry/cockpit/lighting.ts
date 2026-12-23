@@ -29,6 +29,7 @@ export interface Lighting {
   fogDensity: number;
   hemi: [sky: T.Color, ground: T.Color, intensity: number];
   bloom: [strength: number, threshold: number];
+  exposure: number;
 }
 
 const color = (hex: string) => new T.Color(hex);
@@ -120,12 +121,17 @@ export function lightingFor(
     hemi: [
       mix(
         mix(color("#cfd6ee"), color("#a9b8ea"), 1 - night),
-        mix(color("#c3d8f8"), color("#e8ecf0"), cloud),
+        mix(color("#d3def0"), color("#e8ecf0"), cloud),
         day,
       ),
-      mix(color("#4b4a50"), color("#7d7663"), day),
-      lerp(2.3, lerp(1.6, 1.1, day), 1 - night) + 1.35 * cloud * (1 - night),
+      // By day, sunlight thrown back up by the road and the land keeps walls
+      // and roofs in shade from going black.
+      mix(color("#4b4a50"), color("#7d7663"), day).multiplyScalar(
+        1 + 1.7 * day * (1 - 0.8 * cloud),
+      ),
+      lerp(2.3, lerp(1.6, 1.5, day), 1 - night) + 1.35 * cloud * (1 - night),
     ],
-    bloom: [lerp(0.3, 0.08, day), lerp(0.85, 0.97, day)],
+    bloom: [lerp(0.55, 0.12, day), lerp(0.8, 1.1, day)],
+    exposure: lerp(1.2, 1.1, day),
   };
 }

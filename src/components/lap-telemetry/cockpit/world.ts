@@ -1,5 +1,6 @@
 import * as T from "three";
 import type { Lighting } from "./lighting";
+import { CAR_SHADE, type CarShade } from "./shade";
 
 /** Value noise shared by the road, the scenery and the clouds. */
 export const NOISE = `
@@ -21,14 +22,22 @@ export function withoutNormals(shader: { vertexShader: string }) {
   );
 }
 
+/** Shader lines for anything the car can stand over or cast its shadow on. */
+export const underCar = `
+ if(length(vWorld-cameraPosition)<12.){
+ reflectedLight.directDiffuse*=carSun(vWorld);
+ reflectedLight.indirectDiffuse*=carGround(vWorld);
+ }`;
+
 /** What a face is made of, for the detail its paint alone can't show. */
 export const KIND = {
   plain: 0,
   grass: 1,
   gravel: 2,
   crowd: 3,
-  foliage: 4,
+  paint: 4,
   glow: 5,
+  glass: 6,
 } as const;
 export type Kind = keyof typeof KIND;
 
@@ -37,7 +46,7 @@ export type Kind = keyof typeof KIND;
  * grass, gravel, crowds and leaves drawn from world position, so no circuit
  * needs textures. Each pattern settles to its average with distance.
  */
-export function worldMaterial(light: Lighting) {
+export function worldMaterial(light: Lighting, shade: CarShade) {
   const mat = new T.MeshLambertMaterial({
     vertexColors: true,
     side: T.DoubleSide,
@@ -46,20 +55,21 @@ export function worldMaterial(light: Lighting) {
   });
   mat.onBeforeCompile = (shader) => {
     withoutNormals(shader);
-    shader.uniforms.lamps = { value: light.lamps };
+    Object.assign(shader.uniforms, shade, {
+      lamps: { value: light.lamps },
+      skyline: { value: light.sky.horizon },
+      overhead: { value: light.sky.mid },
+    });
     shader.vertexShader =
-      "attribute float kind; varying float vKind; varying vec3 vWorld;\n" +
+      "attribute float kind; centroid varying float vKind; varying vec3 vWorld;\n" +
       shader.vertexShader.replace(
         "#include <begin_vertex>",
-        `#include <begin_vertex>
- vKind=kind; vWorld=position;
- #ifdef USE_INSTANCING
- vWorld=(instanceMatrix*vec4(position,1.)).xyz;
- #endif`,
+        "#include <begin_vertex>\nvKind=kind; vWorld=position;",
       );
     shader.fragmentShader =
-      `uniform float lamps; varying float vKind; varying vec3 vWorld;
+      `uniform float lamps; uniform vec3 skyline,overhead; centroid varying float vKind; varying vec3 vWorld;
  ${NOISE}
+ ${CAR_SHADE}
  ` +
       shader.fragmentShader
         .replace(
@@ -69,42 +79,53 @@ export function worldMaterial(light: Lighting) {
  float away=length(vWorld-cameraPosition);
  float close=1.-smoothstep(18.,90.,away);
  if(vKind>.5&&vKind<1.5){
- float patches=noise2d(ground*.055)*.6+noise2d(ground*.31)*.4;
- float blades=close>0.?noise2d(ground*5.)*.6+noise2d(ground*13.)*.4:.5;
- diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.30,.27,.105),smoothstep(.45,.85,patches)*.42);
- diffuseColor.rgb*=.84+.32*patches+(blades-.5)*.62*close;
+ float patches=noise2d(ground*.055)*.55+noise2d(ground*.31)*.45;
+ // Tufts at three sizes, the finest only where a pixel can show them.
+ float fine=1.-smoothstep(6.,34.,away);
+ float tufts=close>0.?noise2d(ground*3.1)*.5+noise2d(ground*9.7)*.5:.5;
+ float blades=fine>0.?noise2d(ground*27.)*.6+hash2(floor(ground*55.))*.4:.5;
+ vec3 straw=vec3(.33,.29,.14);
+ diffuseColor.rgb=mix(diffuseColor.rgb,straw,smoothstep(.4,.9,patches)*.45+smoothstep(.62,.9,tufts)*.3*close);
+ diffuseColor.rgb*=.8+.34*patches+(tufts-.5)*.7*close+(blades-.5)*.85*fine;
  }else if(vKind>1.5&&vKind<2.5){
  float stones=close>0.?noise2d(ground*11.)*.5+noise2d(ground*27.)*.5:.5;
  diffuseColor.rgb*=.9+.2*noise2d(ground*.35)+(stones-.5)*.85*close;
  }else if(vKind>2.5&&vKind<3.5){
- // People about half a metre apart, in shirts of a few bright colours.
- vec3 seat=vWorld*vec3(2.1,1.7,2.1);
- vec2 cell=floor(vec2(seat.x+seat.z*.37,seat.z-seat.x*.37)+floor(seat.y)*vec2(7.,3.));
- float who=hash2(cell), shade=hash2(cell+31.);
- vec3 shirt=who<.3?vec3(.52,.045,.035):who<.52?vec3(.62,.6,.56):who<.6?vec3(.5,.2,.045):who<.78?vec3(.05,.09,.28):who<.86?vec3(.55,.42,.08):vec3(.06,.06,.065);
- shirt=mix(shirt,vec3(.42,.24,.16),step(.62,fract(seat.y)));
- shirt*=.55+.7*shade;
- float far=smoothstep(45.,190.,away);
- diffuseColor.rgb=mix(shirt,vec3(.27,.165,.135)*(.72+.56*noise2d(cell*.21)),far*.8);
+ // People half a metre apart: a head over shoulders, many in dark clothes.
+ vec3 facet=normalize(cross(dFdx(vWorld),dFdy(vWorld)));
+ float seat=vColor.r/.52, row=floor(vColor.g*9.+.31);
+ float who=hash2(vec2(floor(seat),row)), shade=hash2(vec2(floor(seat)+31.,row));
+ vec2 body=vec2((fract(seat)-.5-(who-.5)*.3)*.52,(vKind-2.6)-.5-.24*shade);
+ vec3 shirt=who<.13?vec3(.42,.03,.03):who<.24?vec3(.5,.49,.46):who<.31?vec3(.45,.16,.03):who<.4?vec3(.03,.06,.2):who<.44?vec3(.42,.3,.04):mix(vec3(.035),vec3(.13,.12,.115),shade);
+ float head=1.-smoothstep(.085,.105,length(body*vec2(1.,.82)));
+ float torso=(1.-smoothstep(.17,.2,abs(body.x)+max(0.,body.y+.2)*.9))*step(body.y,-.09);
+ vec3 person=mix(vec3(.03,.031,.035),shirt*(1.1+.8*shade),torso);
+ person=mix(person,mix(vec3(.46,.27,.18),vec3(.07,.05,.04),step(.55,fract(who*7.))),head);
+ vec3 blur=vec3(.15,.112,.1)*(.75+.5*noise2d(vec2(seat*.3,row)));
+ diffuseColor.rgb=abs(facet.y)>.5?blur*.8:mix(person,blur,smoothstep(70.,220.,away));
  }else if(vKind>3.5&&vKind<4.5){
- float twigs=noise2d(vWorld.xz*2.6+vWorld.y*1.9)*.5+noise2d(vWorld.xz*7.1-vWorld.y*6.3)*.5;
- float clumps=noise2d(vWorld.xz*.7+vWorld.y*.8);
- diffuseColor.rgb*=(.5+.5*clumps)*(.62+.76*twigs);
+ // Paint on the ground: scuffed, dusty, and worn through in places.
+ float worn=noise2d(ground*.8)*.45+noise2d(ground*3.7)*.35+noise2d(ground*15.)*.2;
+ float dust=dot(diffuseColor.rgb,vec3(.3,.5,.2));
+ diffuseColor.rgb=mix(diffuseColor.rgb,vec3(dust*.6+.07),.1+.2*worn);
+ diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.15,.147,.14),smoothstep(.62,.86,worn)*.5);
+ diffuseColor.rgb*=.8+.32*worn;
  }`,
         )
+        .replace("#include <aomap_fragment>", underCar)
         .replace(
-          "#include <normal_fragment_begin>",
-          `#include <normal_fragment_begin>
- if(vKind>3.5&&vKind<4.5){
- // Clumps of leaves catch the light their own way, not the facet's.
- vec3 q=vWorld*1.15;
- vec3 lean=vec3(noise2d(q.xz+q.y),noise2d(q.zy+q.x*.7+9.),noise2d(q.xy-q.z*.8+17.))-.5;
- normal=normalize(normal*.8+(viewMatrix*vec4(lean*1.7+vec3(0.,.35,0.),0.)).xyz);
- }`,
+          "#include <opaque_fragment>",
+          `if(vKind>5.5){
+ vec3 facet=normalize(cross(dFdx(vWorld),dFdy(vWorld)));
+ vec3 look=normalize(vWorld-cameraPosition), off=reflect(look,facet);
+ float glance=pow(1.-abs(dot(look,facet)),4.);
+ outgoingLight=mix(outgoingLight,mix(skyline,overhead,smoothstep(0.,.35,off.y))*.8,.16+.6*glance);
+ }
+ #include <opaque_fragment>`,
         )
         .replace(
           "#include <emissivemap_fragment>",
-          "#include <emissivemap_fragment>\nif(vKind>4.5) totalEmissiveRadiance+=vColor.rgb*lamps*1.9;",
+          "#include <emissivemap_fragment>\nif(vKind>4.5&&vKind<5.5) totalEmissiveRadiance+=vColor.rgb*lamps*1.9;",
         );
   };
   return mat;
@@ -138,49 +159,6 @@ export function fenceMaterial() {
     flatShading: true,
   });
   material.onBeforeCompile = withoutNormals;
-  return material;
-}
-
-/** Clusters of leaves for the nearest trees, lit as one rounded crown. */
-export function leafMaterial() {
-  const size = 128;
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = size;
-  const ctx = canvas.getContext("2d")!;
-  let seed = 7;
-  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  for (let i = 0; i < 230; i++) {
-    const turn = random() * 7,
-      r = Math.sqrt(random()) * size * 0.43;
-    const shade = 120 + Math.floor(random() * 135);
-    ctx.fillStyle = `rgb(${shade},${shade},${shade})`;
-    ctx.beginPath();
-    ctx.ellipse(
-      size / 2 + Math.cos(turn) * r,
-      size / 2 + Math.sin(turn) * r,
-      3 + random() * 3.5,
-      1.8 + random() * 1.8,
-      random() * 7,
-      0,
-      7,
-    );
-    ctx.fill();
-  }
-  const map = new T.CanvasTexture(canvas);
-  map.colorSpace = T.SRGBColorSpace;
-  const material = new T.MeshLambertMaterial({
-    map,
-    vertexColors: true,
-    alphaTest: 0.35,
-    side: T.DoubleSide,
-  });
-  material.onBeforeCompile = (shader) => {
-    // Both faces of a cluster take the crown's own normal.
-    shader.fragmentShader = shader.fragmentShader.replace(
-      "#include <normal_fragment_begin>",
-      "vec3 normal=normalize(vNormal); vec3 nonPerturbedNormal=normal;",
-    );
-  };
   return material;
 }
 

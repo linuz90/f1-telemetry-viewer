@@ -22,14 +22,13 @@ export function addMirrors(car: T.Group) {
     color: "#c5d4de",
     fog: false,
   });
-  const shell = new T.MeshPhongMaterial({
+  const shell = new T.MeshStandardMaterial({
     color: "#36363b",
-    specular: 0x82919c,
-    shininess: 44,
+    roughness: 0.24,
   });
-  const trim = new T.MeshPhongMaterial({
+  const trim = new T.MeshStandardMaterial({
     color: "#10141c",
-    specular: 0x343b42,
+    roughness: 0.4,
   });
   const width = 0.253,
     height = 0.052,

@@ -55,10 +55,7 @@ function faceplate() {
     }
   map.wrapS = map.wrapT = T.RepeatWrapping;
   map.repeat.setScalar(1 / 7);
-  return new T.Mesh(
-    body,
-    new T.MeshPhongMaterial({ map, specular: 0x36393e, shininess: 28 }),
-  );
+  return new T.Mesh(body, new T.MeshStandardMaterial({ map, roughness: 0.4 }));
 }
 
 function rotaryScale() {
@@ -148,6 +145,7 @@ function addDisplay(panel: T.Group) {
 
 export function addWheel(car: T.Group, brand: string) {
   const rim = new T.Group();
+  rim.userData.moves = true;
   rim.position.set(0, 0.738, -0.872);
   rim.rotation.x = -0.32;
   car.add(rim);
@@ -159,19 +157,28 @@ export function addWheel(car: T.Group, brand: string) {
   const plate = faceplate();
   plate.position.z = -19;
   panel.add(plate);
-  const rubber = new T.MeshPhongMaterial({ color: "#16171a", shininess: 10 });
-  const black = new T.MeshPhongMaterial({
-    color: "#07080a",
-    specular: 0x414247,
+  const rubber = new T.MeshStandardMaterial({
+    color: "#16171a",
+    roughness: 0.78,
   });
-  const metal = new T.MeshPhongMaterial({
+  const black = new T.MeshStandardMaterial({
+    color: "#0a0b0d",
+    roughness: 0.45,
+  });
+  const metal = new T.MeshStandardMaterial({
     color: "#b8bdc2",
-    specular: 0xa5abb2,
+    metalness: 0.9,
+    roughness: 0.32,
   });
-  const red = new T.MeshPhongMaterial({ color: brand, emissive: 0x260000 });
-  const gold = new T.MeshPhongMaterial({
+  const red = new T.MeshStandardMaterial({
+    color: brand,
+    emissive: 0x260000,
+    roughness: 0.35,
+  });
+  const gold = new T.MeshStandardMaterial({
     color: "#e6b645",
     emissive: 0x331c03,
+    roughness: 0.35,
   });
   const dial = rotaryScale();
   function part(

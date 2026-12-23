@@ -579,6 +579,7 @@ export function LapComparisonView({
       layout={layout}
       timeOfDay={laps[0].context.timeOfDay}
       weather={laps[0].context.weather}
+      compound={laps[0].context.compound}
       onReady={setReady}
       series={series}
       lines={lines ?? []}

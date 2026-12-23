@@ -72,6 +72,8 @@ interface Props {
   /** Lap A's session: its local time of day (minutes) and weather light the scene. */
   timeOfDay?: number;
   weather?: string;
+  /** Colours the sidewalls of its tyres. */
+  compound?: string;
   series: LapSeriesSet;
   lines: LapLine[];
   batteryMj: number;
@@ -439,6 +441,7 @@ function Cockpit({
   layout,
   timeOfDay,
   weather,
+  compound,
   track,
   createRenderer,
   series,
@@ -474,15 +477,16 @@ function Cockpit({
         : stops.find((stop) => stop.distance === d)
       : null;
   const renderer = useRef<ReturnType<typeof createRenderer> | null>(null);
-  const latest = useRef({ frame, showLines });
+  const latest = useRef({ frame, showLines, moving: false });
   useLayoutEffect(() => {
-    latest.current = { frame, showLines };
+    latest.current = { frame, showLines, moving: playback.playing };
     draw();
   });
   function draw() {
     const view = renderer.current;
     if (!view || !tag.current) return;
-    const marker = view.draw(latest.current.frame, latest.current.showLines);
+    const { frame, showLines, moving } = latest.current;
+    const marker = view.draw(frame, showLines, moving);
     const el = tag.current;
     el.hidden = !marker;
     if (marker) {
@@ -519,6 +523,7 @@ function Cockpit({
           layout,
           timeOfDay,
           weather,
+          compound,
         });
         setError("");
         observer.observe(el);
@@ -549,6 +554,7 @@ function Cockpit({
     layout,
     timeOfDay,
     weather,
+    compound,
   ]);
   const missing = lines.flatMap((line, index) =>
     line.recorded ? [] : [index ? "B" : "A"],

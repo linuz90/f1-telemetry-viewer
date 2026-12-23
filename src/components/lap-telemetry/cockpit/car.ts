@@ -1,17 +1,50 @@
 import * as T from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { halo, monocoque, stripes } from "./bodywork";
+import { bodyMaterial, painted, type Finish } from "./finish";
 import type { CoachFrame } from "../../../analysis/lapCoach";
+
+/** A slick, with wear bands around it that stay legible as it spins. */
+function treadMaterial() {
+  const data = new Uint8Array(256 * 4);
+  for (let i = 0; i < 256; i++) {
+    const v =
+      205 +
+      9 * Math.cos(i * 0.38) +
+      8 * Math.sin(i * 1.77) +
+      10 * Math.sin(i * 12.23);
+    data.set([v, v, v, 255], i * 4);
+  }
+  const wear = new T.DataTexture(data, 1, 256);
+  wear.magFilter = T.LinearFilter;
+  wear.minFilter = T.LinearMipmapLinearFilter;
+  wear.generateMipmaps = true;
+  wear.anisotropy = 8;
+  wear.needsUpdate = true;
+  return new T.MeshStandardMaterial({
+    color: "#454547",
+    map: wear,
+    roughness: 0.66,
+  });
+}
 
 // Local +x points right, -z down the nose. The eye is over the origin.
 // Tyre centres and halo height are calibrated in the 38.5° onboard view.
-export function makeCar(ghost: boolean, accent: string) {
+/** `band` colours the tyres' sidewalls, as each compound's are. */
+export function makeCar(ghost: boolean, accent: string, band = "#929298") {
   const root = new T.Group();
   const carbon = "#141417",
     graphite = "#35353b",
     ice = "#e4e4e7",
     rubber = "#191b20";
   const materials = new Map<string, T.MeshPhongMaterial>();
+  const body = bodyMaterial();
+  const tread = treadMaterial();
+  const finishes: Record<string, Finish> = {
+    [carbon]: [0.42, 1],
+    [graphite]: [0.36, 0.8],
+    [ice]: [0.2, 0],
+  };
   function part(
     g: T.BufferGeometry,
     ink: string,
@@ -20,52 +53,42 @@ export function makeCar(ghost: boolean, accent: string) {
     z = 0,
     parent = root,
   ) {
-    const painted = !ghost && !!g.attributes.color;
-    const key = painted ? "paint" : ink;
-    let mat = materials.get(key);
+    if (!ghost) {
+      if (ink !== rubber && !g.attributes.finish)
+        painted(g, finishes[ink] ?? [0.5, 0], ink);
+      const mesh = new T.Mesh(g, ink === rubber ? tread : body);
+      mesh.position.set(x, y, z);
+      parent.add(mesh);
+      return mesh;
+    }
+    let mat = materials.get(ink);
     if (!mat) {
-      const color = new T.Color(painted ? "#ffffff" : ink);
-      if (ghost)
-        color
-          .set(accent)
-          .multiplyScalar(ink === rubber || ink === carbon ? 0.44 : 1.55);
+      const color = new T.Color(accent).multiplyScalar(
+        ink === rubber || ink === carbon ? 0.44 : 1.55,
+      );
       mat = new T.MeshPhongMaterial({
         color,
-        vertexColors: painted,
-        specular: ink === rubber ? 0x45454a : 0x565e68,
-        shininess: ink === rubber ? 16 : 58,
-        transparent: ghost,
-        emissive: ghost ? color.clone().multiplyScalar(0.38) : 0,
+        specular: 0x565e68,
+        shininess: 58,
+        transparent: true,
+        emissive: color.clone().multiplyScalar(0.38),
+        // The ghost keeps pace with you, so the lens must not smear it as it
+        // does the road: it takes away the alpha that marks what moves.
+        blending: T.CustomBlending,
+        blendSrc: T.SrcAlphaFactor,
+        blendDst: T.OneMinusSrcAlphaFactor,
+        blendSrcAlpha: T.ZeroFactor,
+        blendDstAlpha: T.OneMinusSrcAlphaFactor,
       });
-      if (ghost)
-        // Running level, parts of the ghost cross your eyes: those dissolve,
-        // so the rest can stay in view without blocking the road.
-        mat.onBeforeCompile = (shader) => {
-          shader.fragmentShader = shader.fragmentShader.replace(
-            "#include <opaque_fragment>",
-            "diffuseColor.a *= smoothstep(0.8, 3.0, vViewPosition.z);\n#include <opaque_fragment>",
-          );
-        };
-      if (!ghost && ink === rubber) {
-        // Circumferential wear bands stay legible on a spinning slick.
-        const data = new Uint8Array(256 * 4);
-        for (let i = 0; i < 256; i++) {
-          const v =
-            205 +
-            9 * Math.cos(i * 0.38) +
-            8 * Math.sin(i * 1.77) +
-            10 * Math.sin(i * 12.23);
-          data.set([v, v, v, 255], i * 4);
-        }
-        const wear = new T.DataTexture(data, 1, 256);
-        wear.magFilter = T.LinearFilter;
-        wear.minFilter = T.LinearMipmapLinearFilter;
-        wear.generateMipmaps = true;
-        wear.needsUpdate = true;
-        mat.map = wear;
-        mat.specularMap = wear;
-      }
-      materials.set(key, mat);
+      // Running level, parts of the ghost cross your eyes: those dissolve,
+      // so the rest can stay in view without blocking the road.
+      mat.onBeforeCompile = (shader) => {
+        shader.fragmentShader = shader.fragmentShader.replace(
+          "#include <opaque_fragment>",
+          "diffuseColor.a *= smoothstep(0.8, 3.0, vViewPosition.z);\n#include <opaque_fragment>",
+        );
+      };
+      materials.set(ink, mat);
     }
     const mesh = new T.Mesh(g, mat);
     mesh.position.set(x, y, z);
@@ -106,6 +129,7 @@ export function makeCar(ghost: boolean, accent: string) {
     hub.scale.set(1, 0.97, 0.97);
     root.add(hub);
     hub.position.set(x, 0.35, z);
+    hub.userData.moves = front;
     if (front) wheels.push(hub);
     // A rounded slick shoulder, flat tread, recessed rim and sidewall rings.
     const profile = [
@@ -140,7 +164,7 @@ export function makeCar(ghost: boolean, accent: string) {
     ).rotation.z = Math.PI / 2;
     for (const s of [-1, 1]) {
       for (const [r, t, ink] of [
-        [0.303, 0.003, "#929298"],
+        [0.306, 0.0065, band],
         [0.244, 0.006, graphite],
         [0.232, 0.002, ice],
       ] as const)
@@ -306,7 +330,7 @@ export function makeCar(ghost: boolean, accent: string) {
   if (!ghost) {
     // Keep reflected sunlight off the footwell behind the driver's arms.
     const lining = box(0, 0.456, -0.579, 0.515, 0.316, 1.02, "#101014", 0.072);
-    lining.material.specular.set(0x101014);
+    painted(lining.geometry, [0.95, 0], "#101014");
     box(0, 0.65, -1.027, 0.39, 0.14, 0.045, carbon, 0.02);
     // The top of the helmet enters the frame with a taller field of view.
     const helmet = part(

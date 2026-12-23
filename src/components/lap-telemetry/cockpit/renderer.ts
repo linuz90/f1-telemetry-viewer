@@ -1,22 +1,27 @@
 import * as T from "three";
-import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
-import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
-import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
-import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { buildCircuit, type Circuit } from "./circuit";
 import { addWheel } from "./wheel";
 import { addMirrors } from "./mirrors";
 import { makeCar } from "./car";
+import { fitOut, surroundings, weld } from "./finish";
+import { addLens } from "./lens";
+import { bakeOpenness, carShade } from "./shade";
 import { racingLines } from "./lines";
 import { lightingFor } from "./lighting";
 import { sunlight } from "./world";
+import { COMPOUND_COLORS } from "../../../constants/colors";
 import type { CoachFrame, CoachModel } from "../../../analysis/lapCoach";
 
 export function createRenderer(
   canvas: HTMLCanvasElement,
   track: Circuit,
   coach: CoachModel,
-  session: { layout: string; timeOfDay?: number; weather?: string },
+  session: {
+    layout: string;
+    timeOfDay?: number;
+    weather?: string;
+    compound?: string;
+  },
 ) {
   const light = lightingFor(session.layout, session.timeOfDay, session.weather);
   const renderer = new T.WebGLRenderer({ canvas, alpha: false });
@@ -25,37 +30,42 @@ export function createRenderer(
   const camera = new T.PerspectiveCamera(38.5, 16 / 9, 0.11, 9000);
   const { sun, follow } = sunlight(renderer, light);
   scene.add(sun, sun.target, new T.HemisphereLight(...light.hemi));
-  buildCircuit(scene, track, coach, light, session.layout);
   const style = getComputedStyle(canvas);
-  const colors = ["--color-chart-you", "--color-chart-compare"].map((name) =>
-    style.getPropertyValue(name).trim(),
+  const css = (color: string) =>
+    color.replace(/var\((.+)\)/, (_, name) =>
+      style.getPropertyValue(name).trim(),
+    );
+  const colors = ["var(--color-chart-you)", "var(--color-chart-compare)"].map(
+    css,
   );
   // Reserve the lap colours for the traces, HUD and comparison ghost.
-  const brand = style.getPropertyValue("--color-brand").trim();
-  const car = makeCar(false, brand);
+  const brand = css("var(--color-brand)");
+  const compound = COMPOUND_COLORS[session.compound ?? ""];
+  const car = makeCar(false, brand, compound && css(compound));
   const mirrors = addMirrors(car.root);
   const updateWheel = addWheel(car.root, brand);
+  weld(car.root);
+  bakeOpenness(renderer, car.root);
+  const shade = carShade(renderer, car.root, light);
+  const reflections = surroundings(renderer, light, !track.style?.trees);
+  const paint = fitOut(car.root, reflections.texture, shade.uniforms, sun);
   car.root.traverse((part) => (part.receiveShadow = true));
+  const freeCircuit = buildCircuit(
+    renderer,
+    scene,
+    track,
+    coach,
+    light,
+    session.layout,
+    shade.uniforms,
+  );
   const ghost = makeCar(true, colors[1]);
   const lines = racingLines(coach, colors);
   scene.add(car.root, ghost.root, lines);
   camera.position.set(0, 1.15, 0);
   camera.rotation.x = -T.MathUtils.degToRad(6.4);
   car.root.add(camera);
-  const composer = new EffectComposer(
-    renderer,
-    new T.WebGLRenderTarget(1, 1, { type: T.HalfFloatType, samples: 4 }),
-  );
-  composer.addPass(new RenderPass(scene, camera));
-  composer.addPass(
-    new UnrealBloomPass(
-      new T.Vector2(1, 1),
-      light.bloom[0],
-      0.3,
-      light.bloom[1],
-    ),
-  );
-  composer.addPass(new OutputPass());
+  const lens = addLens(renderer, light);
   const tag = new T.Vector3();
   return {
     resize(w: number, h: number) {
@@ -63,7 +73,7 @@ export function createRenderer(
       const width = Math.round(w * ratio),
         height = Math.round(h * ratio);
       renderer.setSize(width, height, false);
-      composer.setSize(width, height);
+      lens.resize(width, height);
       camera.aspect = w / h;
       // Preserve the onboard field of view on wide screens. On narrow ones,
       // keep both mirror tips in frame (about 0.60 m out per metre ahead).
@@ -73,19 +83,22 @@ export function createRenderer(
       );
       camera.updateProjectionMatrix();
     },
-    draw(frame: CoachFrame, showLines: boolean) {
+    /** `moving` while the lap plays, for the blur of the road going by. */
+    draw(frame: CoachFrame, showLines: boolean, moving = false) {
       car.update(frame.car);
       follow(frame.car, frame.car.heading);
       updateWheel(frame);
+      shade.update(frame.car);
       const other = frame.ghost;
       if (other) ghost.update(other, other.opacity);
       else ghost.root.visible = false;
       // Paint racing lines only in the forward view.
       lines.visible = false;
       mirrors.draw(renderer, scene);
+      paint.update();
       lines.visible = showLines;
       if (other?.behind) ghost.root.visible = false;
-      composer.render();
+      lens.render(scene, camera, moving);
       if (!other) return null;
       if (other.behind) return { x: 0.94, y: 0.66, arrow: "↓", opacity: 1 };
       if (other.opacity === 0) return null;
@@ -107,16 +120,17 @@ export function createRenderer(
       scene.traverse((obj) => {
         if (obj instanceof T.Mesh) {
           obj.geometry.dispose();
-          if (obj instanceof T.InstancedMesh) obj.dispose();
           if (!obj.material.map?.isRenderTargetTexture)
             obj.material.map?.dispose();
           obj.material.dispose();
         }
       });
       sun.dispose();
-      for (const pass of composer.passes) pass.dispose();
       mirrors.dispose();
-      composer.dispose();
+      freeCircuit();
+      shade.dispose();
+      reflections.dispose();
+      lens.dispose();
       renderer.dispose();
     },
   };

@@ -106,18 +106,16 @@ function gloveCloth(red: string) {
   const texture = new T.CanvasTexture(c);
   texture.colorSpace = T.SRGBColorSpace;
   texture.anisotropy = 4;
-  return new T.MeshPhongMaterial({
+  return new T.MeshStandardMaterial({
     map: texture,
-    specular: 0x202126,
-    shininess: 8,
+    roughness: 0.88,
   });
 }
 
 export function addGloves(car: T.Group, rim: T.Group, red: string) {
-  const suit = new T.MeshPhongMaterial({
+  const suit = new T.MeshStandardMaterial({
     color: "#24252b",
-    specular: 0x171719,
-    shininess: 10,
+    roughness: 0.88,
   });
   const hand = new T.Group();
   const cloth = gloveCloth(red);
@@ -160,10 +158,9 @@ export function addGloves(car: T.Group, rim: T.Group, red: string) {
   hand.add(
     new T.Mesh(
       thumb,
-      new T.MeshPhongMaterial({
+      new T.MeshStandardMaterial({
         vertexColors: true,
-        specular: 0x18181a,
-        shininess: 7,
+        roughness: 0.88,
       }),
     ),
   );
@@ -181,13 +178,16 @@ export function addGloves(car: T.Group, rim: T.Group, red: string) {
   const sleeves = [-1, 1].map((side) => {
     const glove = hand.clone();
     const skin = palm.clone();
-    glove.add(new T.Mesh(skin, cloth));
+    const mitt = new T.Mesh(skin, cloth);
+    mitt.userData.moves = true;
+    glove.add(mitt);
     glove.scale.x = side;
     rim.add(glove);
     const sleeve = new T.Mesh(
       new T.CylinderGeometry(0.034, 0.055, 1, 24),
       suit,
     );
+    sleeve.userData.moves = true;
     car.add(sleeve);
     return {
       side,

@@ -1,4 +1,5 @@
 import * as T from "three";
+import { painted, type Finish } from "./finish";
 
 type Section = [offset: number, height: number, paint: string][];
 
@@ -30,7 +31,15 @@ function panel(
   geometry.setAttribute("color", new T.Float32BufferAttribute(colors, 3));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
-  return geometry;
+  // Lacquered carbon shows its weave; paint is smooth and glossier.
+  const finishes = profile.map(
+    ([, , ink]): Finish =>
+      ink === carbon || ink === graphite ? [0.34, 1] : [0.2, 0],
+  );
+  return painted(
+    geometry,
+    Array.from({ length: spans + 1 }, () => finishes).flat(),
+  );
 }
 
 const silver = "#a1a1aa",
@@ -123,12 +132,7 @@ export function stripes(
   }
   const map = new T.CanvasTexture(c);
   map.colorSpace = T.SRGBColorSpace;
-  mesh.material = new T.MeshPhongMaterial({
-    map,
-    vertexColors: !!geo.attributes.color,
-    specular: 0x535f68,
-    shininess: 54,
-  });
+  mesh.material = new T.MeshStandardMaterial({ map, roughness: 0.22 });
 }
 
 // One continuous skin from the nose tip to the driver's shoulder. Each
@@ -153,8 +157,10 @@ export function monocoque(accent: string) {
     [-0.43, 0.702, 0.365, 0.235],
     [0.18, 0.648, 0.39, 0.261],
   ];
+  // Finer than the stations, so light and shadow have vertices to fall on.
+  const steps = 5;
   return panel(
-    stations.length - 1,
+    (stations.length - 1) * steps,
     [
       [0, -0.38, carbon],
       [0, -0.026, carbon],
@@ -177,7 +183,10 @@ export function monocoque(accent: string) {
       [1, -0.36, carbon],
     ],
     (i) => {
-      const [z, y, width, opening] = stations[i];
+      const k = Math.min(Math.floor(i / steps), stations.length - 2);
+      const [z, y, width, opening] = stations[k].map((v, j) =>
+        T.MathUtils.lerp(v, stations[k + 1][j], i / steps - k),
+      );
       return (f, h) => new T.Vector3(opening + f * (width - opening), y + h, z);
     },
   );
