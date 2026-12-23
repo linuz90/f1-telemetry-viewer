@@ -611,7 +611,6 @@ const LAP_CHANNELS: readonly LapChannel[] = [
   "tyre_wear.rl",
   "tyre_wear.rr",
   "motion.position.x",
-  "motion.position.y",
   "motion.position.z",
   "motion.yaw",
   "surface_type.fl",

@@ -32,7 +32,6 @@ export type LapChannel =
   // Off by default in Pits n' Giggles' Lap analyzer settings up to
   // 5.0.0-beta.5; the next one records position and yaw unless turned off.
   | "motion.position.x"
-  | "motion.position.y"
   | "motion.position.z"
   | "motion.yaw"
   | "surface_type.fl"

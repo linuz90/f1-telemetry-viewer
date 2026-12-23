@@ -117,6 +117,8 @@ const kerbPaint = {
 };
 const KERB_FROM = 0.05,
   KERB_TO = 1.1;
+/** Near flush: recorded cars don't rise when they ride one. */
+const KERB_HEIGHT = 0.02;
 
 /** The kinds of surface some paints imply. */
 const texture: Record<string, Kind> = {
@@ -579,7 +581,7 @@ export function buildCircuit(
       const wide = (KERB_TO - KERB_FROM) / 3;
       inks.forEach((ink, i) => {
         const from = KERB_FROM + i * wide;
-        strip(s, a, b, from, from + wide, 0.035 + i * 0.004, ink);
+        strip(s, a, b, from, from + wide, KERB_HEIGHT + i * 0.002, ink);
       });
       continue;
     }
@@ -591,7 +593,7 @@ export function buildCircuit(
         a + ((b - a) * (i + 1)) / n,
         KERB_FROM,
         KERB_TO,
-        0.035,
+        KERB_HEIGHT,
         inks[i % 2],
       );
   }

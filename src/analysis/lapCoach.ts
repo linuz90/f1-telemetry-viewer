@@ -88,8 +88,13 @@ export function buildCoachChecks(
   return { ends: checks.map((check) => check.toM), at };
 }
 
-// The game reports the chassis reference point above the pavement.
-const CHASSIS_HEIGHT_M = 0.138;
+/** Where each tyre meets the road, in metres right and ahead of the eye. */
+export const TYRES = [
+  [-0.795, 2.45],
+  [0.795, 2.45],
+  [-0.76, -1.1],
+  [0.76, -1.1],
+] as const;
 const CAR_LENGTH_M = 5.4;
 const CAR_WIDTH_M = 1.9;
 /** The ghost starts to fade this share of a car away from yours. */
@@ -111,12 +116,9 @@ export function buildLapCoach(
   const { grid, laps, trackLengthM, gaps } = series;
   const [a, b] = laps;
   const scale = edges.length / trackLengthM;
-  function point(index: number, d: number) {
-    const line = lines[index];
-    let station = d * scale;
+  /** The drawn road under a map point, searched from a nearby gate. */
+  function roadUnder(x: number, z: number, station: number) {
     let road = roadSection(edges, station);
-    const x = valueAt(grid, line.x, d),
-      z = valueAt(grid, line.y, d);
     // Distance and gate fraction can disagree by several metres. Project along
     // the local tangent before sampling bank, especially on the steep climb.
     for (let k = 0; k < 2; k++) {
@@ -124,12 +126,15 @@ export function buildLapCoach(
       road = roadSection(edges, station);
     }
     const offset = (x - road.x) * road.nx + (z - road.z) * road.nz;
-    // The rendered road's surface under the car, for paint on the asphalt.
-    const ground = road.y + offset * road.bank;
-    const height = laps[index].position?.y;
-    const y = height ? valueAt(grid, height, d) - CHASSIS_HEIGHT_M : ground;
-    return { ...road, x, y, z, ground, offset, station };
+    return { ...road, x, y: road.y + offset * road.bank, z, offset, station };
   }
+  /** Where a lap's car was at `d`, on the surface of the drawn road. */
+  const point = (index: number, d: number) =>
+    roadUnder(
+      valueAt(grid, lines[index].x, d),
+      valueAt(grid, lines[index].y, d),
+      d * scale,
+    );
   /** Which way a lap's car points at `d`, from the direction it moves in. */
   function direction(index: number, d: number) {
     const speed = valueAt(grid, laps[index].channels.speed, d);
@@ -149,27 +154,56 @@ export function buildLapCoach(
     if (!recorded) return null;
     const points = Array.from(grid, (d) => point(index, d));
     const heights = points.map((p) => p.y);
-    const ease = (values: ArrayLike<number>, over = RATTLE_EASE_S) =>
-      curveThrough(clock, eased(values, clock, over));
-    return {
-      x: ease(points.map((p) => p.x)),
-      y: ease(heights),
-      z: ease(points.map((p) => p.z)),
-      bank: ease(points.map((p) => p.bank)),
-      heading: ease(
-        heading ??
-          unwrapAngles(Float64Array.from(grid, (d) => direction(index, d))),
-      ),
-      pitch: ease(
-        Array.from(grid, (d) => {
-          const lo = Math.max(0, d - 10),
-            hi = Math.min(trackLengthM, d + 10);
-          return Math.atan2(
-            valueAt(grid, heights, hi) - valueAt(grid, heights, lo),
-            hi - lo,
+    const calm = (values: ArrayLike<number>) =>
+      eased(values, clock, RATTLE_EASE_S);
+    const ease = (values: ArrayLike<number>) =>
+      curveThrough(clock, calm(values));
+    const bank = calm(points.map((p) => p.bank));
+    const facing = calm(
+      heading ??
+        unwrapAngles(Float64Array.from(grid, (d) => direction(index, d))),
+    );
+    const pitch = calm(
+      Array.from(grid, (d) => {
+        const lo = Math.max(0, d - 10),
+          hi = Math.min(trackLengthM, d + 10);
+        return Math.atan2(
+          valueAt(grid, heights, hi) - valueAt(grid, heights, lo),
+          hi - lo,
+        );
+      }),
+    );
+    // The car rests on the drawn road by whichever tyre meets it first, so
+    // none sinks into a dip. The recorded height can't place it: the game's
+    // gates float up to 20 cm over its own asphalt.
+    const resting = points.map((p, i) => {
+      const cos = Math.cos(facing[i]),
+        sin = Math.sin(facing[i]);
+      const roll = Math.atan(bank[i]);
+      return Math.max(
+        ...TYRES.map(([right, ahead]) => {
+          const across = right * Math.cos(roll),
+            along = ahead * Math.cos(pitch[i]);
+          const under = roadUnder(
+            p.x + along * cos - across * sin,
+            p.z + along * sin + across * cos,
+            p.station + along,
+          );
+          return (
+            under.y -
+            ahead * Math.sin(pitch[i]) +
+            right * Math.sin(roll) * Math.cos(pitch[i])
           );
         }),
-      ),
+      );
+    });
+    return {
+      x: ease(points.map((p) => p.x)),
+      y: ease(resting),
+      z: ease(points.map((p) => p.z)),
+      bank: curveThrough(clock, bank),
+      heading: curveThrough(clock, facing),
+      pitch: curveThrough(clock, pitch),
       steer: ease(channels.steering.map((v) => v / 100)),
     };
   });
@@ -283,7 +317,6 @@ export function buildLapCoach(
     trackLengthM,
     /** Laps with a recorded position, whose driven line can be painted. */
     traced: lines.flatMap((line, i) => (line.recorded ? [i] : [])),
-    /** Where a lap's car ran at `d`, on the road surface. */
     trace: point,
   };
 }

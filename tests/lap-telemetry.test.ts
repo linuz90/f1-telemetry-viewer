@@ -1,15 +1,12 @@
 import {
   buildLapCoach,
+  TYRES,
   roadSection,
   coachStops,
   buildCoachChecks,
 } from "../src/analysis/lapCoach";
 import { curveThrough, eased } from "../src/analysis/carMotion";
-import {
-  buildLapLine,
-  buildTrackMapGeometry,
-  type LapLine,
-} from "../src/analysis/trackMap";
+import type { LapLine } from "../src/analysis/trackMap";
 import austria from "../src/assets/track-maps/spielberg.json";
 import cockpit from "../src/assets/cockpit/spielberg.json";
 import assert from "node:assert/strict";
@@ -1655,27 +1652,44 @@ test("a replay never steps back at the finish, whatever the last samples hold", 
     }
 });
 
-test("height survives preparation and resampling independently of heading", () => {
-  const a = lap("a", {}, {}, (channels) => {
-    channels["motion.position.x"] = channels.lap_distance.map((d) => d);
-    channels["motion.position.z"] = channels.lap_distance.map(() => 10);
-    channels["motion.position.y"] = channels.lap_distance.map(
-      (d) => d / 50 - 42,
-    );
-  });
-  const series = buildLapSeries([a]);
-  const pos = series.laps[0].position!;
-  assert.ok(Math.abs(valueAt(series.grid, pos.y!, 1000) + 22) < 0.001);
-  const map = buildTrackMapGeometry(
-    austria as Parameters<typeof buildTrackMapGeometry>[0],
-  );
-  const line = buildLapLine(map, series.grid, TRACK_LENGTH, pos);
-  const car = buildLapCoach(series, [line], cockpit.edges, 4).sample(
-    1000,
-    1,
-  ).car;
-  assert.ok(Math.abs(car.y + 22.138) < 0.001);
-  assert.ok(Math.abs(car.heading - austria.rotation) < 0.001);
+test("every tyre stays on the drawn road, with one always touching it", () => {
+  const series = buildLapSeries([lap("a", {})]);
+  const line = middleLine(series.grid);
+  // At a crawl, so easing over time doesn't blend one bit of road into the next.
+  series.grid.forEach((d, i) => (series.laps[0].clock[i] = d / 2));
+  const coach = buildLapCoach(series, [line], cockpit.edges, 4);
+  const metres = cockpit.edges.length / TRACK_LENGTH;
+  for (let d = 10; d < TRACK_LENGTH - 10; d += 7) {
+    const { car } = coach.sample(d, 0);
+    const roll = Math.atan(car.bank);
+    const gaps = TYRES.map(([right, ahead]) => {
+      const along = ahead * Math.cos(car.pitch),
+        across = right * Math.cos(roll);
+      const x =
+          car.x +
+          along * Math.cos(car.heading) -
+          across * Math.sin(car.heading),
+        z =
+          car.z +
+          along * Math.sin(car.heading) +
+          across * Math.cos(car.heading);
+      const height =
+        car.y +
+        ahead * Math.sin(car.pitch) -
+        right * Math.sin(roll) * Math.cos(car.pitch);
+      // The gate square to this tyre, found by stepping along the road.
+      let gate = d * metres + along;
+      let road = roadSection(cockpit.edges, gate);
+      for (let k = 0; k < 4; k += 1) {
+        gate += (z - road.z) * road.nx - (x - road.x) * road.nz;
+        road = roadSection(cockpit.edges, gate);
+      }
+      const offset = (x - road.x) * road.nx + (z - road.z) * road.nz;
+      return height - (road.y + offset * road.bank);
+    });
+    const lowest = Math.min(...gaps);
+    assert.ok(Math.abs(lowest) < 0.02, `${d} m: ${lowest} m off the road`);
+  }
 });
 
 function coachTip(

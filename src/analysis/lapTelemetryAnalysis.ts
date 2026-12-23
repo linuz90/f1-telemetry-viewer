@@ -351,10 +351,11 @@ export interface PreparedLap {
   wearStartPct?: number;
   /**
    * The car's position in the game's world frame, metres, when the recording
-   * has it (`motion.position.x/z`, optional `y` for elevation, off by default in Pits n' Giggles). The
-   * road in `trackMap.ts` is in the same frame.
+   * has it (`motion.position.x/z`). The road in `trackMap.ts` is in the same
+   * frame. The height (`y`) is left out: the road is drawn from the game's
+   * gates, and a car placed by its own height would float or sink.
    */
-  position?: { x: Float64Array; y?: Float64Array; z: Float64Array };
+  position?: { x: Float64Array; z: Float64Array };
   /**
    * Where the car pointed, radians in the same world frame, when recorded
    * (`motion.yaw`, part of the same Position preset). Unwrapped, so it runs
@@ -779,9 +780,6 @@ export function prepareLap(
     keep.filter(hasPosition).length >= keep.length * RECORDED_MIN_SHARE
       ? {
           x: reachLine(d, channel("motion.position.x", hasPosition)),
-          y: recorded("motion.position.y")
-            ? channel("motion.position.y")
-            : undefined,
           z: reachLine(d, channel("motion.position.z", hasPosition)),
         }
       : undefined;
@@ -789,7 +787,6 @@ export function prepareLap(
   const position = raw &&
     steadied && {
       x: steadied(raw.x),
-      y: raw.y && steadied(raw.y),
       z: steadied(raw.z),
     };
   // Unwrapped after the gaps are held, so a gap that spans the wrap at ±π
@@ -878,7 +875,7 @@ export interface LapSeries {
   /** See `PreparedLap.ersRecorded`. */
   ersRecorded: { store: boolean; mode: boolean };
   /** World position at each grid point; see `PreparedLap.position`. */
-  position?: { x: Float32Array; y?: Float32Array; z: Float32Array };
+  position?: { x: Float32Array; z: Float32Array };
   /** Where the car pointed at each grid point; see `PreparedLap.yaw`. */
   yaw?: Float32Array;
   /** Road, kerb or off at each grid point; see `PreparedLap.surface`. */
@@ -978,7 +975,6 @@ export function buildLapSeries(laps: readonly PreparedLap[]): LapSeriesSet {
       ersRecorded: lap.ersRecorded,
       position: lap.position && {
         x: resample(lap, lap.position.x, grid),
-        y: lap.position.y && resample(lap, lap.position.y, grid),
         z: resample(lap, lap.position.z, grid),
       },
       yaw: lap.yaw && resample(lap, lap.yaw, grid),

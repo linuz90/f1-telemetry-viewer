@@ -2,7 +2,7 @@ import * as T from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { halo, monocoque, stripes } from "./bodywork";
 import { bodyMaterial, painted, type Finish } from "./finish";
-import type { CoachFrame } from "../../../analysis/lapCoach";
+import { TYRES, type CoachFrame } from "../../../analysis/lapCoach";
 
 /** A slick, with wear bands around it that stay legible as it spins. */
 function treadMaterial() {
@@ -277,9 +277,9 @@ export function makeCar(ghost: boolean, accent: string, band = "#929298") {
       i === 2 ? graphite : carbon,
       0.014,
     ).rotation.x = -0.14;
+  for (const [x, ahead] of TYRES)
+    wheel(x, -ahead, ahead > 0 ? 0.332 : 0.39, ahead > 0);
   for (const s of [-1, 1]) {
-    wheel(0.795 * s, -2.45, 0.332, true);
-    wheel(0.76 * s, 1.1, 0.39, false);
     box(0.935 * s, 0.195, -3.04, 0.032, 0.245, 0.57, ice, 0.015);
     for (const h of [0.255, 0.48]) {
       blade(

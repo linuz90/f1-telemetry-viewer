@@ -20,11 +20,7 @@ export function racingLines(coach: CoachModel, colors: string[]) {
     for (let k = 0; k <= count; k++) {
       const p = coach.trace(index, Math.min(k * STEP_M, coach.trackLengthM));
       for (const s of [width / 2, -width / 2])
-        positions.push(
-          p.x + p.nx * s,
-          p.ground + p.bank * s + lift,
-          p.z + p.nz * s,
-        );
+        positions.push(p.x + p.nx * s, p.y + p.bank * s + lift, p.z + p.nz * s);
       const j = k * 2;
       if (k) indices.push(j - 2, j - 1, j, j, j - 1, j + 1);
     }
