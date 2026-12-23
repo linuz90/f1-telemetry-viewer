@@ -1,4 +1,4 @@
-import { CircleHelp, PanelTop, X } from "lucide-react";
+import { CircleHelp, PanelTop, Video, VideoOff, X } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   coachStops,
@@ -16,10 +16,13 @@ import {
 } from "../../analysis/lapTelemetryAnalysis";
 import { buildLapLine, buildTrackMarkers } from "../../analysis/trackMap";
 import { LAP_POSITION_HINT_STORAGE_KEY } from "../../constants/storage";
+import type { LapCandidate } from "../../analysis/lapTelemetrySelection";
 import { useTrackMap } from "../../hooks/useTrackMap";
 import { cn } from "../../utils/cn";
+import { msToLapTime } from "../../utils/format";
 import { readStoredBoolean, writeStoredBoolean } from "../../utils/storage";
 import { getTrackCorners, getTrackId } from "../../utils/tracks";
+import { buttonVariants } from "../ui/Button";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { Skeleton } from "../ui/Skeleton";
 import { wellClass } from "../ui/surfaces";
@@ -32,6 +35,7 @@ import { LapReadout } from "./LapReadout";
 import { LapGapHeadline, LapTipsList, signed, timeClass } from "./LapTipsList";
 import { LapTraceCharts } from "./LapTraceCharts";
 import { LapTrackMap } from "./LapTrackMap";
+import { recordingLabel } from "./labels";
 import { useLapPanels, useMapLayer } from "./lapView";
 import { MAP_LAYERS, type MapLayer } from "./mapLayers";
 import { DEFAULT_PANE_VISIBILITY, PANE_IDS, usePaneVisibility } from "./panes";
@@ -71,6 +75,58 @@ function incidentRunUpStart(
   return Math.max(0, incidentM - INCIDENT_MAX_RUNUP_M, turnBefore);
 }
 
+/** The player's quickest lap here with a position, and whether any save has one. */
+export interface OnboardOffer {
+  lap?: LapCandidate;
+  recording: boolean;
+}
+
+/**
+ * Where the cockpit would be, when lap A never recorded where the car was:
+ * why, and the one step that gets an onboard.
+ */
+function NoOnboard({
+  lap,
+  recording,
+  onShow,
+}: OnboardOffer & { onShow: (lap: LapCandidate) => void }) {
+  return (
+    <div className="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-tone-950/40 px-3 py-1.5 text-xs text-tone-400">
+      <VideoOff className="size-3.5 shrink-0 text-tone-500" />
+      <p className="min-w-0 flex-1">
+        <span className="text-tone-200">No onboard for this lap.</span>{" "}
+        {lap ? (
+          "It was saved without the car's position."
+        ) : recording ? (
+          "It was saved without the car's position. Your newer saves have it, so your next lap here gets one."
+        ) : (
+          <>
+            It was saved without the car's position. For your next laps, turn on
+            Position X, Position Z and Yaw in Pits n' Giggles, under Lap
+            analyzer sensors.
+          </>
+        )}
+      </p>
+      {lap && (
+        <button
+          type="button"
+          onClick={() => onShow(lap)}
+          className={cn(
+            buttonVariants({ variant: "secondary", size: "sm" }),
+            "shrink-0",
+          )}
+        >
+          <Video className="size-3.5 text-chart-you" />
+          Watch your {msToLapTime(lap.lapTimeMs)}
+          <span className="text-tone-500">
+            {recordingLabel(lap.recording, lap.ref.driverIndex)}
+          </span>
+        </button>
+      )}
+    </div>
+  );
+}
+
 type ZoomPreset = "all" | "s1" | "s2" | "s3";
 
 /**
@@ -87,7 +143,12 @@ export function LapComparisonView({
   incidentAtM,
   hideGap = false,
   footer,
+  onboard,
+  onShowOnboard,
 }: {
+  /** What can still show the Onboard when lap A cannot. */
+  onboard?: OnboardOffer;
+  onShowOnboard?: (lap: LapCandidate) => void;
   slots: readonly SlotLap[];
   laps: readonly PreparedLap[];
   loadedLaps?: readonly PreparedLap[];
@@ -261,7 +322,9 @@ export function LapComparisonView({
   // The Onboard stage opens wherever the layout has a cockpit, until folded.
   const [panels, setPanels] = useLapPanels();
   const hasStage = !!lines && hasCockpit(layout);
-  const cockpit = hasStage && (panels.onboard ?? true);
+  const wantStage = hasStage && (panels.onboard ?? true);
+  // The onboard is the lap as driven, so it needs that lap's own position.
+  const cockpit = wantStage && lines[0].recorded;
   const [mode, setMode] = useState<"Coach" | "Free">("Coach");
 
   const stops = useMemo(
@@ -527,8 +590,8 @@ export function LapComparisonView({
         <PanelToggle
           icon={PanelTop}
           label="Onboard"
-          open={cockpit}
-          onClick={() => setPanels({ ...panels, onboard: !cockpit })}
+          open={wantStage}
+          onClick={() => setPanels({ ...panels, onboard: !wantStage })}
         />
       )}
       <TracePaneMenu
@@ -548,29 +611,32 @@ export function LapComparisonView({
     </>
   );
 
-  const positionHint = trackMap && !hasLine && !positionHintDismissed && (
-    <p className="flex items-start justify-between gap-3 rounded-lg bg-tone-800/40 px-3 py-2 text-xs text-tone-400">
-      <span>
-        To compare racing lines, record the car's position: turn on{" "}
-        <span className="text-tone-200">Position X</span>,{" "}
-        <span className="text-tone-200">Position Z</span> and{" "}
-        <span className="text-tone-200">Yaw</span> in the Lap analyzer's sensors
-        in Pits n' Giggles. Yaw turns each car on the map to show its slip
-        through corners.
-      </span>
-      <button
-        type="button"
-        aria-label="Dismiss"
-        onClick={() => {
-          setPositionHintDismissed(true);
-          writeStoredBoolean(LAP_POSITION_HINT_STORAGE_KEY, true);
-        }}
-        className="-m-1 shrink-0 rounded-md p-1 text-tone-500 transition-colors hover:bg-tone-800 hover:text-tone-200"
-      >
-        <X className="size-3.5" />
-      </button>
-    </p>
-  );
+  const positionHint = trackMap &&
+    !hasStage &&
+    !hasLine &&
+    !positionHintDismissed && (
+      <p className="flex items-start justify-between gap-3 rounded-lg bg-tone-800/40 px-3 py-2 text-xs text-tone-400">
+        <span>
+          To compare racing lines, record the car's position: turn on{" "}
+          <span className="text-tone-200">Position X</span>,{" "}
+          <span className="text-tone-200">Position Z</span> and{" "}
+          <span className="text-tone-200">Yaw</span> in the Lap analyzer's
+          sensors in Pits n' Giggles. Yaw turns each car on the map to show its
+          slip through corners.
+        </span>
+        <button
+          type="button"
+          aria-label="Dismiss"
+          onClick={() => {
+            setPositionHintDismissed(true);
+            writeStoredBoolean(LAP_POSITION_HINT_STORAGE_KEY, true);
+          }}
+          className="-m-1 shrink-0 rounded-md p-1 text-tone-500 transition-colors hover:bg-tone-800 hover:text-tone-200"
+        >
+          <X className="size-3.5" />
+        </button>
+      </p>
+    );
 
   // The one transport for the lap, under the cockpit where there is one.
   const stage = (
@@ -581,6 +647,15 @@ export function LapComparisonView({
       weather={laps[0].context.weather}
       compound={laps[0].context.compound}
       onReady={setReady}
+      notice={
+        wantStage &&
+        !cockpit && (
+          <NoOnboard
+            {...(onboard ?? { recording: false })}
+            onShow={(lap) => onShowOnboard?.(lap)}
+          />
+        )
+      }
       series={series}
       lines={lines ?? []}
       batteryMj={ersCapacityJ(laps[0].context) / 1_000_000}

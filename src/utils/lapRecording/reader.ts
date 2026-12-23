@@ -442,7 +442,7 @@ export async function openLapArchive(
  * the manifest, completeness rules, pairing, or anything else a manifest is
  * computed from changes.
  */
-export const LAP_MANIFEST_CACHE_VERSION = 5;
+export const LAP_MANIFEST_CACHE_VERSION = 6;
 
 /**
  * Open a `.pngt` and build its manifest: session metadata, drivers, and every
@@ -576,6 +576,9 @@ export async function openLapRecording(
     weather: pairing?.weather,
     timeOfDay: pairing?.timeOfDay,
     ersMaxCapacityJ: pairing?.ersMaxCapacityJ,
+    position:
+      "motion.position.x" in file.sensors &&
+      "motion.position.z" in file.sensors,
     drivers,
   };
 
@@ -698,6 +701,7 @@ export function summarizeLapRecording(
     playerIndex: manifest.playerIndex,
     imported: manifest.imported,
     friendIndex: manifest.friendIndex,
+    position: manifest.position,
     completeLapCount,
     drivers,
   };

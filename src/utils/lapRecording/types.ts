@@ -29,8 +29,8 @@ export type LapChannel =
   | "tyre_wear.fr"
   | "tyre_wear.rl"
   | "tyre_wear.rr"
-  // Off by default in Pits n' Giggles' Lap analyzer settings; a recording
-  // has them only when the driver turned them on.
+  // Off by default in Pits n' Giggles' Lap analyzer settings up to
+  // 5.0.0-beta.5; the next one records position and yaw unless turned off.
   | "motion.position.x"
   | "motion.position.y"
   | "motion.position.z"
@@ -126,6 +126,8 @@ export interface LapRecordingManifest {
   imported?: boolean;
   /** The friend's car in an import; the other cars are the rest of their session. */
   friendIndex?: number;
+  /** Its laps recorded where the car was. Absent where the server predates it. */
+  position?: boolean;
   drivers: RecordedDriver[];
 }
 
@@ -148,6 +150,8 @@ export interface LapRecordingSummary {
   playerIndex?: number;
   imported?: boolean;
   friendIndex?: number;
+  /** Its laps recorded where the car was. Absent where the server predates it. */
+  position?: boolean;
   completeLapCount: number;
   drivers: {
     index: number;

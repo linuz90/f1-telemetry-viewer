@@ -1,4 +1,7 @@
+import { Video } from "lucide-react";
 import { listItemClass } from "../ui/surfaces";
+import { hasCockpit } from "./LapStage";
+import { getTrackId } from "../../utils/tracks";
 import { lapColorBarClass } from "./lapColorBar";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -116,6 +119,16 @@ function RowButton({
         </span>
       </span>
       <span className="flex items-center gap-1.5">
+        {hasCockpit(getTrackId(row.candidate.recording.trackName) ?? "") &&
+          row.candidate.recording.position && (
+            <span
+              title="Has an onboard"
+              aria-label="Has an onboard"
+              className="text-chart-you"
+            >
+              <Video className="size-3.5" />
+            </span>
+          )}
         {row.candidate.compound && (
           <CompoundSwatchLabel
             compound={row.candidate.compound}

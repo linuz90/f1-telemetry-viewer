@@ -6,7 +6,7 @@ import {
   type LapSeriesSet,
   type LapComparison,
 } from "./lapTelemetryAnalysis";
-import { curveThrough, eased, likelyLine } from "./carMotion";
+import { curveThrough, eased } from "./carMotion";
 import { unwrapAngles, type LapLine } from "./trackMap";
 
 export type RoadEdges = readonly (readonly number[])[];
@@ -96,12 +96,12 @@ const CAR_WIDTH_M = 1.9;
 const FADE_OVERLAP = 0.4;
 /** Eases a car's rattle over kerbs, and keeps every steering move. */
 const RATTLE_EASE_S = 0.06;
-/**
- * Turns a likely line as progressively as a driver does. Fitted to recorded
- * laps at three circuits: the sharpest turning in a lap then matches theirs.
- */
-const LIKELY_TURN_EASE_S = 0.4;
 
+/**
+ * The replay of lap A, which must have a recorded position. Lap B is a car
+ * only with its own; without one it is a distance along the lap (`marker`),
+ * never a place on the road.
+ */
 export function buildLapCoach(
   series: LapSeriesSet,
   lines: LapLine[],
@@ -111,25 +111,10 @@ export function buildLapCoach(
   const { grid, laps, trackLengthM, gaps } = series;
   const [a, b] = laps;
   const scale = edges.length / trackLengthM;
-  const likely = lines.every((line) => line.recorded)
-    ? null
-    : likelyLine(edges.length, (gate) => roadSection(edges, gate));
   function point(index: number, d: number) {
     const line = lines[index];
     let station = d * scale;
     let road = roadSection(edges, station);
-    if (!line.recorded) {
-      const offset = likely!(station);
-      const ground = road.y + offset * road.bank;
-      return {
-        ...road,
-        x: road.x + road.nx * offset,
-        y: ground,
-        z: road.z + road.nz * offset,
-        ground,
-        offset,
-      };
-    }
     const x = valueAt(grid, line.x, d),
       z = valueAt(grid, line.y, d);
     // Distance and gate fraction can disagree by several metres. Project along
@@ -143,17 +128,14 @@ export function buildLapCoach(
     const ground = road.y + offset * road.bank;
     const height = laps[index].position?.y;
     const y = height ? valueAt(grid, height, d) - CHASSIS_HEIGHT_M : ground;
-    return { ...road, x, y, z, ground, offset };
+    return { ...road, x, y, z, ground, offset, station };
   }
   /** Which way a lap's car points at `d`, from the direction it moves in. */
   function direction(index: number, d: number) {
     const speed = valueAt(grid, laps[index].channels.speed, d);
     // Equivalent rear slip look-ahead fitted to the Austria onboard.
     const ahead = d + clamp(0.003 * (speed / 3.6) ** 2 - 1.6, 0, 6);
-    // A recording stops at the line. A likely line carries on round.
-    const aim = lines[index].recorded
-      ? clamp(ahead, 3, trackLengthM - 3)
-      : ahead;
+    const aim = clamp(ahead, 3, trackLengthM - 3);
     const prev = point(index, aim - 3),
       next = point(index, aim + 3);
     if (Math.hypot(next.z - prev.z, next.x - prev.x) > 1)
@@ -164,6 +146,7 @@ export function buildLapCoach(
   // Each car's whole lap, eased over time on its own clock.
   const motions = laps.map(({ clock, channels }, index) => {
     const { recorded, heading } = lines[index];
+    if (!recorded) return null;
     const points = Array.from(grid, (d) => point(index, d));
     const heights = points.map((p) => p.y);
     const ease = (values: ArrayLike<number>, over = RATTLE_EASE_S) =>
@@ -176,7 +159,6 @@ export function buildLapCoach(
       heading: ease(
         heading ??
           unwrapAngles(Float64Array.from(grid, (d) => direction(index, d))),
-        recorded ? RATTLE_EASE_S : LIKELY_TURN_EASE_S,
       ),
       pitch: ease(
         Array.from(grid, (d) => {
@@ -193,7 +175,7 @@ export function buildLapCoach(
   });
   function pose(index: number, d: number) {
     const { clock, channels } = laps[index];
-    const motion = motions[index];
+    const motion = motions[index]!;
     const t = valueAt(grid, clock, d);
     return {
       x: motion.x(t),
@@ -212,7 +194,12 @@ export function buildLapCoach(
     const duration = b?.clock.at(-1) ?? 0;
     const ghostD =
       duration > 0 ? valueAt(b.clock, grid, (time + lead) % duration) : null;
-    const other = ghostD === null ? null : pose(1, ghostD);
+    const other = ghostD === null || !motions[1] ? null : pose(1, ghostD);
+    // Without a position B is only a distance: the cross-section of the road
+    // where your own car is at that lap distance.
+    const gate =
+      ghostD === null || motions[1] ? null : point(0, ghostD).station;
+    const gapM = gate === null ? 0 : gate - point(0, d).station;
     // The ghost's place in your car's frame. It fades only once most of the
     // two cars overlaps, and goes only where they coincide.
     const dx = other ? other.x - car.x : 0,
@@ -245,6 +232,13 @@ export function buildLapCoach(
         behind,
         opacity: apart * apart * (3 - 2 * apart),
       },
+      marker:
+        gate === null
+          ? null
+          : {
+              ...roadSection(edges, gate),
+              aheadM: gapM - Math.round(gapM / edges.length) * edges.length,
+            },
       time,
       rpm: valueAt(grid, a.channels.rpm, d),
       gear: a.channels.gear[Math.min(i, grid.length - 1)],
@@ -257,16 +251,13 @@ export function buildLapCoach(
     };
   }
   // Bake a faint pair of tyre tracks into the road around the available
-  // driven lines, or the likely one. Pressure averaged over 30 m, heading
-  // change over 14 m.
+  // driven lines. Pressure averaged over 30 m, heading change over 14 m.
   function wear(m: number) {
     const d = m / scale;
     const recorded = lines.flatMap((line, i) =>
       line.recorded ? [point(i, d).offset] : [],
     );
-    const offset = recorded.length
-      ? recorded.reduce((sum, v) => sum + v, 0) / recorded.length
-      : (likely?.(m) ?? 0);
+    const offset = recorded.reduce((sum, v) => sum + v, 0) / recorded.length;
     const first = roadSection(edges, m - 7),
       last = roadSection(edges, m + 7);
     const curve = Math.hypot(last.nx - first.nx, last.nz - first.nz);

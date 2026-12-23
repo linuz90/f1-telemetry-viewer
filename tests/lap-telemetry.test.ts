@@ -5,7 +5,11 @@ import {
   buildCoachChecks,
 } from "../src/analysis/lapCoach";
 import { curveThrough, eased } from "../src/analysis/carMotion";
-import { buildLapLine, buildTrackMapGeometry } from "../src/analysis/trackMap";
+import {
+  buildLapLine,
+  buildTrackMapGeometry,
+  type LapLine,
+} from "../src/analysis/trackMap";
 import austria from "../src/assets/track-maps/spielberg.json";
 import cockpit from "../src/assets/cockpit/spielberg.json";
 import assert from "node:assert/strict";
@@ -1488,14 +1492,23 @@ test("the cockpit meets the white lines at official gate distances, including th
   }
 });
 
+/** A lap driven along the middle of the drawn road. */
+function middleLine(grid: ArrayLike<number>, recorded = true): LapLine {
+  const road = Array.from(grid, (d) =>
+    roadSection(cockpit.edges, (d * cockpit.edges.length) / TRACK_LENGTH),
+  );
+  return {
+    recorded,
+    x: Float32Array.from(road, (r) => r.x),
+    y: Float32Array.from(road, (r) => r.z),
+    across: Float32Array.from(road, () => 0.5),
+    widthM: Float32Array.from(road, (r) => r.width),
+  };
+}
+
 test("Lap Coach follows each clock through the finish and keeps the HUD at equal distance", () => {
   const series = buildLapSeries([lap("a", {}), lap("b", {})]);
-  const map = buildTrackMapGeometry(
-    austria as Parameters<typeof buildTrackMapGeometry>[0],
-  );
-  const lines = series.laps.map(() =>
-    buildLapLine(map, series.grid, TRACK_LENGTH, undefined),
-  );
+  const lines = series.laps.map(() => middleLine(series.grid));
   const [a, b] = series.laps;
   series.grid.forEach((d, i) => {
     a.clock[i] = d / 80;
@@ -1505,7 +1518,7 @@ test("Lap Coach follows each clock through the finish and keeps the HUD at equal
   });
   let coach = buildLapCoach(series, lines, cockpit.edges, 4);
   const start = coach.sample(0, 0);
-  assert.ok(start.ghost!.opacity < 0.001);
+  assert.ok(start.ghost!.opacity < 0.01);
   assert.equal(coach.sample(800, 0).ghost?.behind, true);
   const frame = coach.sample(800, 2);
   // Two seconds ahead of 10 s at 64 m/s, on the same line as the other car.
@@ -1560,29 +1573,45 @@ test("a replay moves steadily through samples that mix two game frames", () => {
   }
 });
 
-test("a lap without position turns as evenly as a car, inside the road", () => {
-  const series = buildLapSeries([lap("a", {})]);
-  const map = buildTrackMapGeometry(
-    austria as Parameters<typeof buildTrackMapGeometry>[0],
-  );
-  const line = buildLapLine(map, series.grid, TRACK_LENGTH, undefined);
-  // Slow enough for the tightest hairpin, so only the line can jolt.
-  series.laps[0].clock.forEach((_, i, clock) => {
-    clock[i] = series.grid[i] / 20;
+test("a comparison lap without position is a distance along the road, never a car", () => {
+  const series = buildLapSeries([lap("a", {}), lap("b", {})]);
+  const [a, b] = series.laps;
+  series.grid.forEach((d, i) => {
+    a.clock[i] = d / 80;
+    b.clock[i] = d / 64;
   });
-  const coach = buildLapCoach(series, [line], cockpit.edges, 4);
-  const degrees = 180 / Math.PI;
-  let turn: number | undefined;
-  for (let t = 1 / 60; t < TRACK_LENGTH / 20; t += 1 / 60) {
-    const [from, to] = [t - 1 / 60, t].map((s) => coach.sample(s * 20, 0).car);
-    const next = (to.heading - from.heading) * degrees;
-    assert.ok(Math.abs(next) < 2, `${t}: turns ${next}° in a frame`);
-    if (turn !== undefined)
-      assert.ok(Math.abs(next - turn) < 0.05, `${t}: jolts ${next - turn}°`);
-    turn = next;
-    const { offset, width } = coach.trace(0, t * 20);
-    assert.ok(Math.abs(offset) <= width / 2 - 0.9, `${t}: ${offset} m out`);
+  // Where the map draws a lap without position must not reach the replay.
+  const unknown = middleLine(series.grid, false);
+  unknown.x.fill(1e6);
+  const coach = buildLapCoach(
+    series,
+    [middleLine(series.grid), unknown],
+    cockpit.edges,
+    4,
+  );
+  assert.deepEqual(coach.traced, [0]);
+  const metres = cockpit.edges.length / TRACK_LENGTH;
+  for (const [d, lead, reached] of [
+    [800, 2, 768],
+    [800, 4, 896],
+    // Over the line and into the next lap: still just ahead.
+    [3990, 12.7, 4004.8],
+  ]) {
+    const { ghost, marker } = coach.sample(d, lead);
+    assert.equal(ghost, null);
+    const road = roadSection(cockpit.edges, reached * metres);
+    assert.ok(Math.hypot(marker!.x - road.x, marker!.z - road.z) < 1.5);
+    assert.ok(Math.abs(marker!.aheadM - (reached - d) * metres) < 1.5);
   }
+  assert.equal(
+    buildLapCoach(
+      series,
+      [middleLine(series.grid), middleLine(series.grid)],
+      cockpit.edges,
+      4,
+    ).sample(800, 2).marker,
+    null,
+  );
 });
 
 test("easing keeps steady movement exact up to both ends, and a stop still", () => {

@@ -17,6 +17,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
 } from "react";
 import {
   buildLapCoach,
@@ -91,6 +92,8 @@ interface Props {
   setLoop: (loop: Range | null) => void;
   onLeaveZoom: () => void;
   onReady: (ready: boolean) => void;
+  /** Stands where the cockpit would, for a lap that has none. */
+  notice?: ReactNode;
 }
 
 /**
@@ -267,6 +270,7 @@ export function LapStage(props: Props) {
       role="region"
       aria-label="Onboard"
     >
+      {props.notice}
       {open && (
         <LapCockpit
           {...props}
@@ -490,10 +494,12 @@ function Cockpit({
     const el = tag.current;
     el.hidden = !marker;
     if (marker) {
-      el.style.left = `clamp(32px, ${marker.x * 100}%, 100% - 32px)`;
+      el.textContent = name + (marker.arrow ? " " + marker.arrow : "");
+      // A long name stays whole at the edge of a phone.
+      const half = el.offsetWidth / 2 + 6;
+      el.style.left = `clamp(${half}px, ${marker.x * 100}%, 100% - ${half}px)`;
       el.style.top = marker.y * 100 + "%";
       el.style.opacity = String(marker.opacity);
-      el.textContent = name + (marker.arrow ? " " + marker.arrow : "");
     }
   }
   useEffect(() => {
@@ -556,9 +562,6 @@ function Cockpit({
     weather,
     compound,
   ]);
-  const missing = lines.flatMap((line, index) =>
-    line.recorded ? [] : [index ? "B" : "A"],
-  );
   const session = sessionTime(layout, timeOfDay);
   return (
     <div
@@ -626,10 +629,13 @@ function Cockpit({
                 {weather ? ` · ${weather}` : ""}
               </div>
             </Tooltip>
-            {missing.length > 0 && (
-              <div className="rounded bg-zinc-950/70 px-2 py-1 text-2xs">
-                Approximate line · {missing.join(" & ")}
-              </div>
+            {frame.marker && (
+              <Tooltip text="This lap has no car position. The line shows how far round it was, not where on the road.">
+                <div className="flex items-center gap-1.5 rounded bg-zinc-950/70 px-2 py-1 text-2xs">
+                  <span className="h-0.5 w-3 rounded-full bg-chart-compare" />
+                  {name}: distance only
+                </div>
+              </Tooltip>
             )}
           </div>
         </div>

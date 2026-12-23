@@ -7,6 +7,7 @@ import { fitOut, surroundings, weld } from "./finish";
 import { addLens } from "./lens";
 import { bakeOpenness, carShade } from "./shade";
 import { racingLines } from "./lines";
+import { distanceLine } from "./marker";
 import { lightingFor } from "./lighting";
 import { sunlight } from "./world";
 import { COMPOUND_COLORS } from "../../../constants/colors";
@@ -61,7 +62,8 @@ export function createRenderer(
   );
   const ghost = makeCar(true, colors[1]);
   const lines = racingLines(coach, colors);
-  scene.add(car.root, ghost.root, lines);
+  const line = distanceLine(colors[1]);
+  scene.add(car.root, ghost.root, line.root, lines);
   camera.position.set(0, 1.15, 0);
   camera.rotation.x = -T.MathUtils.degToRad(6.4);
   car.root.add(camera);
@@ -92,6 +94,8 @@ export function createRenderer(
       const other = frame.ghost;
       if (other) ghost.update(other, other.opacity);
       else ghost.root.visible = false;
+      const at = frame.marker;
+      if (at) line.update(at);
       // Paint racing lines only in the forward view.
       lines.visible = false;
       mirrors.draw(renderer, scene);
@@ -99,6 +103,20 @@ export function createRenderer(
       lines.visible = showLines;
       if (other?.behind) ghost.root.visible = false;
       lens.render(scene, camera, moving);
+      if (at) {
+        if (at.aheadM < 1.5)
+          return at.aheadM < -1.5
+            ? { x: 0.94, y: 0.66, arrow: "↓", opacity: 1 }
+            : null;
+        tag.set(at.x, at.y + 0.3 + at.aheadM * 0.03, at.z).project(camera);
+        if (tag.z > 1 || Math.abs(tag.x) > 1.4) return null;
+        return {
+          x: (T.MathUtils.clamp(tag.x, -0.88, 0.88) + 1) / 2,
+          y: T.MathUtils.clamp((1 - tag.y) / 2, 0.18, 0.7),
+          arrow: "",
+          opacity: 1,
+        };
+      }
       if (!other) return null;
       if (other.behind) return { x: 0.94, y: 0.66, arrow: "↓", opacity: 1 };
       if (other.opacity === 0) return null;
