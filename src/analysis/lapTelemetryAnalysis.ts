@@ -572,34 +572,50 @@ function lapClock(
  */
 const STEADY_HALF_WINDOW_S = 0.25;
 
+/** The first and last samples of a flying lap sit a frame or two from the line, never this far. */
+const LINE_REACH_M = 10;
+
 /**
  * A recorded sample can mix two game frames: the clock or the car's position
  * is often one frame (17 ms) late against the distance, over a metre at
  * speed. Played back, the car stalls and leaps. Moving average over time,
  * shrinking symmetrically at the ends, so the end values stay exact.
+ *
+ * The line itself (index 0 and n - 1) is left out when the recording starts
+ * or ends away from it: a race's first lap starts on the grid, hundreds of
+ * metres on but no time later, and averaging the two would freeze the clock.
  */
-function steady(values: Float64Array, t: Float64Array): Float64Array {
+function steady(
+  d: Float64Array,
+  values: Float64Array,
+  t: Float64Array,
+): Float64Array {
   const n = values.length;
+  const first = d[1] - d[0] > LINE_REACH_M ? 1 : 0;
+  const last = d[n - 1] - d[n - 2] > LINE_REACH_M ? n - 2 : n - 1;
   const pass = (source: Float64Array) => {
-    const out = new Float64Array(n);
-    let lo = 0;
-    let hi = 0;
+    const out = Float64Array.from(source);
+    let lo = first;
+    let hi = first;
     let sum = 0;
-    for (let i = 0; i < n; i += 1) {
-      const half = Math.min(STEADY_HALF_WINDOW_S, t[i] - t[0], t[n - 1] - t[i]);
-      while (hi < n && (hi <= i || t[hi] <= t[i] + half)) sum += source[hi++];
+    for (let i = first; i <= last; i += 1) {
+      const half = Math.min(
+        STEADY_HALF_WINDOW_S,
+        t[i] - t[first],
+        t[last] - t[i],
+      );
+      while (hi <= last && (hi <= i || t[hi] <= t[i] + half))
+        sum += source[hi++];
       while (lo < i && t[lo] < t[i] - half) sum -= source[lo++];
       out[i] = sum / (hi - lo);
     }
-    out[0] = source[0];
-    out[n - 1] = source[n - 1];
+    out[first] = source[first];
+    out[last] = source[last];
     return out;
   };
   return pass(pass(values));
 }
 
-/** The first and last samples sit a frame or two from the line, never this far. */
-const LINE_REACH_M = 10;
 /** Samples the direction to the line is read over, past any late one. */
 const LINE_REACH_SAMPLES = 8;
 
@@ -632,6 +648,7 @@ function replayClock(
       (d[i] - d[i - 1]) / Math.max((speed[i] + speed[i - 1]) / 7.2, 1);
   }
   const drift = steady(
+    d,
     t.map((value, i) => value - travel[i]),
     t,
   );
@@ -658,6 +675,7 @@ function alongPath(
   for (let i = 1; i < d.length; i += 1)
     path[i] = path[i - 1] + Math.hypot(x[i] - x[i - 1], z[i] - z[i - 1]);
   const ahead = steady(
+    d,
     path.map((value, i) => value - d[i]),
     t,
   );
@@ -744,20 +762,6 @@ export function prepareLap(
     return out;
   };
 
-  const speed = channel("speed");
-  const { t, clockDriftS } = lapClock(
-    d,
-    speed,
-    keep.map((sourceIndex) => (trace.lap_time_ms?.[sourceIndex] ?? NaN) / 1000),
-    context,
-    sectorStartsM,
-  );
-
-  const wear = ["tyre_wear.fl", "tyre_wear.fr", "tyre_wear.rl", "tyre_wear.rr"]
-    .filter((name) => trace[name])
-    .map((name) => channel(name)[0])
-    .filter(Number.isFinite);
-
   // A channel counts as recorded when nearly every sample the lap keeps has a
   // value. A sensor left on but never fed records only NaN, and filling the
   // gaps of a mostly empty channel would draw data that was never measured.
@@ -770,6 +774,25 @@ export function prepareLap(
     }
     return finite >= keep.length * RECORDED_MIN_SHARE;
   };
+
+  const speed = channel("speed");
+  // The clock fills its gaps from speed; without one, from the lap's average.
+  const pace = recorded("speed")
+    ? speed
+    : new Float64Array(n).fill((trackLengthM / context.lapTimeMs) * 3600);
+  const { t, clockDriftS } = lapClock(
+    d,
+    pace,
+    keep.map((sourceIndex) => (trace.lap_time_ms?.[sourceIndex] ?? NaN) / 1000),
+    context,
+    sectorStartsM,
+  );
+
+  const wear = ["tyre_wear.fl", "tyre_wear.fr", "tyre_wear.rl", "tyre_wear.rr"]
+    .filter((name) => trace[name])
+    .map((name) => channel(name)[0])
+    .filter(Number.isFinite);
+
   // A position is both axes at once: a sample missing one has neither, so a
   // gap is filled on x and z together and never mixes a real x with a guess.
   const positionX = trace["motion.position.x"];
@@ -831,7 +854,7 @@ export function prepareLap(
     trackLengthM,
     d,
     t,
-    clock: replayClock(d, t, speed),
+    clock: replayClock(d, t, pace),
     clockDriftS,
     speed,
     throttle: channel("throttle"),

@@ -1570,6 +1570,39 @@ test("a replay moves steadily through samples that mix two game frames", () => {
   }
 });
 
+test("a replay of a race's first lap leaves the grid and never freezes", () => {
+  // The grid is 250 m past the line, and the clock starts at lights out.
+  const seconds = Array.from({ length: 4000 }, (_, i) => (i + 1) / 60);
+  const distance = seconds.map((s) => 250 + (s < 6 ? 5 * s * s : 60 * s - 180));
+  const lapTimeMs = 1000 * (6 + (TRACK_LENGTH - 430) / 60);
+  const start = prepareLap(
+    Object.fromEntries(
+      Object.entries({
+        lap_distance: distance,
+        lap_time_ms: seconds.map((s) => s * 1000),
+        speed: seconds.map((s) => Math.min(60, 10 * s) * 3.6),
+        "motion.position.x": distance,
+        "motion.position.z": distance.map(() => 10),
+      }).map(([name, values]) => [name, Float32Array.from(values)]),
+    ),
+    {
+      key: "start",
+      driverName: "RUSSELL",
+      isPlayer: true,
+      sessionType: "Race",
+      standingStart: true,
+      lapNumber: 1,
+      lapTimeMs,
+    },
+    TRACK_LENGTH,
+  );
+  for (const s of [1, 5, 10, 30, 60]) {
+    const x = valueAt(start.clock, start.position!.x, s);
+    const expected = 250 + (s < 6 ? 5 * s * s : 60 * s - 180);
+    assert.ok(Math.abs(x - expected) < 2, `${s} s: ${x} m, not ${expected}`);
+  }
+});
+
 test("a comparison lap without position is a distance along the road, never a car", () => {
   const series = buildLapSeries([lap("a", {}), lap("b", {})]);
   const [a, b] = series.laps;
