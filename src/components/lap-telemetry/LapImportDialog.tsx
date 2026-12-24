@@ -101,6 +101,8 @@ function OwnerForm({ entry }: { entry: LapImport }) {
       driverIndex,
       recordings,
     );
+    // Nothing to compare: an open Lap telemetry keeps the laps it shows.
+    if (inWindow && !refs.length) return;
     // Written by hand, like the section does, so `~` and `,` stay readable.
     const laps = refs.length
       ? `&${LAPS_QUERY_PARAM}=${refs.map(lapRefKey).join(",")}`
