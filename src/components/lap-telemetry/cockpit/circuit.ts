@@ -49,7 +49,7 @@ export interface Circuit {
     height: number,
     paint: string,
     kind?: string,
-    pier?: string,
+    pierPaintOrSetback?: string | number,
     depth?: number,
   ][];
   stands: [...Placement, number, number, string?, string?][];
@@ -127,6 +127,7 @@ const paint: Record<string, string> = {
 
 /** Paints alternate along a kerb, except for the lengthwise stripes of `italy`. */
 const kerbPaint = {
+  wine: ["#701039", "white"],
   black: ["ink", "white"],
   orange: ["orange", "white"],
   red: ["kerb", "white"],
@@ -564,12 +565,14 @@ export function buildCircuit(
             pos(t, high, dx),
             ink,
           );
-        const ink = style === "tyres" ? (j % 2 ? "ice" : "indigo") : style;
+        const alternating = style === "tyres" || style === "blocks";
+        const stripe = style === "blocks" ? "red" : "indigo";
+        const ink = alternating ? (j % 2 ? "ice" : stripe) : style;
         panel(onDeck(a + (b - a) * t) ? -0.75 : -2, h, ink);
         panel(h - 0.05, h, rail ? "steel" : "concrete", -0.015);
         if (rail)
           for (const y of [0.22, 0.5]) panel(y, y + 0.065, "pearl", -0.02);
-        else if (style !== "tyres" && (b - a) / n > 2.4) {
+        else if (!alternating && (b - a) / n > 2.4) {
           // Words read left to right from the road, whichever side it is.
           const word = spans[(Math.floor(a) + j) % spans.length];
           const long = (b - a) / n;
@@ -763,7 +766,7 @@ export function buildCircuit(
     }
   }
   for (const gantry of detail.gantries) {
-    const [m, w, h, color, kind, pier = "#36b4bb", depth = 4] = gantry;
+    const [m, w, h, color, kind, pier, depth = 4] = gantry;
     const f = gate(m);
     if (kind === "wing" || kind === "arch") {
       const arch = kind === "arch";
@@ -825,7 +828,10 @@ export function buildCircuit(
       }
       continue;
     }
-    const shift = kind === "rightArm" ? w / 2 - f.width / 2 - 1.6 : 0;
+    // An arm can start behind a wide run-off without spanning both verges.
+    let shift = kind === "rightArm" ? w / 2 - f.width / 2 - 1.6 : 0;
+    if (typeof pier === "number" && (kind === "arm" || kind === "rightArm"))
+      shift = (kind === "arm" ? 1 : -1) * (f.width / 2 + pier - w / 2 + 0.24);
     const put = local(m, null, 0);
     if (kind === "lights") {
       put(w / 2 - 0.24, h / 2, 0, 0.24, h, 0.24, color);
@@ -847,10 +853,11 @@ export function buildCircuit(
         );
     if (kind === "bridge") {
       // Keep the sign at the approach face as the covered road grows behind it.
+      const ink = typeof pier === "string" ? pier : "#36b4bb";
       const centre = depth / 2 - 2;
       for (const side of [-1, 1])
-        put(side * (w / 2 + 1.6), h / 2, centre, 4, h + 3.4, depth, pier);
-      if (depth > 4) put(0, h + 0.8, centre + 1.3, w, 1.6, depth - 2.6, pier);
+        put(side * (w / 2 + 1.6), h / 2, centre, 4, h + 3.4, depth, ink);
+      if (depth > 4) put(0, h + 0.8, centre + 1.3, w, 1.6, depth - 2.6, ink);
     }
     const signWidth = kind === "truss" ? w / 2 : w;
     if (kind === "truss") {
@@ -1333,6 +1340,44 @@ export function buildCircuit(
         }
       continue;
     }
+    if (kind === "woven") {
+      // Two sets of light strips wind in opposite directions over an oval hall.
+      const f = gate(m);
+      const base = roadside(m, s, o + w / 2);
+      const band = rings(f, base, w, l, 0.83, -5);
+      const radius = (t: number) => Math.sqrt(1 - (0.53 - 1.53 * t) ** 2);
+      for (let j = 0; j <= 24; j++) {
+        const t = j / 24;
+        band(0.98 * radius(t), h * t, "#321c36");
+      }
+      for (const twist of [-1, 1]) {
+        for (let i = 0; i < 16; i++) {
+          const point = (t: number, edge: number) => {
+            const a = (i * Math.PI) / 8 + twist * t + edge;
+            const x = (w * radius(t) * Math.cos(a)) / 2;
+            const z = (l * radius(t) * Math.sin(a)) / 2;
+            return new T.Vector3(
+              base.x + f.nx * x - f.nz * z,
+              base.y + h * t,
+              base.z + f.nz * x + f.nx * z,
+            );
+          };
+          for (let j = 0; j < 24; j++) {
+            const a = j / 24,
+              b = (j + 1) / 24;
+            face(
+              point(a, -0.012),
+              point(a, 0.012),
+              point(b, 0.012),
+              point(b, -0.012),
+              "#de8ada",
+              KIND.glow,
+            );
+          }
+        }
+      }
+      continue;
+    }
     if (kind === "waterTower") {
       const base = roadside(m, s, o + w / 2);
       const band = rings(gate(m), base, w, l, 0.18, -5);
@@ -1431,6 +1476,7 @@ export function buildCircuit(
       put(w / 2 - 3, h + 0.6, 0, w + 7, 0.65, l + 1, "carbon");
       put(-0.3, h - 2, 0, 0.65, 4, l, "glass");
     }
+    if (kind === "pit" && tint) put(-0.88, h - 3.1, 0, 0.6, 0.85, l, tint);
     const roof = kind === "brick" ? "#782c40" : "tile";
     if (kind === "tent" || house)
       put(w / 2, h + 0.3, 0, w + 1, 0.6, l + 1, house ? roof : "pearl");
