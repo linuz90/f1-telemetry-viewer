@@ -53,7 +53,7 @@ export interface Circuit {
     depth?: number,
   ][];
   stands: [...Placement, number, number, string?, string?][];
-  buildings: [...Placement, string][];
+  buildings: [...Placement, string, string?][];
   screens: Placement[];
   ferrisWheels?: [
     metre: number,
@@ -1117,8 +1117,29 @@ export function buildCircuit(
       );
     }
   }
-  for (const [m, s, o, l, w, h, kind] of detail.buildings) {
+  for (const [m, s, o, l, w, h, kind, tint] of detail.buildings) {
     const put = local(m, s, o);
+    if (kind === "bleachers") {
+      // From behind the seats, the stepped deck and exposed steel frame
+      // silhouette the stadium entrance. Leave daylight under the deck.
+      const frame = tint ?? "steel";
+      const bays = Math.ceil(l / 6);
+      for (let i = 0; i < 12; i++) {
+        const x = ((i + 0.5) * w) / 12;
+        const y = h * (0.25 + (0.75 * i) / 11);
+        put(x, y, 0, w / 12, 0.48, l, frame);
+        if (i % 3 === 2) {
+          for (let j = 0; j <= bays; j++) {
+            const z = (j / bays - 0.5) * (l - 0.5);
+            put(x, y / 2 - 1, z, 0.4, y + 2, 0.4, frame);
+            put(x - w / 12, y - 2, z, w / 5, 0.22, 0.35, frame);
+          }
+          for (let level = 3; level < y; level += 4)
+            put(x, level, 0, 0.2, 0.2, l, frame);
+        }
+      }
+      continue;
+    }
     if (kind === "limestone") {
       // A street corner exposes the ends of the building as well as its front.
       const stone = h > 22 ? "#beb6a5" : "#aca69b";
@@ -1337,7 +1358,7 @@ export function buildCircuit(
       if (kind === "dome") {
         for (let i = 0; i <= 10; i++) {
           const a = (i * Math.PI) / 20;
-          band(Math.cos(a), h * Math.sin(a), "pearl");
+          band(Math.cos(a), h * Math.sin(a), tint ?? "pearl");
         }
       } else {
         band(0.63, h * 0.18, "concrete");
