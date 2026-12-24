@@ -261,7 +261,6 @@ const ENERGY_DIFF_J = 0.1 * MJ; // Material extra draw or recovery.
 const ENERGY_MATCH_J = 0.05 * MJ; // Starting/finishing charge tolerance and draw signal over 100 m.
 const MODE_HOLD_M = 10; // A sustained mode difference, as in lapEnergy.
 const POWER_SPEED_M = 30; // Speed separation must last beyond a sample or shift.
-const BUDGET_ERROR_J = 0.01 * MJ; // Maximum discrepancy in the store ledger.
 
 // --- Comparability chips ---------------------------------------------------
 
@@ -317,6 +316,8 @@ export interface PreparedLap {
   /** Availability before gap filling, including coverage at the timing lines. */
   recorded?: {
     inputs: boolean;
+    /** Stretches without pedals or speed, long enough to move a mark. */
+    inputGaps: [from: number, to: number][];
     gear: boolean;
     rpm: boolean;
     steering: boolean;
@@ -834,6 +835,19 @@ export function prepareLap(
     surface[n - 1] = surface[n - 2];
   }
 
+  const inputs = ["speed", "throttle", "brake"];
+  const inputGaps: [number, number][] = [];
+  let measuredTo = 0;
+  const measuredAt = (x: number) => {
+    if (x - measuredTo > BOUNDARY_TEST_M) inputGaps.push([measuredTo, x]);
+    measuredTo = x;
+  };
+  keep.forEach((sourceIndex, i) => {
+    if (inputs.every((name) => Number.isFinite(trace[name]?.[sourceIndex])))
+      measuredAt(d[i + 1]);
+  });
+  measuredAt(trackLengthM);
+
   // 5.0.0-beta.2 records the store only as a percentage of its capacity.
   const capacityJ = ersCapacityJ(context);
   const storeInJoules = recorded("ers.store_energy_j");
@@ -845,8 +859,9 @@ export function prepareLap(
     context,
     recorded: {
       inputs:
-        ["speed", "throttle", "brake"].every(recorded) &&
-        d.every((x, i) => i === 0 || x - d[i - 1] <= COMPLETE_LAP_TOLERANCE_M),
+        inputs.every(recorded) &&
+        inputGaps.every(([from, to]) => to - from <= COMPLETE_LAP_TOLERANCE_M),
+      inputGaps,
       gear: recorded("gear"),
       rpm: recorded("engine_rpm"),
       steering: recorded("steering"),
@@ -1640,6 +1655,14 @@ function eligible(a: PreparedLap, b: PreparedLap) {
   );
 }
 
+/** Every pedal mark in the corner was measured, not drawn across a gap. */
+function measuredThrough(lap: PreparedLap, u: CornerUnit) {
+  const end = Math.max(u.flatD, u.apexD);
+  return !lap.recorded?.inputGaps.some(
+    ([from, to]) => to > u.from && from < end,
+  );
+}
+
 type GapAt = (x: number) => number;
 function speedAt(lap: PreparedLap, d: number) {
   return valueAt(lap.d, lap.speed, d);
@@ -1787,7 +1810,8 @@ function pedalEvidence(lap: PreparedLap, u: CornerUnit, e: UnitLapEvidence) {
     if (lap.throttle[i] < lap.throttle[trough]) trough = i;
   });
   let release = u.from,
-    overlap = 0,
+    // Unknown without steering, so it never counts as less than the other's.
+    overlap = lap.recorded?.steering === false ? NaN : 0,
     coast = 0,
     unwind: number | undefined,
     half: number | undefined,
@@ -1916,12 +1940,9 @@ function storeMovements(lap: PreparedLap, from: number, to: number) {
 // saving twice or assume it could be moved through a full or empty store:
 // the only deployment trial offered here uses unused qualifying charge.
 function availableBudget(lap: PreparedLap, from: number, cost: number) {
-  const { draw, rise } = storeMovements(lap, 0, lap.trackLengthM);
-  const end = lap.ersJ.at(-1)!;
   return (
     isQualifyingSessionType(lap.context.sessionType) &&
-    Math.abs(lap.ersJ[0] + rise - draw - end) <= BUDGET_ERROR_J &&
-    end > ENERGY_DIFF_J &&
+    lap.ersJ.at(-1)! > ENERGY_DIFF_J &&
     lap.ersJ.every(
       (j, i) =>
         j >= (lap.d[i] >= from ? cost : 0) && j <= ersCapacityJ(lap.context),
@@ -2303,20 +2324,31 @@ function verdict(
         storeMovements(a, u.from, speedD).draw -
           storeMovements(b, u.from, speedD).draw,
       ) < ENERGY_DIFF_J;
+    const boost =
+      a.ersRecorded.mode && b.ersRecorded.mode && a.context.formula === "F1 26"
+        ? set.laps.map((l) =>
+            Array.from(
+              l.channels.ersMode.subarray(
+                lowerBound(set.grid, u.apexD),
+                lowerBound(set.grid, u.to),
+              ),
+              (mode) => mode === 3,
+            ),
+          )
+        : [];
+    const boosted = boost.some((on) => on.includes(true));
+    // Boost on one lap alone explains its speed as well as the gear does.
+    const boostApartM =
+      GRID_STEP_M *
+      (boost[0]?.filter((on, i) => on !== boost[1][i]).length ?? 0);
     const stronger =
-      advantage >= SPEED_DIFF_KMH && !changedLine && matchedPower;
+      advantage >= SPEED_DIFF_KMH &&
+      !changedLine &&
+      matchedPower &&
+      boostApartM < BATTERY_STRETCH_MIN_M;
     const holdsHigher = higher.held && lower.last === higher.held;
     const winnerHigher = (h.first - g.first) * sign > 0;
-    const sameBoost =
-      a.ersRecorded.mode &&
-      b.ersRecorded.mode &&
-      a.context.formula === "F1 26" &&
-      set.laps.some((l) =>
-        l.channels.ersMode
-          .subarray(lowerBound(set.grid, u.apexD), lowerBound(set.grid, u.to))
-          .includes(3),
-      );
-    const timing = sameBoost ? " with the same Boost timing" : "";
+    const timing = boosted ? " with the same Boost timing" : "";
     const taller =
       !cancelled &&
       stronger &&
@@ -2757,6 +2789,8 @@ export function compareLaps(
       advice &&
       !wash &&
       outcome.move &&
+      measuredThrough(a, first) &&
+      measuredThrough(b, first) &&
       stable(gapAt, Math.sign(net)) &&
       (outcome.costJ === undefined ||
         availableBudget(a, from, reservedJ + outcome.costJ))
@@ -2787,7 +2821,7 @@ export function compareLaps(
         let wins = 1;
         for (const lap of attempts) {
           const { set: pair, gapAt: read } = lapPair(lap);
-          if (!stable(read, -1)) continue;
+          if (!stable(read, -1) || !measuredThrough(lap, first)) continue;
           const e = unitEvidence(lap, unit);
           const other = measureCorner(unit, e, eB, read);
           if (

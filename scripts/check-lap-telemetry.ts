@@ -29,6 +29,7 @@ import {
   type PreparedLap,
   type LapTip,
 } from "../src/analysis/lapTelemetryAnalysis.ts";
+import { lapConditions } from "../src/analysis/lapConditions.ts";
 import { createLapRecordingIndex } from "../src/plugin/lap-recording-index.ts";
 import type { LapRecordingManifest } from "../src/utils/lapRecording/types.ts";
 import { isStandingStart } from "../src/utils/lapRecording/reader.ts";
@@ -151,7 +152,11 @@ async function main(): Promise<void> {
             standingStart: recorded.standingStart ?? undefined,
             lapTimeMs: recorded.lapTime,
             compound: recorded.tyreCompound,
-            weather: manifest.weather,
+            ...lapConditions(
+              manifest,
+              { driverIndex: driver.index, lapNumber: recorded.lapNumber },
+              trace.frame_id,
+            ),
             ersMaxCapacityJ: manifest.ersMaxCapacityJ,
           };
           laps.push({

@@ -853,6 +853,55 @@ test("linked turns get a single verdict with the ledger units left intact", () =
   assert.ok(Math.abs(sumOfParts(result) - result.totalS) < 1e-6);
 });
 
+test("a gear trial needs Boost at the same time on both laps", () => {
+  const gear = (shift: boolean) => (c: SyntheticChannels) => {
+    c.gear = c.lap_distance.map((d) => (shift && d > 965 && d < 1006 ? 3 : 4));
+  };
+  const boost = (from: number, to: number) => (d: number) =>
+    d > from && d < to ? 3 : 0;
+  const pair = (deployMode?: (d: number) => number) => {
+    const quick = lap(
+      "quick",
+      {
+        speedLoss: (d) =>
+          d > 950 && d < 1010 ? 4 : d >= 1010 && d < 1290 ? -7 : 0,
+        deployMode: boost(1005, 1200),
+      },
+      {},
+      gear(true),
+    );
+    const slow = lap("slow", deployMode && { deployMode }, {}, gear(false));
+    return compareLaps(slow, quick).tips[0];
+  };
+  assert.match(pair(boost(1015, 1210)).advice ?? "", /same Boost timing/);
+  assert.equal(pair(boost(0, 0)).advice, undefined);
+});
+
+test("samples or channels that were never recorded support no advice", () => {
+  const slower = { speedLoss: (d: number) => (d > 970 && d < 1250 ? 6 : 0) };
+  const tail = lap("tail", slower, {}, (c) => {
+    c.brake = c.brake.map((v, i) =>
+      c.lap_distance[i] > 1000 && c.lap_distance[i] < 1010 ? 25 : v,
+    );
+  });
+  // Without B's steering, nobody knows how long B turned on the brakes.
+  const blind = lap("blind", {}, {}, (c) => {
+    delete (c as Partial<SyntheticChannels>).steering;
+  });
+  assert.doesNotMatch(compareLaps(tail, blind).tips[0].advice ?? "", /easing/);
+
+  // Both laps brake at the same place, but B's first 25 m of it are missing.
+  const early = lap("early", {
+    speedLoss: (d) => (d > 890 && d < 980 ? 10 : 0),
+  });
+  const patchy = lap("patchy", {}, {}, (c) => {
+    c.brake = c.brake.map((v, i) =>
+      c.lap_distance[i] >= 850 && c.lap_distance[i] < 875 ? Number.NaN : v,
+    );
+  });
+  assert.equal(compareLaps(early, patchy).tips[0].advice, undefined);
+});
+
 test("brake overlap, coasting and slow throttle build require a surviving speed loss", () => {
   const slower = { speedLoss: (d: number) => (d > 970 && d < 1250 ? 6 : 0) };
   const b = lap("b");
