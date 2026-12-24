@@ -11,7 +11,7 @@ import {
   SHIFT_LIGHT_COLORS,
 } from "../../constants/colors";
 import { cn } from "../../utils/cn";
-import { ersModeLabel } from "./ers";
+import { ersModeLabel, isBoosting } from "./ers";
 
 /**
  * The instruments the onboard's HUD and the Track panel's readout share, sized
@@ -83,7 +83,7 @@ export function PedalTrace({
       { values: a.channels.brake, color: CHART_THEME.behind },
     ];
   return (
-    <div className={cn("relative overflow-hidden", className)} aria-hidden>
+    <div className={cn("relative", className)} aria-hidden>
       <div className="absolute inset-0" style={{ maskImage: ROAD_FADE }}>
         <svg
           viewBox={`0 ${-PAD} ${SPAN_M} ${100 + 2 * PAD}`}
@@ -196,7 +196,8 @@ export function ShiftLights({
 
 /**
  * The battery as a battery, its charge written over the fill. While the car
- * deploys, the rim takes the mode's colour.
+ * deploys, the rim takes the mode's colour; Boost lights the whole battery up,
+ * as the game's does.
  */
 export function Battery({
   charge,
@@ -209,8 +210,10 @@ export function Battery({
   className?: string;
 }) {
   const share = Math.round(charge * 100);
-  const rim =
-    mode !== null && Math.round(mode) > 0
+  const boost = isBoosting(mode);
+  const rim = boost
+    ? "var(--color-boost)"
+    : mode !== null && Math.round(mode) > 0
       ? ERS_MODE_COLORS[Math.round(mode)]
       : null;
   return (
@@ -223,11 +226,23 @@ export function Battery({
       )}
     >
       <span
-        className="absolute inset-0 overflow-hidden rounded-[.4em] bg-sky-950"
-        style={{ boxShadow: rim ? `0 0 0 .13em ${rim}` : undefined }}
+        className={cn(
+          "absolute inset-0 overflow-hidden rounded-[.4em]",
+          boost
+            ? "bg-[color-mix(in_srgb,var(--color-boost)_62%,#1c1f00)]"
+            : "bg-sky-950",
+        )}
+        style={{
+          boxShadow: rim
+            ? `0 0 0 .13em ${rim}${boost ? `, 0 0 1em .1em ${rim}` : ""}`
+            : undefined,
+        }}
       >
         <span
-          className="absolute inset-y-0 left-0 bg-sky-700"
+          className={cn(
+            "absolute inset-y-0 left-0",
+            boost ? "bg-boost" : "bg-sky-700",
+          )}
           style={{ width: `${charge * 100}%` }}
         />
       </span>
@@ -235,7 +250,12 @@ export function Battery({
         className="absolute left-[calc(100%+.13em)] h-[.6em] w-[.17em] rounded-r-full bg-sky-700"
         style={{ backgroundColor: rim ?? undefined }}
       />
-      <span className="relative leading-none font-semibold text-white tabular-nums">
+      <span
+        className={cn(
+          "relative leading-none font-semibold tabular-nums",
+          boost ? "text-black" : "text-white",
+        )}
+      >
         {share}%
       </span>
     </span>
@@ -258,7 +278,11 @@ export function DeployMode({
       <span
         aria-hidden
         className="size-[.6em] rounded-full"
-        style={{ backgroundColor: ERS_MODE_COLORS[Math.round(mode)] }}
+        style={{
+          backgroundColor: isBoosting(mode)
+            ? "var(--color-boost)"
+            : ERS_MODE_COLORS[Math.round(mode)],
+        }}
       />
       {ersModeLabel(mode, is2026)}
     </span>

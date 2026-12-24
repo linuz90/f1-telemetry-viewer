@@ -34,6 +34,10 @@ export function ersModeLabel(mode: number, is2026: boolean): string | null {
   }
 }
 
+/** Whether the manual burst is on: Boost, or Overtake on 2025 cars. */
+export const isBoosting = (mode: number | null) =>
+  mode !== null && Math.round(mode) === 3;
+
 /** The deploying modes, strongest first, with Pits n' Giggles' HUD colours. */
 export function deployModeLegend(is2026: boolean) {
   return ([3, 2, 1] as const).map((mode) => ({

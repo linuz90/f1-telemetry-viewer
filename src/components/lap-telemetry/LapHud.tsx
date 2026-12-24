@@ -5,6 +5,7 @@ import { LAP_HUD_PLACE_STORAGE_KEY } from "../../constants/storage";
 import { cn } from "../../utils/cn";
 import { readStoredString, writeStoredString } from "../../utils/storage";
 import { Battery, DeployMode, PedalTrace, ShiftLights } from "./LapInstruments";
+import { isBoosting } from "./ers";
 import { signed } from "./LapTipsList";
 
 /** The HUD never touches the view's edge, px. */
@@ -107,6 +108,7 @@ export function LapHud({
   return (
     <div
       className="coach-hud coach-panel absolute z-10 flex items-stretch rounded-xl text-white tabular-nums select-none"
+      data-boost={isBoosting(f.ersMode) || undefined}
       data-placed={place ? (place.y < 0.5 ? "high" : "low") : undefined}
       style={
         place

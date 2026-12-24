@@ -88,6 +88,7 @@
   --color-active: #22d3ee; /* cyan-400 — current/active driver */
   --color-ahead: #4ade80; /* green-400 — gains, improvement, valid */
   --color-behind: #f87171; /* red-400 — losses, errors, invalid */
+  --color-boost: #eaf54c; /* the game's lit battery while Boost is on */
   --color-warning: #fb923c; /* orange-400 — caution, rival, pit */
   /* The logo's red: the mark, track maps and brand calls to action. Never a
    * data colour, so it cannot be read as a loss next to `behind`. */

@@ -87,6 +87,30 @@
 .coach-hud:active {
   cursor: grabbing;
 }
+/* Boost: the lit battery's light falls on the panel and out past its edge. */
+.coach-hud::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 120ms;
+  --light: var(--color-boost);
+  background: radial-gradient(
+    22em 9em at 69% 100%,
+    rgb(from var(--light) r g b / 0.34),
+    transparent 70%
+  );
+  box-shadow:
+    inset 0 0 0 1px rgb(from var(--light) r g b / 0.75),
+    0 0 0.45em rgb(from var(--light) r g b / 0.55),
+    0 0 1.8em rgb(from var(--light) r g b / 0.35);
+}
+.coach-hud[data-boost]::before {
+  opacity: 1;
+}
 .coach-hud-trace {
   width: 17.8em;
   height: 5em;
