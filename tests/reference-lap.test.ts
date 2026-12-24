@@ -125,6 +125,29 @@ for (const file of readdirSync(new URL("reference-laps/", ASSETS))) {
     });
     assert.ok(existsSync(new URL(`cockpit/${trackId}.json`, ASSETS)));
   });
+
+  test(`${trackId}: the wheel turns like a driver's, not back and forth`, () => {
+    // Changes of direction worth more than 6% of lock. A lap has about one
+    // per corner; steering that shakes has hundreds.
+    let turns = 0;
+    let way = 0;
+    let furthest = data.steering[0];
+    for (const at of data.steering) {
+      const moved = at - furthest;
+      if (way !== 0 && Math.sign(moved) !== -way) furthest = at;
+      else if (Math.abs(moved) > 6) {
+        if (way !== 0) turns += 1;
+        way = Math.sign(moved);
+        furthest = at;
+      }
+    }
+    assert.ok(turns >= 8 && turns <= 30, `${turns} changes of direction`);
+    // Flat out at speed a car runs almost straight.
+    data.steering.forEach((at, i) => {
+      if (data.throttle[i] < 99 || data.speed[i] < 2700) return;
+      assert.ok(Math.abs(at) <= 25, `${at}% at ${data.speed[i] / 10} km/h`);
+    });
+  });
 }
 
 test("a reference lap opens like a recording and serves only its one lap", async () => {
