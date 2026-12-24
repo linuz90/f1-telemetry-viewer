@@ -11,17 +11,21 @@ import {
   veilUniforms,
 } from "./world";
 
-/** A blade is under a pixel wide beyond this. */
+/** A blade is under a pixel wide beyond this, so further ones grow wider. */
 const REACH_M = 46;
+/** And this far where the machine has power to spare. */
+const FAR_M = 95;
 /** Metres of lap whose grass is drawn, or skipped, together. */
 const STRETCH_M = 40;
-const BLADES = 9;
+/** Blades in a tuft, from the middle out, and with power to spare. */
+const BLADES = 14,
+  THICK = 34;
 
 /** One tuft: single triangles leaning out from its middle, 1 high and wide. */
 function tuft(random: () => number) {
   const position: number[] = [],
     normal: number[] = [];
-  for (let i = 0; i < BLADES; i++) {
+  for (let i = 0; i < THICK; i++) {
     const turn = i * 2.4 + random(),
       out = Math.sqrt((i + 0.5) / BLADES) * 0.5;
     const x = Math.cos(turn) * out,
@@ -52,6 +56,8 @@ export function blades(light: Lighting, ink: T.Color) {
   // Its own numbers: the scenery's place every tree, in the order drawn.
   const random = seeded(11);
   const stretches = new Map<number, number[]>();
+  const reach = { value: REACH_M };
+  const levels: { near: T.LOD; radius: number }[] = [];
   return {
     random,
     /** A tuft at lap metre `m`. */
@@ -61,37 +67,49 @@ export function blades(light: Lighting, ink: T.Color) {
       if (!list.length) stretches.set(id, list);
       list.push(p.x, p.y, p.z, random());
     },
+    /** Thicker grass, further out, or back to the usual. */
+    set thick(on: boolean) {
+      reach.value = on ? FAR_M : REACH_M;
+      for (const { near, radius } of levels) {
+        const { geometry } = near.children[0] as T.Mesh;
+        geometry.setDrawRange(0, 3 * (on ? THICK : BLADES));
+        near.levels[1].distance = radius + reach.value;
+      }
+    },
     finish(scene: T.Scene) {
       const shape = tuft(random);
       const mat = new T.MeshLambertMaterial({ color: ink, side: T.DoubleSide });
       mat.onBeforeCompile = (shader) => {
         Object.assign(
           shader.uniforms,
+          { reach },
           grainUniforms,
           veilUniforms(light),
           turfUniforms(ink),
         );
         shader.vertexShader =
-          "attribute vec4 at; varying vec3 vWorld,vRoot; varying float vUp;\n" +
+          "attribute vec4 at; uniform float reach; varying vec3 vWorld,vRoot; varying float vUp;\n" +
           shader.vertexShader.replace(
             "#include <begin_vertex>",
             `float away=distance(at.xyz,cameraPosition);
- float size=(.75+.5*fract(at.w*7.))*(1.-smoothstep(${REACH_M * 0.45},${REACH_M}.,away));
+ float size=(.75+.5*fract(at.w*7.))*(1.-smoothstep(reach*.45,reach,away));
  float turn=at.w*6.283;
- vec3 blade=position*vec3(.2,.085,.2)*size;
+ // Fine up close, then never thinner than a pixel.
+ float wide=.2*clamp(away/26.,.42,2.4);
+ vec3 blade=position*vec3(wide,.085,wide)*size;
  blade.xz=mat2(cos(turn),sin(turn),-sin(turn),cos(turn))*blade.xz;
  vec3 transformed=at.xyz+blade;
  vRoot=at.xyz; vWorld=transformed; vUp=position.y;`,
           );
         shader.fragmentShader =
-          `varying vec3 vWorld,vRoot; varying float vUp;\n${NOISE}${TURF}${VEIL}` +
+          `uniform float reach; varying vec3 vWorld,vRoot; varying float vUp;\n${NOISE}${TURF}${VEIL}` +
           shader.fragmentShader
             .replace(
               "#include <color_fragment>",
               `float away=length(vWorld-cameraPosition);
  diffuseColor.rgb=turf(diffuseColor.rgb,vRoot.xz,away);
  // Dark between the stems, pale and dry at the tips.
- float far=smoothstep(${REACH_M * 0.4},${REACH_M}.,away);
+ float far=smoothstep(reach*.4,reach,away);
  diffuseColor.rgb*=mix(mix(.6,1.45,vUp),1.,far);`,
             )
             // Both sides of a blade face the sky.
@@ -120,6 +138,8 @@ export function blades(light: Lighting, ink: T.Color) {
         mesh.position.copy(sphere.center).negate();
         near.addLevel(mesh, 0);
         near.addLevel(new T.Object3D(), sphere.radius + REACH_M);
+        g.setDrawRange(0, 3 * BLADES);
+        levels.push({ near, radius: sphere.radius });
         scene.add(near);
       }
     },

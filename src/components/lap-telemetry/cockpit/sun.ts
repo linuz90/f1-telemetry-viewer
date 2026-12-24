@@ -8,7 +8,8 @@
  *
  * With the latitude they give the real sun's path. The game's stands lower
  * at most circuits: `seen` is its height in degrees at 16:18, where an
- * onboard shows it.
+ * onboard shows it. Heights without a note are the ones whose shadows best
+ * match the shaded road in the onboard, at some 35 spots around the lap.
  */
 const SUN: Record<
   string,
@@ -22,25 +23,26 @@ const SUN: Record<
   shanghai: [6.0, 18.3, 15, 31.3, 29],
   // The disc is about 15° above the back straight at 16:19.
   miami: [6.6, 20.0, 16, 26, 15],
-  imola: [6.0, 20.3, 15, 44.3],
+  imola: [6.0, 20.3, 15, 44.3, 14],
   // From the sunlit pit straight and the shade at Casino and Rascasse.
   monaco: [5.9, 21.1, 15, 43.7, 50],
-  montreal: [5.1, 20.9, 14, 45.5],
-  catalunya: [6.7, 21.5, 15, 41.6],
-  spielberg: [5.0, 21.0, 15, 47.2],
+  // Fences and trees shade the whole width of the run to the last chicane.
+  montreal: [5.1, 20.9, 14, 45.5, 22],
+  catalunya: [6.7, 21.5, 15, 41.6, 36],
+  spielberg: [5.0, 21.0, 15, 47.2, 18],
   silverstone: [4.8, 21.4, 15, 52.1],
   hungaroring: [5.1, 20.6, 15, 47.6],
   // A 9 m railing on the right shades the road 15 m away before Eau Rouge.
   spa: [6.0, 21.6, 15, 50.4, 30],
   zandvoort: [6.6, 21.0, 15, 52.4],
-  monza: [7.0, 19.7, 15, 45.6],
+  monza: [7.0, 19.7, 15, 45.6, 19],
   madring: [7.4, 20.6, 15, 40.5, 53],
-  baku: [6.6, 18.9, 15, 40.4],
+  baku: [6.6, 18.9, 15, 40.4, 15],
   "marina-bay": [7.0, 19.1, 20, 1.3],
   // The main canopy shades the outer apron at 16:18.
   austin: [7.6, 18.9, 14, 30.1, 40],
   "mexico-city": [6.5, 18.1, 14, 19.4, 36],
-  interlagos: [5.3, 18.4, 14, -23.7],
+  interlagos: [5.3, 18.4, 14, -23.7, 14],
   "paul-ricard": [6.3, 21.1, 15, 43.3, 58],
   portimao: [6.6, 20.4, 15, 37.2, 51],
   "las-vegas": [6.4, 16.5, 22, 36.1],

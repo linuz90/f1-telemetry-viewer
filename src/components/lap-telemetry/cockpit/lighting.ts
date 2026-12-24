@@ -104,10 +104,11 @@ export function lightingFor(
   const hour = minutes / 60;
   const e = sunElevation(layout, hour);
   const [cloud, wet] = WEATHER[weather ?? ""] ?? [0, 0];
-  const day = smooth(e, -4, 17);
+  const day = smooth(e, -4, 13);
   const night = 1 - smooth(e, -12, -3);
   const dusk = (1 - day) * (1 - night);
-  const warm = smooth(e, -2, 5) * (1 - smooth(e, 9, 22)) * (1 - cloud);
+  // The onboards at Imola and Miami, with the sun near 15°, are still neutral.
+  const warm = smooth(e, -2, 5) * (1 - smooth(e, 4, 14)) * (1 - cloud);
   const lamps = 1 - smooth(e, -1, 9);
   // With the sun gone the floodlights are what lights the road.
   const flood = 1 - smooth(e, -1, 3);

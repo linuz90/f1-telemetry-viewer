@@ -532,7 +532,7 @@ function panels(scene: T.Scene, material: T.Material) {
   };
 }
 
-/** Builds the circuit into the scene; call the result to free its textures. */
+/** Builds the circuit into the scene. Call `free` to let its textures go. */
 export function buildCircuit(
   renderer: T.WebGLRenderer,
   scene: T.Scene,
@@ -1915,7 +1915,23 @@ export function buildCircuit(
       continue;
     }
     if (kind === "office") {
-      put(w / 2, h / 2 - 2, 0, w, h + 4, l, tint ?? "glass");
+      // Many are hoardings or sheds: only tall, grey ones have storeys.
+      const { s: vivid } = new T.Color(paint[tint ?? "glass"] ?? tint).getHSL({
+        h: 0,
+        s: 0,
+        l: 0,
+      });
+      const glazed = h > 9 && vivid < 0.3;
+      put(
+        w / 2,
+        h / 2 - 2,
+        0,
+        w,
+        h + 4,
+        l,
+        tint ?? "glass",
+        glazed ? "office" : undefined,
+      );
       // A few occupied offices break up the silhouette at night. Batch
       // just the window faces, including those on the far side of the block.
       if (light.lamps) {
@@ -2693,7 +2709,7 @@ export function buildCircuit(
         );
       }
   }
-  const dispose = woods.finish(scene);
+  const free = woods.finish(scene);
   standing.finish(scene);
   creases.finish(scene);
   words.finish();
@@ -2766,5 +2782,5 @@ export function buildCircuit(
     signBoard.rotation.y = Math.atan2(f.nz, -f.nx);
     scene.add(signBoard);
   }
-  return dispose;
+  return { free, grass: standing };
 }

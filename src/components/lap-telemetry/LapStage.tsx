@@ -35,6 +35,7 @@ import { Skeleton } from "../ui/Skeleton";
 import type { Circuit } from "./cockpit/circuit";
 import { clock, sessionTime } from "./cockpit/sun";
 import type { createRenderer as rendererFactory } from "./cockpit/renderer";
+import { screenInterval } from "./cockpit/quality";
 import { useHoverDistance, type HoverStore } from "./hoverStore";
 import { LapHud } from "./LapHud";
 import { useLapFullScreen } from "./LapTelemetryFrame";
@@ -428,11 +429,12 @@ function LapCockpit(props: CockpitProps) {
   const query = useQuery({
     queryKey: ["lap-coach", layout],
     queryFn: async () => {
-      const [track, { createRenderer }] = await Promise.all([
+      const [track, { createRenderer }, interval] = await Promise.all([
         circuits[circuitPath(layout)](),
         import("./cockpit/renderer"),
+        screenInterval(),
       ]);
-      return { track, createRenderer };
+      return { track, createRenderer, interval };
     },
     staleTime: Infinity,
     retry: false,
@@ -458,6 +460,7 @@ function Cockpit({
   compound,
   track,
   createRenderer,
+  interval,
   series,
   lines,
   batteryMj,
@@ -475,7 +478,11 @@ function Cockpit({
   showLines,
   drive,
   lineFrom,
-}: CockpitProps & { track: Circuit; createRenderer: typeof rendererFactory }) {
+}: CockpitProps & {
+  track: Circuit;
+  createRenderer: typeof rendererFactory;
+  interval: number;
+}) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const tag = useRef<HTMLSpanElement>(null);
   const [error, setError] = useState("");
@@ -494,6 +501,8 @@ function Cockpit({
       : null;
   const renderer = useRef<ReturnType<typeof createRenderer> | null>(null);
   const latest = useRef({ frame, showLines, moving: false });
+  // Set by a new size: how fine a picture the machine can draw depends on it.
+  const untuned = useRef(true);
   useLayoutEffect(() => {
     latest.current = { frame, showLines, moving: playback.playing };
     draw();
@@ -514,8 +523,19 @@ function Cockpit({
       el.style.opacity = String(marker.opacity);
     }
   }
+  function tune() {
+    const { frame, showLines, moving } = latest.current;
+    if (!renderer.current || !untuned.current || moving) return;
+    untuned.current = false;
+    renderer.current.tune(frame, showLines, interval);
+    draw();
+  }
+  useEffect(() => {
+    if (!playback.playing) tune();
+  }, [playback.playing]);
   useEffect(() => {
     const el = canvas.current!;
+    let settling = 0;
     const lost = (event: Event) => {
       event.preventDefault();
       store.setPlaying(false);
@@ -532,6 +552,9 @@ function Cockpit({
       if (!el.clientWidth || !el.clientHeight) return;
       renderer.current?.resize(el.clientWidth, el.clientHeight);
       draw();
+      untuned.current = true;
+      clearTimeout(settling);
+      settling = window.setTimeout(tune, 250);
     };
     const observer = new ResizeObserver(resize);
     // Defer setup until after mount, including Strict Mode's trial mount.
@@ -545,6 +568,7 @@ function Cockpit({
         });
         setError("");
         resize();
+        tune();
         observer.observe(el);
         onReady(true);
       } catch {
@@ -559,6 +583,7 @@ function Cockpit({
     return () => {
       onReady(false);
       cancelAnimationFrame(id);
+      clearTimeout(settling);
       observer.disconnect();
       el.removeEventListener("webglcontextlost", lost);
       el.removeEventListener("webglcontextrestored", restored);

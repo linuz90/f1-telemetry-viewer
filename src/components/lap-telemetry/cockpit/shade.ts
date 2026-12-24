@@ -1,4 +1,5 @@
 import * as T from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { CoachFrame } from "../../../analysis/lapCoach";
 import type { Lighting } from "./lighting";
 
@@ -61,11 +62,24 @@ export function carShade(
   };
   // The casters are the car's own meshes, borrowed rather than reparented.
   const casters = new T.Scene();
-  casters.children.push(root);
+  // The driver's helmet, shoulders and the airbox are behind the camera, so
+  // nothing draws them, but they keep a low sun behind off the wheel.
+  const unseen = new T.Mesh(
+    mergeGeometries([
+      new T.SphereGeometry(0.15, 12, 8).translate(0, 0.96, 0.12),
+      new T.BoxGeometry(0.62, 0.45, 0.5).translate(0, 0.6, 0.3),
+      new T.BoxGeometry(0.34, 0.65, 0.9).translate(0, 0.8, 0.85),
+    ]),
+  );
+  casters.children.push(root, unseen);
   casters.matrixWorldAutoUpdate = false;
   casters.overrideMaterial = new T.MeshBasicMaterial({
     colorWrite: false,
     side: T.DoubleSide,
+    // Or a surface the sun only skims shades itself in stripes.
+    polygonOffset: true,
+    polygonOffsetFactor: 2.5,
+    polygonOffsetUnits: 4,
   });
   // An undrawn depth texture can't be read, and at night none is ever drawn.
   const current = renderer.getRenderTarget();
@@ -81,6 +95,7 @@ export function carShade(
     /** Call once the car stands where this frame has it. */
     update(car: CoachFrame["car"]) {
       root.updateMatrixWorld();
+      unseen.matrixWorld.copy(root.matrixWorld);
       uniforms.carSpace.value.copy(root.matrixWorld).invert();
       if (light.shadow < 0.01) return;
       centre.set(
@@ -102,6 +117,7 @@ export function carShade(
     dispose() {
       depth.dispose();
       target.dispose();
+      unseen.geometry.dispose();
       (casters.overrideMaterial as T.Material).dispose();
     },
   };

@@ -10,8 +10,14 @@ import { racingLines } from "./lines";
 import { distanceLine } from "./marker";
 import { lightingFor } from "./lighting";
 import { freeGrain, sunlight } from "./world";
+import { affords, LEVELS, pickLevel, slowdown } from "./quality";
 import { COMPOUND_COLORS } from "../../../constants/colors";
 import type { CoachFrame, CoachModel } from "../../../analysis/lapCoach";
+
+/** The level a lap last settled at, and the highest that kept up: a machine
+ * is the same one from lap to lap. */
+let settled = 0,
+  ceiling = LEVELS.length - 1;
 
 export function createRenderer(
   canvas: HTMLCanvasElement,
@@ -51,7 +57,7 @@ export function createRenderer(
   const reflections = surroundings(renderer, light, !track.style?.trees);
   const paint = fitOut(car.root, reflections.texture, shade.uniforms, sun);
   car.root.traverse((part) => (part.receiveShadow = true));
-  const freeCircuit = buildCircuit(
+  const circuit = buildCircuit(
     renderer,
     scene,
     track,
@@ -69,13 +75,37 @@ export function createRenderer(
   car.root.add(camera);
   const lens = addLens(renderer, light);
   const tag = new T.Vector3();
-  return {
+  const slowed = slowdown();
+  let tuning = false;
+  let level = 0,
+    width = 0,
+    height = 0;
+  const pixelRatio = (l: number) =>
+    Math.min(
+      devicePixelRatio,
+      2,
+      Math.sqrt(LEVELS[l].pixels / (width * height)),
+    );
+  function use(next: number) {
+    const { rich } = LEVELS[next];
+    if (rich !== LEVELS[level].rich) {
+      lens.crevices = circuit.grass.thick = rich;
+    }
+    const resized = pixelRatio(next) !== pixelRatio(level);
+    level = next;
+    if (resized) view.resize(width, height);
+  }
+  const view = {
+    /** Sets a level by hand, for side-by-side pictures and timings. */
+    use,
     resize(w: number, h: number) {
-      const ratio = Math.min(devicePixelRatio, 2, Math.sqrt(3000000 / (w * h)));
-      const width = Math.round(w * ratio),
-        height = Math.round(h * ratio);
-      renderer.setSize(width, height, false);
-      lens.resize(width, height);
+      width = w;
+      height = h;
+      const ratio = pixelRatio(level);
+      const across = Math.round(w * ratio),
+        down = Math.round(h * ratio);
+      renderer.setSize(across, down, false);
+      lens.resize(across, down);
       camera.aspect = w / h;
       // Preserve the onboard field of view on wide screens. On narrow ones,
       // keep both mirror tips in frame (about 0.60 m out per metre ahead).
@@ -85,8 +115,44 @@ export function createRenderer(
       );
       camera.updateProjectionMatrix();
     },
+    /**
+     * Picks how much this machine can afford by timing a few real frames, so
+     * call it while nothing moves, and draw again after. `interval` is the
+     * screen's time between frames, in ms.
+     */
+    tune(frame: CoachFrame, showLines: boolean, interval: number) {
+      if (!width || !height) return;
+      const gl = renderer.getContext();
+      const pixel = new Uint8Array(4);
+      /** Draws and waits until the graphics card is done. */
+      const time = () => {
+        const start = performance.now();
+        view.draw(frame, showLines, true);
+        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+        return performance.now() - start;
+      };
+      tuning = true;
+      const next = pickLevel(
+        settled,
+        ceiling,
+        (l) => {
+          use(l);
+          return affords(interval, time);
+        },
+        (l) =>
+          LEVELS[l].rich === LEVELS[l - 1].rich &&
+          pixelRatio(l) === pixelRatio(l - 1),
+      );
+      tuning = false;
+      use(next);
+      settled = next;
+    },
     /** `moving` while the lap plays, for the blur of the road going by. */
     draw(frame: CoachFrame, showLines: boolean, moving = false) {
+      if (!tuning && slowed(performance.now(), moving) && level > 0) {
+        ceiling = settled = level - 1;
+        use(ceiling);
+      }
       car.update(frame.car);
       follow(frame.car, frame.car.heading);
       updateWheel(frame);
@@ -145,7 +211,7 @@ export function createRenderer(
       });
       sun.dispose();
       mirrors.dispose();
-      freeCircuit();
+      circuit.free();
       shade.dispose();
       reflections.dispose();
       freeGrain();
@@ -153,4 +219,5 @@ export function createRenderer(
       renderer.dispose();
     },
   };
+  return view;
 }

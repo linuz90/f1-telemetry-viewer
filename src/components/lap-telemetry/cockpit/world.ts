@@ -109,6 +109,7 @@ export const KIND = {
   glow: 5,
   glass: 6,
   fixture: 7,
+  office: 8,
 } as const;
 export type Kind = keyof typeof KIND;
 
@@ -163,7 +164,28 @@ export function worldMaterial(
  float close=1.-smoothstep(18.,90.,away);
  // Derivatives are only defined outside the branches that use them.
  vec3 facet=normalize(cross(dFdx(vWorld),dFdy(vWorld)));
- if(vKind>.5&&vKind<1.5){
+ if(vKind<.5){
+ // Nothing left outdoors keeps one flat colour. Rain runs straight down, so
+ // its streaks follow the ground plan alone, whichever way a wall faces.
+ vec2 spread=ground+vWorld.y*vec2(.61,-.47);
+ float soil=noise2d(spread*.33)*.5+noise2d(spread*1.7)*.5;
+ float run=close>0.?noise2d(ground*5.3)*.6+noise2d(ground*14.)*.4:.5;
+ float pores=close>0.?noise2d(spread*31.):.5;
+ float upright=1.-smoothstep(.4,.8,abs(facet.y));
+ diffuseColor.rgb*=.86+.24*soil+(pores-.5)*.14*close;
+ // Signs are wiped clean more often than concrete.
+ float peak=max(diffuseColor.r,max(diffuseColor.g,diffuseColor.b)), low=min(diffuseColor.r,min(diffuseColor.g,diffuseColor.b));
+ diffuseColor.rgb*=1.-upright*close*mix(.3,.1,smoothstep(.2,.5,peak))*(1.-.85*smoothstep(.2,.7,(peak-low)/max(peak,.01)))*smoothstep(.55,.85,run)*(.4+.9*soil);
+ }else if(vKind>7.5){
+ // Storeys of glass between bands of cladding, with a blind down here and there.
+ float storey=vWorld.y/3.8, line=fwidth(storey);
+ float sill=smoothstep(.7-line,.7+line,fract(storey))*(1.-smoothstep(1.-line,1.,fract(storey)));
+ sill=mix(.28,sill,1.-smoothstep(.25,.6,line));
+ float room=hash2(vec2(floor(storey)*7.,floor((ground.x+ground.y)*.31))+hash2(floor(ground*.012))*90.);
+ // Around the building's own colour, which was measured from afar.
+ diffuseColor.rgb*=mix(.88+.26*room*room,1.,max(sill,smoothstep(150.,500.,away)));
+ diffuseColor.rgb*=1.+(.75*sill-.21)*step(abs(facet.y),.6);
+ }else if(vKind<1.5){
  diffuseColor.rgb=turf(diffuseColor.rgb,ground,away);
  }else if(vKind>1.5&&vKind<2.5){
  float stones=close>0.?noise2d(ground*11.)*.5+noise2d(ground*27.)*.5:.5;
@@ -194,16 +216,17 @@ export function worldMaterial(
         .replace("#include <fog_fragment>", veilOver)
         .replace(
           "#include <opaque_fragment>",
-          `if(vKind>5.5&&vKind<6.5){
+          `if(vKind>5.5&&vKind<6.5||vKind>7.5){
+ float shiny=vKind>7.5?.16:1.;
  vec3 look=normalize(vWorld-cameraPosition), off=reflect(look,facet);
  float glance=pow(1.-abs(dot(look,facet)),4.);
- outgoingLight=mix(outgoingLight,mix(skyline,overhead,smoothstep(0.,.35,off.y))*.8,.16+.6*glance);
+ outgoingLight=mix(outgoingLight,mix(skyline,overhead,smoothstep(0.,.35,off.y))*.8,(.16+.6*glance)*shiny);
  }
  #include <opaque_fragment>`,
         )
         .replace(
           "#include <emissivemap_fragment>",
-          "#include <emissivemap_fragment>\nif(vKind>4.5&&vKind<5.5) totalEmissiveRadiance+=vColor.rgb*lamps*1.9;\nif(vKind>6.5) totalEmissiveRadiance+=vColor.rgb*1.9;",
+          "#include <emissivemap_fragment>\nif(vKind>4.5&&vKind<5.5) totalEmissiveRadiance+=vColor.rgb*lamps*1.9;\nif(vKind>6.5&&vKind<7.5) totalEmissiveRadiance+=vColor.rgb*1.9;",
         );
   };
   return mat;
