@@ -1303,6 +1303,8 @@ export function buildCircuit(
       );
     }
   }
+  // Keep the tower flag and the Wing’s high tip facing the same way on both laps.
+  const forward = layout.endsWith("-reverse") ? -1 : 1;
   for (const [m, s, o, l, w, h, kind, tint] of detail.buildings) {
     const put = local(m, s, o);
     if (kind === "yacht") {
@@ -1778,7 +1780,7 @@ export function buildCircuit(
         }
         band(0, h, "pearl");
         put(w / 2, h + 3, 0, 0.16, 7, 0.16, "steel");
-        put(w / 2, h + 5.5, 1.8, 0.06, 2, 3.6, "red");
+        put(w / 2, h + 5.5, forward * 1.8, 0.06, 2, 3.6, "red");
       }
       continue;
     }
@@ -1816,7 +1818,7 @@ export function buildCircuit(
       const along = new T.Vector3(-f.nz, 0, f.nx);
       const bays = Math.max(1, Math.round(l / 70));
       const point = (z: number, x: number, rise: number) =>
-        roadside(m, s, o + x, h + rise).addScaledVector(along, z);
+        roadside(m, s, o + x, h + rise).addScaledVector(along, forward * z);
       for (let i = 0; i < bays; i++) {
         const a = l * (i / bays - 0.5);
         const b = a + l / bays;
