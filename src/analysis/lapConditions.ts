@@ -34,10 +34,27 @@ export function lapConditions(
   let sinceMs = driven(laps, ref.lapNumber);
   // A race starts everyone together and is saved when it ends, long after a
   // retired car's last lap.
-  if (isRaceSessionType(manifest.type))
-    sinceMs +=
-      Math.max(...manifest.drivers.map((driver) => driven(driver.laps))) -
-      driven(laps);
+  if (isRaceSessionType(manifest.type)) {
+    const longest = manifest.drivers
+      .map((driver) => driver.laps)
+      .reduce(
+        (best, rows) => (driven(rows) > driven(best) ? rows : best),
+        laps,
+      );
+    const first = Math.min(...longest.map((lap) => lap.lapNumber));
+    const before = laps.filter(
+      (lap) => lap.lapNumber < ref.lapNumber && lap.lapTime,
+    );
+    // Counted from the start when every lap since then is there, otherwise
+    // back from the end over the laps this car didn't do.
+    if (before.length === ref.lapNumber - first)
+      sinceMs = driven(longest) - driven(before);
+    else
+      sinceMs += driven(
+        longest,
+        Math.max(ref.lapNumber, ...laps.map((lap) => lap.lapNumber)) + 1,
+      );
+  }
   const saved = manifest.timeOfDay;
   return {
     timeOfDay:

@@ -859,7 +859,10 @@ test("a gear trial needs Boost at the same time on both laps", () => {
   };
   const boost = (from: number, to: number) => (d: number) =>
     d > from && d < to ? 3 : 0;
-  const pair = (deployMode?: (d: number) => number) => {
+  const pair = (
+    deployMode?: (d: number) => number,
+    drop?: (channels: SyntheticChannels) => void,
+  ) => {
     const quick = lap(
       "quick",
       {
@@ -870,11 +873,25 @@ test("a gear trial needs Boost at the same time on both laps", () => {
       {},
       gear(true),
     );
-    const slow = lap("slow", deployMode && { deployMode }, {}, gear(false));
+    const slow = lap("slow", deployMode && { deployMode }, {}, (c) => {
+      gear(false)(c);
+      drop?.(c);
+    });
     return compareLaps(slow, quick).tips[0];
   };
   assert.match(pair(boost(1015, 1210)).advice ?? "", /same Boost timing/);
   assert.equal(pair(boost(0, 0)).advice, undefined);
+  // Nor may Boost nobody recorded, over the whole lap or just that stretch.
+  const mode = "ers.deploy_mode";
+  for (const drop of [
+    (c: SyntheticChannels) => delete (c as Partial<SyntheticChannels>)[mode],
+    (c: SyntheticChannels) => {
+      c[mode] = c[mode]!.map((v, i) =>
+        c.lap_distance[i] > 1020 && c.lap_distance[i] < 1200 ? Number.NaN : v,
+      );
+    },
+  ])
+    assert.equal(pair(boost(1005, 1200), drop).advice, undefined);
 });
 
 test("samples or channels that were never recorded support no advice", () => {
@@ -889,6 +906,30 @@ test("samples or channels that were never recorded support no advice", () => {
     delete (c as Partial<SyntheticChannels>).steering;
   });
   assert.doesNotMatch(compareLaps(tail, blind).tips[0].advice ?? "", /easing/);
+  // Held across a gap, the steering would seem to unwind late.
+  const late = (c: SyntheticChannels) => {
+    c.throttle = c.throttle.map((v, i) =>
+      c.lap_distance[i] >= 1000 && c.lap_distance[i] < 1060 ? 0 : v,
+    );
+  };
+  const turning = (gap: boolean) => (c: SyntheticChannels) => {
+    c.steering = c.lap_distance.map((d) =>
+      gap && d > 1050 && d < 1090
+        ? Number.NaN
+        : d > 900 && d < 1100
+          ? 60 * Math.sin((Math.PI * (d - 900)) / 200)
+          : 0,
+    );
+  };
+  const held = lap("held", slower, {}, (c) => {
+    late(c);
+    turning(true)(c);
+  });
+  assert.doesNotMatch(
+    compareLaps(held, lap("known", {}, {}, turning(false))).tips[0].advice ??
+      "",
+    /unwind/,
+  );
 
   // Both laps brake at the same place, but B's first 25 m of it are missing.
   const early = lap("early", {
@@ -899,7 +940,9 @@ test("samples or channels that were never recorded support no advice", () => {
       c.lap_distance[i] >= 850 && c.lap_distance[i] < 875 ? Number.NaN : v,
     );
   });
-  assert.equal(compareLaps(early, patchy).tips[0].advice, undefined);
+  const [braking] = compareLaps(early, patchy).tips;
+  assert.equal(braking.advice, undefined);
+  assert.doesNotMatch(JSON.stringify(braking), /braked/i);
 });
 
 test("brake overlap, coasting and slow throttle build require a surviving speed loss", () => {
@@ -1621,10 +1664,16 @@ test("a replay moves steadily through samples that mix two game frames", () => {
 });
 
 test("a replay of a race's first lap leaves the grid and never freezes", () => {
-  // The grid is 250 m past the line, and the clock starts at lights out.
+  // The clock starts at lights out, wherever past the line the grid slot is.
+  for (const slot of [9, 250]) leavesFrom(slot);
+});
+
+function leavesFrom(slot: number) {
   const seconds = Array.from({ length: 4000 }, (_, i) => (i + 1) / 60);
-  const distance = seconds.map((s) => 250 + (s < 6 ? 5 * s * s : 60 * s - 180));
-  const lapTimeMs = 1000 * (6 + (TRACK_LENGTH - 430) / 60);
+  const distance = seconds.map(
+    (s) => slot + (s < 6 ? 5 * s * s : 60 * s - 180),
+  );
+  const lapTimeMs = 1000 * (6 + (TRACK_LENGTH - slot - 180) / 60);
   const start = prepareLap(
     Object.fromEntries(
       Object.entries({
@@ -1648,10 +1697,10 @@ test("a replay of a race's first lap leaves the grid and never freezes", () => {
   );
   for (const s of [1, 5, 10, 30, 60]) {
     const x = valueAt(start.clock, start.position!.x, s);
-    const expected = 250 + (s < 6 ? 5 * s * s : 60 * s - 180);
+    const expected = slot + (s < 6 ? 5 * s * s : 60 * s - 180);
     assert.ok(Math.abs(x - expected) < 2, `${s} s: ${x} m, not ${expected}`);
   }
-});
+}
 
 test("a comparison lap without position is a distance along the road, never a car", () => {
   const series = buildLapSeries([lap("a", {}), lap("b", {})]);

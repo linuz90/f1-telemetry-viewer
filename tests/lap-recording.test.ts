@@ -788,6 +788,16 @@ test("a retired car's laps are timed from the start it shared, not from the end 
   assert.equal(at("Race", 0, 1), 900);
   assert.equal(at("Race", 1, 1), 900);
   assert.equal(at("Race", 0, 2), 901.5);
+  // A recording that missed a car's early laps doesn't mean it retired.
+  const late = driver(2, 40);
+  late.laps = late.laps.slice(20);
+  assert.equal(
+    lapConditions(
+      { type: "Race", timeOfDay: 960, drivers: [driver(1, 40), late] },
+      { driverIndex: 2, lapNumber: 40 },
+    ).timeOfDay,
+    958.5,
+  );
   // In qualifying each car sets off on its own.
   assert.equal(at("Short Qualifying", 0, 1), 957);
 });

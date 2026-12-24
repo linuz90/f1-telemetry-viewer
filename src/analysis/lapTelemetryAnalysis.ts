@@ -311,13 +311,18 @@ export interface LapContext {
   ersMaxCapacityJ?: number;
 }
 
+type Stretch = [from: number, to: number];
+
 export interface PreparedLap {
   context: LapContext;
   /** Availability before gap filling, including coverage at the timing lines. */
   recorded?: {
     inputs: boolean;
     /** Stretches without pedals or speed, long enough to move a mark. */
-    inputGaps: [from: number, to: number][];
+    inputGaps: Stretch[];
+    steeringGaps: Stretch[];
+    /** Without the battery's deploy mode, so without knowing about Boost. */
+    modeGaps: Stretch[];
     gear: boolean;
     rpm: boolean;
     steering: boolean;
@@ -575,25 +580,39 @@ const STEADY_HALF_WINDOW_S = 0.25;
 
 /** The first and last samples of a flying lap sit a frame or two from the line, never this far. */
 const LINE_REACH_M = 10;
+/** Nor this long at the car's own speed: on the front row the grid is closer than that. */
+const LINE_REACH_S = 0.25;
+
+/**
+ * The samples a replay is steadied between. The line itself (index 0 and
+ * n - 1) is left out when the recording starts or ends away from it: a race's
+ * first lap starts on the grid, up to hundreds of metres on but no time
+ * later, and averaging the two would freeze the clock.
+ */
+function steadyEnds(
+  d: Float64Array,
+  speed: Float64Array,
+): [first: number, last: number] {
+  const n = d.length;
+  const away = (gap: number, kmh: number) =>
+    gap > LINE_REACH_M || gap > (LINE_REACH_S * kmh) / 3.6;
+  return [
+    away(d[1] - d[0], speed[1]) ? 1 : 0,
+    away(d[n - 1] - d[n - 2], speed[n - 2]) ? n - 2 : n - 1,
+  ];
+}
 
 /**
  * A recorded sample can mix two game frames: the clock or the car's position
  * is often one frame (17 ms) late against the distance, over a metre at
  * speed. Played back, the car stalls and leaps. Moving average over time,
  * shrinking symmetrically at the ends, so the end values stay exact.
- *
- * The line itself (index 0 and n - 1) is left out when the recording starts
- * or ends away from it: a race's first lap starts on the grid, hundreds of
- * metres on but no time later, and averaging the two would freeze the clock.
  */
 function steady(
-  d: Float64Array,
+  [first, last]: readonly [number, number],
   values: Float64Array,
   t: Float64Array,
 ): Float64Array {
-  const n = values.length;
-  const first = d[1] - d[0] > LINE_REACH_M ? 1 : 0;
-  const last = d[n - 1] - d[n - 2] > LINE_REACH_M ? n - 2 : n - 1;
   const pass = (source: Float64Array) => {
     const out = Float64Array.from(source);
     let lo = first;
@@ -621,14 +640,18 @@ function steady(
 const LINE_REACH_SAMPLES = 8;
 
 /** Carries a position on to the line at both ends, where it would stand still. */
-function reachLine(d: Float64Array, values: Float64Array): Float64Array {
+function reachLine(
+  d: Float64Array,
+  [first, last]: readonly [number, number],
+  values: Float64Array,
+): Float64Array {
   const n = d.length;
   if (n <= LINE_REACH_SAMPLES + 2) return values;
   for (const [end, near, far] of [
     [0, 1, 1 + LINE_REACH_SAMPLES],
     [n - 1, n - 2, n - 2 - LINE_REACH_SAMPLES],
   ]) {
-    if (Math.abs(d[end] - d[near]) > LINE_REACH_M) continue;
+    if (end < first || end > last) continue;
     values[end] =
       values[near] +
       ((values[near] - values[far]) * (d[end] - d[near])) / (d[near] - d[far]);
@@ -641,6 +664,7 @@ function replayClock(
   d: Float64Array,
   t: Float64Array,
   speed: Float64Array,
+  ends: readonly [number, number],
 ): Float64Array {
   const travel = new Float64Array(d.length);
   for (let i = 1; i < d.length; i += 1) {
@@ -649,7 +673,7 @@ function replayClock(
       (d[i] - d[i - 1]) / Math.max((speed[i] + speed[i - 1]) / 7.2, 1);
   }
   const drift = steady(
-    d,
+    ends,
     t.map((value, i) => value - travel[i]),
     t,
   );
@@ -671,12 +695,13 @@ function alongPath(
   t: Float64Array,
   x: Float64Array,
   z: Float64Array,
+  ends: readonly [number, number],
 ): (values: Float64Array) => Float64Array {
   const path = new Float64Array(d.length);
   for (let i = 1; i < d.length; i += 1)
     path[i] = path[i - 1] + Math.hypot(x[i] - x[i - 1], z[i] - z[i - 1]);
   const ahead = steady(
-    d,
+    ends,
     path.map((value, i) => value - d[i]),
     t,
   );
@@ -781,6 +806,7 @@ export function prepareLap(
   const pace = recorded("speed")
     ? speed
     : new Float64Array(n).fill((trackLengthM / context.lapTimeMs) * 3600);
+  const ends = steadyEnds(d, pace);
   const { t, clockDriftS } = lapClock(
     d,
     pace,
@@ -804,11 +830,11 @@ export function prepareLap(
   const raw =
     keep.filter(hasPosition).length >= keep.length * RECORDED_MIN_SHARE
       ? {
-          x: reachLine(d, channel("motion.position.x", hasPosition)),
-          z: reachLine(d, channel("motion.position.z", hasPosition)),
+          x: reachLine(d, ends, channel("motion.position.x", hasPosition)),
+          z: reachLine(d, ends, channel("motion.position.z", hasPosition)),
         }
       : undefined;
-  const steadied = raw && alongPath(d, t, raw.x, raw.z);
+  const steadied = raw && alongPath(d, t, raw.x, raw.z, ends);
   const position = raw &&
     steadied && {
       x: steadied(raw.x),
@@ -836,17 +862,21 @@ export function prepareLap(
   }
 
   const inputs = ["speed", "throttle", "brake"];
-  const inputGaps: [number, number][] = [];
-  let measuredTo = 0;
-  const measuredAt = (x: number) => {
-    if (x - measuredTo > BOUNDARY_TEST_M) inputGaps.push([measuredTo, x]);
-    measuredTo = x;
+  const gapsIn = (names: string[]) => {
+    const gaps: Stretch[] = [];
+    let measuredTo = 0;
+    const measuredAt = (x: number) => {
+      if (x - measuredTo > BOUNDARY_TEST_M) gaps.push([measuredTo, x]);
+      measuredTo = x;
+    };
+    keep.forEach((sourceIndex, i) => {
+      if (names.every((name) => Number.isFinite(trace[name]?.[sourceIndex])))
+        measuredAt(d[i + 1]);
+    });
+    measuredAt(trackLengthM);
+    return gaps;
   };
-  keep.forEach((sourceIndex, i) => {
-    if (inputs.every((name) => Number.isFinite(trace[name]?.[sourceIndex])))
-      measuredAt(d[i + 1]);
-  });
-  measuredAt(trackLengthM);
+  const inputGaps = gapsIn(inputs);
 
   // 5.0.0-beta.2 records the store only as a percentage of its capacity.
   const capacityJ = ersCapacityJ(context);
@@ -862,6 +892,8 @@ export function prepareLap(
         inputs.every(recorded) &&
         inputGaps.every(([from, to]) => to - from <= COMPLETE_LAP_TOLERANCE_M),
       inputGaps,
+      steeringGaps: gapsIn(["steering"]),
+      modeGaps: gapsIn(["ers.deploy_mode"]),
       gear: recorded("gear"),
       rpm: recorded("engine_rpm"),
       steering: recorded("steering"),
@@ -869,7 +901,7 @@ export function prepareLap(
     trackLengthM,
     d,
     t,
-    clock: replayClock(d, t, pace),
+    clock: replayClock(d, t, pace, ends),
     clockDriftS,
     speed,
     throttle: channel("throttle"),
@@ -1655,12 +1687,14 @@ function eligible(a: PreparedLap, b: PreparedLap) {
   );
 }
 
-/** Every pedal mark in the corner was measured, not drawn across a gap. */
-function measuredThrough(lap: PreparedLap, u: CornerUnit) {
-  const end = Math.max(u.flatD, u.apexD);
-  return !lap.recorded?.inputGaps.some(
-    ([from, to]) => to > u.from && from < end,
-  );
+/** Every mark in the corner was measured, not drawn across a gap. */
+function measuredThrough(
+  lap: PreparedLap,
+  u: CornerUnit,
+  gaps: "inputGaps" | "steeringGaps" | "modeGaps" = "inputGaps",
+  end = Math.max(u.flatD, u.apexD),
+) {
+  return !lap.recorded?.[gaps].some(([from, to]) => to > u.from && from < end);
 }
 
 type GapAt = (x: number) => number;
@@ -1799,6 +1833,7 @@ function revFlare(lap: PreparedLap, unit: CornerUnit) {
 
 function pedalEvidence(lap: PreparedLap, u: CornerUnit, e: UnitLapEvidence) {
   const end = Math.min(u.to, Math.max(u.flatD, u.apexD) + EXIT_SAMPLE_M);
+  const steered = measuredThrough(lap, u, "steeringGaps", end);
   let peak = 0,
     trough = lowerBound(lap.d, u.from),
     peakIndex = trough;
@@ -1811,7 +1846,7 @@ function pedalEvidence(lap: PreparedLap, u: CornerUnit, e: UnitLapEvidence) {
   });
   let release = u.from,
     // Unknown without steering, so it never counts as less than the other's.
-    overlap = lap.recorded?.steering === false ? NaN : 0,
+    overlap = steered ? 0 : NaN,
     coast = 0,
     unwind: number | undefined,
     half: number | undefined,
@@ -1866,9 +1901,9 @@ function pedalEvidence(lap: PreparedLap, u: CornerUnit, e: UnitLapEvidence) {
     release,
     overlap,
     coast,
-    unwind,
+    unwind: steered ? unwind : undefined,
     taper,
-    correction: clean && correction,
+    correction: steered && clean && correction,
     pickup: pickup === undefined ? e.fullThrottleD : lap.d[pickup],
     build:
       pickup !== undefined && full !== undefined
@@ -2193,16 +2228,17 @@ function verdict(
         ? "Battery data is incomplete."
         : undefined,
   };
+  const incomplete: Verdict = {
+    category: run ? "Straight" : "Mid-corner",
+    summary: "Incomplete pedal or speed data",
+  };
   if (
     !a.recorded?.inputs ||
     !b.recorded?.inputs ||
     a.context.restricted ||
     b.context.restricted
   )
-    return {
-      category: fallback.category,
-      summary: "Incomplete pedal or speed data",
-    };
+    return incomplete;
   if (u.kind !== "corner") {
     if (
       u.kind === "lead" &&
@@ -2215,6 +2251,9 @@ function verdict(
     }
     return energy ?? fallback;
   }
+  // A mark drawn across a gap isn't where anyone braked or lifted.
+  if (!measuredThrough(a, u) || !measuredThrough(b, u))
+    return energy ?? incomplete;
   const approach = Math.abs(arrival) <= SPEED_DIFF_KMH;
   const sign = Math.sign(u.net);
   const [loser, winner] = sign > 0 ? [a, b] : [b, a];
@@ -2337,10 +2376,15 @@ function verdict(
           )
         : [];
     const boosted = boost.some((on) => on.includes(true));
-    // Boost on one lap alone explains its speed as well as the gear does.
-    const boostApartM =
-      GRID_STEP_M *
-      (boost[0]?.filter((on, i) => on !== boost[1][i]).length ?? 0);
+    // Boost on one lap alone explains its speed as well as the gear does, and
+    // so may Boost nobody recorded.
+    const boostKnown =
+      a.context.formula !== "F1 26" ||
+      [a, b].every((l) => measuredThrough(l, u, "modeGaps", u.to));
+    const boostApartM = boostKnown
+      ? GRID_STEP_M *
+        (boost[0]?.filter((on, i) => on !== boost[1][i]).length ?? 0)
+      : Infinity;
     const stronger =
       advantage >= SPEED_DIFF_KMH &&
       !changedLine &&
