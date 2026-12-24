@@ -81,6 +81,7 @@ const AZIMUTH: Record<string, number> = {
   suzuka: 1.77,
   shanghai: -1.49,
   spielberg: 2.91,
+  silverstone: 0.03,
   catalunya: -2.23,
   miami: -3.06,
   imola: 3.14,

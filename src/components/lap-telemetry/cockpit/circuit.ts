@@ -127,6 +127,7 @@ const paint: Record<string, string> = {
 
 /** Paints alternate along a kerb, except for the lengthwise stripes of `italy`. */
 const kerbPaint = {
+  black: ["ink", "white"],
   orange: ["orange", "white"],
   red: ["kerb", "white"],
   gold: ["kerb", "gold"],
@@ -851,8 +852,29 @@ export function buildCircuit(
         put(side * (w / 2 + 1.6), h / 2, centre, 4, h + 3.4, depth, pier);
       if (depth > 4) put(0, h + 0.8, centre + 1.3, w, 1.6, depth - 2.6, pier);
     }
-    put(shift, h + 0.84, 0, w, 1.72, 1.2, color);
-    put(shift, h - 0.025, 0, w, 0.09, 1.24, "glow");
+    const signWidth = kind === "truss" ? w / 2 : w;
+    if (kind === "truss") {
+      // The centre board leaves the diagonal braces visible at both ends.
+      for (const y of [h - 0.18, h + 1.85]) put(0, y, 0, w, 0.32, 2.8, "steel");
+      const brace = (x: number, y: number) => at(f, x, y);
+      for (const side of [-1, 1]) {
+        for (let i = 0; i < 6; i++) {
+          const x = side * w * (0.25 + i / 24);
+          const z = x + (side * w) / 24;
+          const a = i % 2 ? h : h + 1.8;
+          const b = i % 2 ? h + 1.8 : h;
+          face(
+            brace(x - 0.15, a),
+            brace(x + 0.15, a),
+            brace(z + 0.15, b),
+            brace(z - 0.15, b),
+            "pearl",
+          );
+        }
+      }
+    }
+    put(shift, h + 0.84, 0, signWidth, 1.72, 1.2, color);
+    put(shift, h - 0.025, 0, signWidth, 0.09, 1.24, "glow");
     // Three words across the face drivers see, left to right.
     const board = (x: number, y: number) =>
       new T.Vector3(
@@ -860,11 +882,11 @@ export function buildCircuit(
         f.y + y,
         f.z + f.nz * x - f.nx * 0.64,
       );
-    const count = w > 16 ? 3 : 2;
+    const count = signWidth > 16 ? 3 : 2;
     for (let i = 0; i < count; i++) {
       const word = spans[i % 2];
-      const high = Math.min(0.95, (w * 0.86) / count / word.aspect);
-      const x = shift + w * (0.5 - (i + 0.5) / count),
+      const high = Math.min(0.95, (signWidth * 0.86) / count / word.aspect);
+      const x = shift + signWidth * (0.5 - (i + 0.5) / count),
         half = (high * word.aspect) / 2,
         y = h + 0.84 - high / 2;
       words.add(
@@ -1076,13 +1098,23 @@ export function buildCircuit(
     } else if (roof === 2) {
       canopy(m, s, o, l, depth, y + rise + 4);
     } else if (roof) {
-      const h = y + rise + 6;
+      const low = roof === 4;
+      const h = y + rise + (low ? 3.4 : 6);
+      const ink = low ? "pearl" : "steel";
       for (let z = -l / 2 + 3; z < l / 2; z += 13) {
         put(depth - 0.9, h / 2, z, 0.49, h, 0.56, "steel");
         put(0.42 * depth, h - 0.53, z, depth * 1.22, 0.55, 0.44, "steel");
       }
-      put(depth * 0.43, h, 0, depth * 1.27, 0.41, l + 1.8, "steel");
-      put(-depth * 0.2, h, 0, 0.32, 0.5, l + 2, light.lamps ? "glow" : "steel");
+      put(depth * 0.43, h, 0, depth * 1.27, 0.41, l + 1.8, ink);
+      put(
+        -depth * 0.2,
+        h,
+        0,
+        0.32,
+        low ? 1.15 : 0.5,
+        l + 2,
+        light.lamps ? "glow" : ink,
+      );
     }
   }
   for (const [m, s, o, l, w, h, kind] of detail.buildings) {
@@ -1346,6 +1378,34 @@ export function buildCircuit(
       house ? facade : paleBody ? "pearl" : "concrete",
     );
     if (kind === "hall") continue;
+    if (kind === "folded") {
+      // The leading tip rises above a run of shallow sawtooth roof bays.
+      const f = gate(m);
+      const along = new T.Vector3(-f.nz, 0, f.nx);
+      const bays = Math.max(1, Math.round(l / 70));
+      const point = (z: number, x: number, rise: number) =>
+        roadside(m, s, o + x, h + rise).addScaledVector(along, z);
+      for (let i = 0; i < bays; i++) {
+        const a = l * (i / bays - 0.5);
+        const b = a + l / bays;
+        const tip = i === 0 ? 9 : 4;
+        const end = i === 0 ? a - 13 : a;
+        const high = point(end, -5, tip);
+        const low = point(b, -5, 1);
+        const back = point(a, w, 1);
+        face(high, low, point(b, w, 1), back, "steel");
+        const upper = point(end, -5, tip - 0.55);
+        const lower = point(b, -5, 0.45);
+        face(upper, lower, point(b, -5, 0), point(a, -5, 0), "carbon");
+        face(high, back, point(a, w, 0), point(a, -5, 0), "glass");
+        face(high, low, lower, upper, "pearl");
+      }
+      // The approach on the other side of the pits looks straight at the rear.
+      for (let y = h; y > 3; y -= 3.7) {
+        put(w, y - 1.6, 0, 0.5, 2.8, l, "glass");
+        put(w, y, 0, 2, 0.35, l + 2, "steel");
+      }
+    }
     if (kind === "garage") {
       put(w / 2 - 3, h + 0.6, 0, w + 7, 0.65, l + 1, "carbon");
       put(-0.3, h - 2, 0, 0.65, 4, l, "glass");
