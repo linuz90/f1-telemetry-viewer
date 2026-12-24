@@ -27,14 +27,23 @@ Lap recordings (`.pngt`, Pits n' Giggles 5.0 beta) and the Lap telemetry tab tha
 
 A reference lap is a built-in F1 26 qualifying lap for one circuit, so a player with no laps there still has a line and brake points to follow. `src/assets/reference-laps/` holds one file per circuit and `index.json`, which lists them without loading any. So far: Spielberg, Catalunya, Imola and Spa.
 
+- They are experimental, and the window says so wherever it names one. Don't add circuits from onboard video: a source that gives every circuit the same quality comes first (below).
 - It is a blend, not a lap anybody drove. Several fast laps are lined up on the places where each one brakes, lifts and returns to full throttle, then averaged, which keeps the brake points sharp. Nothing in a file may identify a source: `tests/reference-lap.test.ts` allows only the lap's own rows.
-- The line is the average of recorded positions at Spielberg, Catalunya and Imola. At Spa nobody has recorded one, so it is measured from an onboard video, by matching the road's white lines in each frame. Against other cars' recorded positions it is about 1 m out (RMS) in corners and braking zones, where those cars differ by about 0.6 m among themselves.
-- Steering is recorded at the first three. Spa's is worked out from how its line bends at its speed, with a formula fitted on the other three: against eight cars' recorded steering at Spa it is about 4% of lock out (RMS). Fit wheel angle from bend and speed, never bend from wheel angle and then reversed: at speed that has two answers, and the wheel shakes between them.
+- The line is the average of recorded positions at Spielberg, Catalunya and Imola. At Spa nobody has recorded one, so it is measured from an onboard video, by matching the road's white lines in each frame. How right it is there is unproven. No fast lap at Spa has a recorded position to check against, only one race: the line is about 1 m (RMS) from its seven AI cars in corners, at the easiest difficulty, and about 3 m from its one human, 12 seconds off this pace.
+- Steering is recorded at the first three. Spa's is worked out from how its line bends at its speed, with a formula fitted on the other three: on circuits left out of the fit it is about 3% of lock out (RMS). Fit wheel angle from bend and speed, never bend from wheel angle and then reversed: at speed that has two answers, and the wheel shakes between them.
 - Check a new line against recorded positions in the 120 m before each braking point as well as in the corners. A line worked out from steering and speed alone was right through Miami's corners and still approached three of them on the wrong side of the road. Matching video fails there too, where grey walls stand beside the tarmac.
 - `referenceLap.ts` serves a file as a recording with one driver and one lap, so every view reads it. `LapRecordingSummary.reference` marks it, and its slug starts with `reference:`, which no file name can. It never joins the recorded laps: it is no one's best, counts nowhere, and isn't sent to Pits n' Giggles' analyzer.
 - It stays second to real laps. It opens by itself only on a track's qualifying or time trial laps when the player has none there (`defaultLapA()`). Otherwise it is the last suggestion for lap A or B, and the onboard offered for a lap without a position when the player has no other.
 - Compared with it, tips stay observations: it has no team or battery to match, so `compareLaps()` never turns it into advice.
 - A new file needs a cockpit for its layout and an entry in `index.json`.
+
+Two sources could replace the blend. Neither is used yet:
+
+- **AI cars.** Pits n' Giggles already records every channel for them, position and steering included. At difficulty 110, against laps by fast players, whole AI qualifying laps are 1.0 s slower at Spielberg and 0.3 s at Catalunya.
+  - They repeat one line within about 0.25 m, but it is 0.8 m (Spielberg) to 2 m (Catalunya) from the players' in corners.
+  - They brake 12 to 21 m earlier at Spielberg, and move the wheel two to three times as fast.
+  - Most AI laps from a short qualifying are saved without their first part, so collecting them needs sessions recorded for it.
+- **The rival ghost in Time Trial**, which can be any lap on the leaderboard. Pits n' Giggles reads its car index but doesn't record the car. [TRACE](https://github.com/LMC4S/F1-25-Trace/blob/main/docs/design-notes.md) found its position and lap clock real, and its speed, pedals, steering and gear mixed with filler. Not checked here.
 
 ## The road
 

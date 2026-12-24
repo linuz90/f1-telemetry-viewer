@@ -22,7 +22,7 @@ export function recordingLabel(
   > & { drivers: readonly { index: number; name: string }[] },
   driverIndex?: number,
 ): string {
-  if (recording.reference) return "Blend of fast laps";
+  if (recording.reference) return "Experimental blend of fast laps";
   const label = `${formatSessionType(recording.type, recording.formula)} · ${formatShortDate(recording.date)} ${formatTime(recording.date)}`;
   if (!recording.imported) return label;
   const friend = recording.drivers.find(
