@@ -12,6 +12,16 @@ const WEATHER: Record<string, [cloud: number, wet: number]> = {
   Thunderstorm: [1, 1],
 };
 
+/**
+ * The floodlit sky from overhead down to the horizon, and the haze over the
+ * track. The first is most night races; the others are bluer in the onboards.
+ */
+const NIGHT = {
+  neutral: ["#0e1417", "#1a2023", "#2c3236", "#22272b"],
+  jeddah: ["#1c2741", "#2a3450", "#373c49", "#2c3242"],
+  "yas-marina": ["#0b1424", "#15202e", "#252d37", "#1d252f"],
+};
+
 export interface Lighting {
   /** Floodlights on. */
   lamps: number;
@@ -28,6 +38,8 @@ export interface Lighting {
   sky: { top: T.Color; mid: T.Color; horizon: T.Color; glow: T.Color };
   fog: T.Color;
   fogDensity: number;
+  /** Bright haze over everything towards a low sun, 0 for none. */
+  veil: number;
   hemi: [sky: T.Color, ground: T.Color, intensity: number];
   bloom: [strength: number, threshold: number];
   exposure: number;
@@ -67,6 +79,8 @@ export function lightingFor(
   const dusk = (1 - day) * (1 - night);
   const warm = smooth(e, -2, 5) * (1 - smooth(e, 9, 22)) * (1 - cloud);
   const lamps = 1 - smooth(e, -1, 9);
+  // With the sun gone the floodlights are what lights the road.
+  const flood = 1 - smooth(e, -1, 3);
   // Street circuits lined with floodlights keep the walls bright at night.
   const streetLights =
     layout === "marina-bay" || layout === "las-vegas" ? night : 0;
@@ -75,26 +89,29 @@ export function lightingFor(
   const sun = direction(azimuth, Math.max(e, 2));
   // A grazing sun would leave the road black, so the light stays higher.
   const key = direction(azimuth, Math.max(e, 14))
-    .lerp(new T.Vector3(0.35, 0.86, 0.3), night)
+    .lerp(new T.Vector3(0.35, 0.86, 0.3), flood)
     .normalize();
 
   const overcast = color("#b4bcc3");
   const tone = (c: T.Color, t: number) => mix(c, overcast, cloud * t);
   // The floodlit twilight at Sakhir stays blue down to the horizon.
   const cool = layout === "sakhir";
+  const dark = (NIGHT[layout as keyof typeof NIGHT] ?? NIGHT.neutral).map(
+    color,
+  );
   const sky = {
     top: mix(
-      mix(color("#0c1120"), color("#1b2b56"), 1 - night),
+      mix(dark[0], color("#1b2b56"), 1 - night),
       tone(color("#5b93c8"), 0.85),
       day,
     ),
     mid: mix(
-      mix(color("#171c2c"), color(cool ? "#436993" : "#4b5884"), 1 - night),
+      mix(dark[1], color(cool ? "#436993" : "#4b5884"), 1 - night),
       tone(color("#a3c4dc"), 0.85),
       day,
     ),
     horizon: mix(
-      mix(color("#2a2e40"), color(cool ? "#607789" : "#a58a93"), 1 - night),
+      mix(dark[2], color(cool ? "#607789" : "#a58a93"), 1 - night),
       tone(mix(color("#d9e4ea"), color("#f2d3ae"), warm), 0.8),
       day,
     ),
@@ -114,16 +131,17 @@ export function lightingFor(
       day,
     ),
     sunIntensity:
-      lerp(1.9, lerp(2.6, 5, day), 1 - night) *
+      lerp(1.9, lerp(2.6, 5, day), 1 - flood) *
       (1 - 0.72 * cloud * (1 - night)),
-    shadow: (1 - night) * (1 - 0.88 * cloud),
+    shadow: (1 - flood) * (1 - 0.88 * cloud),
     sky,
     fog: mix(
-      mix(color("#23273a"), color(cool ? "#556882" : "#6d6a80"), 1 - night),
+      mix(dark[3], color(cool ? "#556882" : "#6d6a80"), 1 - night),
       tone(mix(color("#c6d4dc"), color("#e6cbaa"), warm), 0.7),
       day,
     ),
     fogDensity: lerp(0.0009, 0.0004, day) + 0.0009 * cloud,
+    veil: 0.62 * day * (1 - 0.8 * cloud) * (1 - 0.6 * smooth(e, 25, 60)),
     hemi: [
       mix(
         mix(

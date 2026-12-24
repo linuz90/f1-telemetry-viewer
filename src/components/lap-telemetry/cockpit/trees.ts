@@ -1,7 +1,7 @@
 import * as T from "three";
 import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
 import type { Lighting } from "./lighting";
-import { NOISE } from "./world";
+import { NOISE, VEIL, veilUniforms } from "./world";
 
 type Random = () => number;
 export type Wood = "conifer" | "broadleaf";
@@ -347,11 +347,12 @@ export function forest(
       common: boolean,
       tint: T.Color,
       deep: number,
+      spread = 1,
     ) {
       const tile = common ? Math.floor(random() * 3) : 3;
       trees.at.push(p.x, p.y, p.z);
       trees.form.push(
-        height * (0.92 + random() * 0.2) * (random() < 0.5 ? -1 : 1),
+        height * spread * (0.78 + random() * 0.32) * (random() < 0.5 ? -1 : 1),
         height,
         tile,
         deep,
@@ -396,6 +397,7 @@ export function forest(
         },
         haze: { value: light.fog },
         murk: { value: light.fogDensity },
+        ...veilUniforms(light),
       };
       const vertexShader = `
  attribute vec3 at,tint; attribute vec4 form;
@@ -423,6 +425,7 @@ export function forest(
  uniform sampler2D paint,normals; uniform vec3 key,sun,above,below,haze; uniform float murk;
  varying vec2 vUv; varying vec3 vRight,vToward,vTint,vWorld; varying float vDeep;
  ${NOISE}
+ ${VEIL}
  void main(){
  vec4 t=texture2D(paint,vUv);
  vec3 look=vWorld-cameraPosition; float away=length(look); look/=away;
@@ -446,7 +449,7 @@ export function forest(
  float through=pow(max(0.,dot(look,key)),2.)*max(0.,.5-facing*.5);
  c+=leaf*vec3(1.35,1.2,.45)*sun*through*open*t.b*.42;
  c=mix(haze,c,exp(-murk*murk*away*away));
- gl_FragColor=vec4(c,cover);
+ gl_FragColor=vec4(veiled(c,vWorld),cover);
  }`,
       });
       const mesh = new T.Mesh(g, material);

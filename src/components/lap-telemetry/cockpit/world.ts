@@ -29,6 +29,25 @@ export const underCar = `
  reflectedLight.indirectDiffuse*=carGround(vWorld);
  }`;
 
+/** Haze lit by a low sun: what lies towards it pales within a few hundred metres. */
+export const VEIL = `
+ uniform vec2 veilSun; uniform vec4 veil;
+ vec3 veiled(vec3 c,vec3 p){
+ vec3 look=p-cameraPosition; float away=length(look);
+ float facing=max(0.,dot(look.xz,veilSun)/max(1.,away));
+ return mix(c,veil.rgb,veil.a*facing*facing*facing*(1.-exp(-pow(away*.0017,1.6))));
+ }
+ `;
+export const veilUniforms = (light: Lighting) => {
+  const { r, g, b } = light.sky.horizon.clone().lerp(light.sunColor, 0.35);
+  return {
+    veilSun: { value: new T.Vector2(light.sun.x, light.sun.z).normalize() },
+    veil: { value: new T.Vector4(r, g, b, light.veil) },
+  };
+};
+export const veilOver =
+  "#include <fog_fragment>\ngl_FragColor.rgb=veiled(gl_FragColor.rgb,vWorld);";
+
 /** What a face is made of, for the detail its paint alone can't show. */
 export const KIND = {
   plain: 0,
@@ -50,8 +69,10 @@ export type Kind = keyof typeof KIND;
 export function worldMaterial(
   light: Lighting,
   shade: CarShade,
-  crowd?: string,
+  crowd = "#000000",
+  grass?: string,
 ) {
+  const shirts = crowd.split("/").map((ink) => new T.Color(ink));
   const mat = new T.MeshLambertMaterial({
     vertexColors: true,
     side: T.DoubleSide,
@@ -60,9 +81,16 @@ export function worldMaterial(
   });
   mat.onBeforeCompile = (shader) => {
     withoutNormals(shader);
-    Object.assign(shader.uniforms, shade, {
+    Object.assign(shader.uniforms, shade, veilUniforms(light), {
       lamps: { value: light.lamps },
-      crowd: { value: new T.Color(crowd ?? "#000000") },
+      crowd: { value: shirts[0] },
+      crowd2: { value: shirts[1] ?? shirts[0] },
+      straw: {
+        value: new T.Color("#9b9250").lerp(
+          new T.Color(grass ?? "#9b9250"),
+          0.6,
+        ),
+      },
       skyline: { value: light.sky.horizon },
       overhead: { value: light.sky.mid },
     });
@@ -73,8 +101,9 @@ export function worldMaterial(
         "#include <begin_vertex>\nvKind=kind; vWorld=position;",
       );
     shader.fragmentShader =
-      `uniform float lamps; uniform vec3 skyline,overhead,crowd; centroid varying float vKind; varying vec3 vWorld;
+      `uniform float lamps; uniform vec3 skyline,overhead,crowd,crowd2,straw; centroid varying float vKind; varying vec3 vWorld;
  ${NOISE}
+ ${VEIL}
  ${CAR_SHADE}
  ` +
       shader.fragmentShader
@@ -92,7 +121,6 @@ export function worldMaterial(
  float fine=1.-smoothstep(6.,34.,away);
  float tufts=close>0.?noise2d(ground*3.1)*.5+noise2d(ground*9.7)*.5:.5;
  float blades=fine>0.?noise2d(ground*27.)*.6+hash2(floor(ground*55.))*.4:.5;
- vec3 straw=vec3(.33,.29,.14);
  diffuseColor.rgb=mix(diffuseColor.rgb,straw,smoothstep(.4,.9,patches)*.45+smoothstep(.62,.9,tufts)*.3*close);
  diffuseColor.rgb*=.8+.34*patches+(tufts-.5)*.7*close+(blades-.5)*.85*fine;
  }else if(vKind>1.5&&vKind<2.5){
@@ -104,13 +132,13 @@ export function worldMaterial(
  float who=hash2(vec2(floor(seat),row)), shade=hash2(vec2(floor(seat)+31.,row));
  vec2 body=vec2((fract(seat)-.5-(who-.5)*.3)*.52,(vKind-2.6)-.5-.24*shade);
  vec3 shirt=who<.13?vec3(.42,.03,.03):who<.24?vec3(.5,.49,.46):who<.31?vec3(.45,.16,.03):who<.4?vec3(.03,.06,.2):who<.44?vec3(.42,.3,.04):mix(vec3(.035),vec3(.13,.12,.115),shade);
- if(who>.44&&length(crowd)>0.) shirt=crowd;
+ if(who>.44&&length(crowd)>0.) shirt=who>.72?crowd2:crowd;
  float head=1.-smoothstep(.085,.105,length(body*vec2(1.,.82)));
  float torso=(1.-smoothstep(.17,.2,abs(body.x)+max(0.,body.y+.2)*.9))*step(body.y,-.09);
- vec3 person=mix(vec3(.03,.031,.035)+crowd*.14,shirt*(1.1+.8*shade),torso);
+ vec3 person=mix(vec3(.05,.05,.053)+crowd*.2,shirt*(1.35+.9*shade),torso);
  person=mix(person,mix(vec3(.46,.27,.18),vec3(.07,.05,.04),step(.55,fract(who*7.))),head);
- vec3 blur=(vec3(.15,.112,.1)+crowd*.32)*(.75+.5*noise2d(vec2(seat*.3,row)));
- diffuseColor.rgb=abs(facet.y)>.5?blur*.8:mix(person,blur,smoothstep(70.,220.,away));
+ vec3 blur=(vec3(.17,.135,.125)+(crowd+crowd2)*.2)*(.6+.8*noise2d(vec2(seat*.9,row*1.7)));
+ diffuseColor.rgb=abs(facet.y)>.5?blur*.95:mix(person,blur,smoothstep(70.,220.,away));
  }else if(vKind>3.5&&vKind<4.5){
  // Paint on the ground: scuffed, dusty, and worn through in places.
  float worn=noise2d(ground*.8)*.45+noise2d(ground*3.7)*.35+(close>0.?mix(.5,noise2d(ground*15.),close):.5)*.2;
@@ -121,6 +149,7 @@ export function worldMaterial(
  }`,
         )
         .replace("#include <aomap_fragment>", underCar)
+        .replace("#include <fog_fragment>", veilOver)
         .replace(
           "#include <opaque_fragment>",
           `if(vKind>5.5&&vKind<6.5){
@@ -166,6 +195,26 @@ export function fenceMaterial() {
     flatShading: true,
   });
   material.onBeforeCompile = withoutNormals;
+  return material;
+}
+
+/** Woven shade cloth: open seen straight on, closed along a straight. */
+export function clothMaterial() {
+  const material = new T.MeshLambertMaterial({
+    vertexColors: true,
+    transparent: true,
+    depthWrite: false,
+    side: T.DoubleSide,
+    flatShading: true,
+  });
+  material.onBeforeCompile = (shader) => {
+    withoutNormals(shader);
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "#include <opaque_fragment>",
+      `diffuseColor.a=mix(.93,.5,abs(dot(normal,normalize(vViewPosition))));
+ #include <opaque_fragment>`,
+    );
+  };
   return material;
 }
 

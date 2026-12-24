@@ -3,7 +3,16 @@ import { roadSection, type CoachModel } from "../../../analysis/lapCoach";
 import type { Circuit } from "./circuit";
 import type { Lighting } from "./lighting";
 import { CAR_SHADE, type CarShade } from "./shade";
-import { KIND, NOISE, underCar, withoutNormals, worldMaterial } from "./world";
+import {
+  KIND,
+  NOISE,
+  underCar,
+  VEIL,
+  veilOver,
+  veilUniforms,
+  withoutNormals,
+  worldMaterial,
+} from "./world";
 type Gate = ReturnType<typeof roadSection>;
 
 /** Along-track metres, metres across the worn line and its strength. */
@@ -51,7 +60,7 @@ export function asphalt(
   mat.onBeforeCompile = (shader) => {
     withoutNormals(shader);
     const { sun, key, sunColor, sunIntensity } = light;
-    Object.assign(shader.uniforms, shade, {
+    Object.assign(shader.uniforms, shade, veilUniforms(light), {
       toSun: { value: new T.Vector2(sun.x, sun.z).normalize() },
       sheen: {
         value: sunColor.clone().multiplyScalar(0.5 * light.shadow),
@@ -73,6 +82,7 @@ export function asphalt(
  varying vec4 vRoad; varying vec3 vWorld;
  uniform vec2 toSun; uniform vec3 sheen,skyline; uniform float full,rain,lamps; varying float roof;
  ${NOISE}
+ ${VEIL}
  ${CAR_SHADE}
  ` +
       shader.fragmentShader
@@ -111,6 +121,7 @@ export function asphalt(
  `,
         )
         .replace("#include <aomap_fragment>", underCar)
+        .replace("#include <fog_fragment>", veilOver)
         .replace(
           "#include <opaque_fragment>",
           `
@@ -131,18 +142,32 @@ export function asphalt(
   return road;
 }
 
-/** Wooded hills on the skyline: mottled treetops, paler the further off. */
-function ridgeMaterial(color: T.Color, { fog, fogDensity }: Lighting) {
+/**
+ * Wooded hills on the skyline: mottled treetops, paler the further off, with
+ * bare `rock` in bands across the upper slopes where a circuit has it.
+ */
+function ridgeMaterial(
+  color: T.Color,
+  rock: T.Color | null,
+  light: Lighting,
+  thick = 1,
+) {
+  const { fog, fogDensity } = light;
   const mat = new T.MeshBasicMaterial({
     fog: false,
     side: T.DoubleSide,
     color,
   });
   mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, veilUniforms(light));
     shader.uniforms.haze = { value: fog };
+    shader.uniforms.rock = { value: rock ?? color };
+    shader.uniforms.bare = { value: rock ? 1 : 0 };
     // As hazy as the scene's own fog makes a tree 1.8 km away, but never
     // lost in it, since the hills stand further off.
-    shader.uniforms.murk = { value: Math.min(9e-4, fogDensity ** 2 * 1800) };
+    shader.uniforms.murk = {
+      value: thick * Math.min(9e-4, fogDensity ** 2 * 1800),
+    };
     shader.vertexShader =
       "varying vec3 vWorld;\n" +
       shader.vertexShader.replace(
@@ -150,12 +175,20 @@ function ridgeMaterial(color: T.Color, { fog, fogDensity }: Lighting) {
         "#include <begin_vertex>\nvWorld=position;",
       );
     shader.fragmentShader =
-      `varying vec3 vWorld; uniform vec3 haze; uniform float murk;\n${NOISE}` +
+      `varying vec3 vWorld; uniform vec3 haze,rock; uniform float murk,bare;\n${NOISE}${VEIL}` +
       shader.fragmentShader.replace(
         "#include <color_fragment>",
         `vec2 slope=vec2(vWorld.x+vWorld.z*.6,vWorld.y*2.2-vWorld.z*.3);
+ if(bare>.5){
+ float along=vWorld.x+vWorld.z;
+ float ledge=noise2d(vec2(along*.004,vWorld.y*.03))*.6+noise2d(vec2(along*.021,vWorld.y*.09))*.4;
+ float crag=smoothstep(.42,.62,ledge+.0009*(vWorld.y-120.));
+ vec3 stone=rock*(.6+.6*noise2d(vec2(along*.05,vWorld.y*.022)));
+ diffuseColor.rgb=mix(diffuseColor.rgb,stone,crag);
+ }
  diffuseColor.rgb*=.84+.2*noise2d(slope*.012)+.13*noise2d(slope*.09);
- diffuseColor.rgb=mix(haze,diffuseColor.rgb,exp(-length(vWorld-cameraPosition)*murk));`,
+ diffuseColor.rgb=mix(haze,diffuseColor.rgb,exp(-length(vWorld-cameraPosition)*murk));
+ diffuseColor.rgb=veiled(diffuseColor.rgb,vWorld);`,
       );
   };
   return mat;
@@ -214,15 +247,21 @@ export function landscape(
   );
   sky.renderOrder = -2;
   scene.add(sky);
-  const wooded = new T.Color("#4d6134").multiply(
-    light.sunColor
-      .clone()
-      .multiplyScalar(light.sunIntensity * 0.5)
-      .add(light.hemi[0].clone().multiplyScalar(light.hemi[2]))
-      .multiplyScalar(1 / Math.PI),
+  const { ridge, hills, axis, rock, woods, haze, rough = 1 } = detail.terrain;
+  const lit = (ink: string) =>
+    new T.Color(ink).multiply(
+      light.sunColor
+        .clone()
+        .multiplyScalar(light.sunIntensity * 0.5)
+        .add(light.hemi[0].clone().multiplyScalar(light.hemi[2]))
+        .multiplyScalar(1 / Math.PI),
+    );
+  const ridges = ridgeMaterial(
+    lit(woods ?? "#4d6134"),
+    rock ? lit(rock) : null,
+    light,
+    haze,
   );
-  const ridges = ridgeMaterial(wooded, light);
-  const { ridge, hills, axis } = detail.terrain;
   for (let layer = 0; layer < 3; layer++) {
     const vertices: number[] = [],
       indices: number[] = [];
@@ -237,8 +276,8 @@ export function landscape(
         );
         const h =
           height * (0.94 - 0.08 * layer) +
-          14 * Math.sin(x * 0.021 + z * 0.014 + layer * 4) +
-          6 * Math.sin(x * 0.044 - z * 0.028) +
+          14 * rough * Math.sin(x * 0.021 + z * 0.014 + layer * 4) +
+          6 * rough * Math.sin(x * 0.044 - z * 0.028) +
           random() * 6;
         vertices.push(x, -300, z, x, h, z);
       }
@@ -374,12 +413,12 @@ export function landscape(
   g.setAttribute("position", new T.Float32BufferAttribute(positions, 3));
   g.setIndex(indices);
   const n = positions.length / 3;
-  const { trees } = detail.style ?? {};
+  const { trees, grass } = detail.style ?? {};
   // Away from the track the land is woods, seen as a darker green.
   const ground = new T.Color(
-      detail.terrain.ground ?? (trees ? "#646f3d" : "#8d8674"),
+      detail.terrain.ground ?? (trees ? (grass ?? "#626d36") : "#8d8674"),
     ),
-    woods = new T.Color(
+    distant = new T.Color(
       detail.terrain.ground ?? (trees ? "#48553a" : "#8d8674"),
     );
   g.setAttribute(
@@ -388,7 +427,7 @@ export function landscape(
       far.flatMap((d) =>
         ground
           .clone()
-          .lerp(woods, T.MathUtils.smoothstep(d, 80, 190))
+          .lerp(distant, T.MathUtils.smoothstep(d, 80, 190))
           .toArray(),
       ),
       3,
@@ -401,7 +440,7 @@ export function landscape(
       1,
     ),
   );
-  const land = new T.Mesh(g, worldMaterial(light, shade));
+  const land = new T.Mesh(g, worldMaterial(light, shade, undefined, grass));
   land.receiveShadow = true;
   scene.add(land);
   return (x: number, z: number) =>
