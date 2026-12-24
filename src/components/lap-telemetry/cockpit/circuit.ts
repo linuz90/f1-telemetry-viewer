@@ -27,6 +27,7 @@ export interface Circuit {
     road?: string;
     edge?: string;
     crowd?: string;
+    standCrowds?: Record<number, string>;
     palmLeaf?: string;
     canopy?: [string, string];
     fenceBoards?: boolean;
@@ -145,6 +146,7 @@ const kerbPaint = {
   black: ["ink", "white"],
   orange: ["orange", "white"],
   red: ["kerb", "white"],
+  magenta: ["#ad305f", "white"],
   gold: ["kerb", "gold"],
   greenGold: ["#18794c", "#efc44b"],
   brazil: ["#18794c", "white", "#efc44b"],
@@ -247,7 +249,7 @@ function scenery(
   scene: T.Scene,
   light: Lighting,
   carShade: CarShade,
-  crowd?: string,
+  crowd = "#000000",
 ) {
   const inks = new Map<string, T.Color>();
   const shade = (ink: string) => {
@@ -260,15 +262,19 @@ function scenery(
     colors: number[];
     kinds: number[];
   }
-  const batches = new Map<number, Batch>();
+  // Crowd colour is a material uniform. Only stands with a different tint
+  // need a separate batch in their cell.
+  const batches = new Map<string, Map<number, Batch>>();
   const color = new T.Color();
   const cube = new T.BoxGeometry().toNonIndexed();
-  function batch(p: T.Vector3) {
+  function batch(p: T.Vector3, shirts = crowd) {
+    let cells = batches.get(shirts);
+    if (!cells) batches.set(shirts, (cells = new Map()));
     const id = Math.floor(p.x / 170) * 1000 + Math.floor(p.z / 170);
-    let b = batches.get(id);
+    let b = cells.get(id);
     if (!b) {
       b = { positions: [], colors: [], kinds: [] };
-      batches.set(id, b);
+      cells.set(id, b);
     }
     return b;
   }
@@ -299,7 +305,7 @@ function scenery(
     ink: string,
     kind: Kind = texture[ink] ?? "plain",
   ) {
-    const buf = batch(p);
+    const buf = batch(p, kind === "crowd" ? ink : crowd);
     const tint = shade(ink);
     const { position } = cube.attributes;
     const cos = Math.cos(yaw),
@@ -321,15 +327,17 @@ function scenery(
     }
   }
   function finish() {
-    const mat = worldMaterial(light, carShade, crowd);
-    for (const { positions, colors, kinds } of batches.values()) {
-      const g = new T.BufferGeometry();
-      g.setAttribute("position", new T.Float32BufferAttribute(positions, 3));
-      g.setAttribute("color", new T.Float32BufferAttribute(colors, 3));
-      g.setAttribute("kind", new T.Float32BufferAttribute(kinds, 1));
-      const mesh = new T.Mesh(g, mat);
-      mesh.castShadow = mesh.receiveShadow = true;
-      scene.add(mesh);
+    for (const [shirts, cells] of batches) {
+      const mat = worldMaterial(light, carShade, shirts);
+      for (const { positions, colors, kinds } of cells.values()) {
+        const g = new T.BufferGeometry();
+        g.setAttribute("position", new T.Float32BufferAttribute(positions, 3));
+        g.setAttribute("color", new T.Float32BufferAttribute(colors, 3));
+        g.setAttribute("kind", new T.Float32BufferAttribute(kinds, 1));
+        const mesh = new T.Mesh(g, mat);
+        mesh.castShadow = mesh.receiveShadow = true;
+        scene.add(mesh);
+      }
     }
     cube.dispose();
   }
@@ -677,8 +685,11 @@ export function buildCircuit(
     }
   }
   const inks = kerbPaint[detail.style?.kerbs ?? "red"];
+  const kerbTo = inks === kerbPaint.magenta ? 1.7 : KERB_TO;
+  const pitch =
+    inks === kerbPaint.magenta ? 2.5 : inks === kerbPaint.greenGold ? 3 : 1.5;
   for (const [s, a, b, behind] of detail.kerbs) {
-    if (behind) strip(s, a, b, KERB_TO, KERB_TO + 0.95, 0.014, behind);
+    if (behind) strip(s, a, b, kerbTo, KERB_TO + 0.95, 0.014, behind);
     if (inks === kerbPaint.italy) {
       const wide = (KERB_TO - KERB_FROM) / 3;
       inks.forEach((ink, i) => {
@@ -687,7 +698,6 @@ export function buildCircuit(
       });
       continue;
     }
-    const pitch = inks === kerbPaint.greenGold ? 3 : 1.5;
     const n = Math.max(1, Math.round((b - a) / pitch));
     for (let i = 0; i < n; i++)
       strip(
@@ -695,7 +705,7 @@ export function buildCircuit(
         a + ((b - a) * i) / n,
         a + ((b - a) * (i + 1)) / n,
         KERB_FROM,
-        KERB_TO,
+        kerbTo,
         KERB_HEIGHT,
         inks[i % inks.length],
       );
@@ -1190,7 +1200,7 @@ export function buildCircuit(
             step * 0.6,
             0.8,
             span - 0.5,
-            "white",
+            detail.style?.standCrowds?.[m] ?? detail.style?.crowd ?? "#000000",
             "crowd",
           );
     }
@@ -1252,6 +1262,24 @@ export function buildCircuit(
         band(1, h, "#edf3fa");
         band(1, h + 0.56, "steel");
         band(0, h + 1.6, "pearl");
+      }
+    } else if (roof === 5) {
+      // Open gables leave the sky visible above the rear row.
+      const eave = y + rise + 2;
+      const f = gate(m);
+      const along = new T.Vector3(-f.nz, 0, f.nx);
+      const back = (p: T.Vector3) =>
+        p
+          .clone()
+          .addScaledVector(new T.Vector3(f.nx, 0, f.nz), sign(s) * (depth + 2));
+      const peak = roadside(m, s, o - 1, eave + 4);
+      const down = new T.Vector3(0, -0.36, 0);
+      for (const end of [-l / 2, l / 2]) {
+        for (const x of [0, depth])
+          put(x, eave / 2, end, 0.24, eave, 0.24, "pearl");
+        const rim = roadside(m, s, o - 1, eave).addScaledVector(along, end);
+        face(rim, peak, back(peak), back(rim), "pearl");
+        face(rim, peak, peak.clone().add(down), rim.clone().add(down), "steel");
       }
     } else if (roof === 2) {
       canopy(m, s, o, l, depth, y + rise + 4);
