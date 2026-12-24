@@ -41,6 +41,7 @@ export interface Circuit {
   lanes?: [...Span, inset: number, dash?: number, gap?: number][];
   walls: Record<Side, [number, number, string, number?][]>;
   bankedRunoff?: Span[];
+  vergeLimit?: [...Span, width: number][];
   runoff: [...Span, number, number, string][];
   gantries: [number, number, number, string, string?][];
   stands: [...Placement, number, number, string?, string?][];
@@ -69,7 +70,7 @@ export interface Circuit {
   ][];
   flags?: [...Span, number, number, number, string[]][];
   fences: Span[];
-  fenceBanners?: [...Span, string][];
+  fenceBanners?: [...Span, string, top?: number][];
   terrain: {
     flat?: boolean;
     axis: [number, number];
@@ -77,7 +78,7 @@ export interface Circuit {
     ridge: number[][];
   };
   forest: [...Span, number, number, string?][];
-  boards: { m: number; side: Side; distanceM: number }[];
+  boards: { m: number; side: Side; distanceM: number; mounted?: boolean }[];
   finish: number;
 }
 
@@ -115,12 +116,13 @@ const paint: Record<string, string> = {
   edge: "#d2cfc6",
 };
 
-/** Two paints alternate along a kerb; three run lengthwise from the road out. */
+/** Paints alternate along a kerb, except for the lengthwise Italian tricolour. */
 const kerbPaint = {
   orange: ["orange", "white"],
   red: ["kerb", "white"],
   gold: ["kerb", "gold"],
   greenGold: ["#18794c", "#efc44b"],
+  brazil: ["#18794c", "white", "#efc44b"],
   italy: ["green", "white", "kerb"],
 };
 const KERB_FROM = 0.05,
@@ -459,6 +461,28 @@ export function buildCircuit(
   for (const s of ["L", "R"] as const) {
     strip(s, 0, len, -0.1, 0.12, 0.016, detail.style?.edge ?? "edge");
     const reach = grassReach(gates, nearRoad, s, 26, decks);
+    // A wide, flat verge can hang above the hillside when seen from a lower road.
+    for (const [side, from, to, width] of detail.vergeLimit ?? []) {
+      if (s !== side) continue;
+      const slope = (m: number, drop: number) =>
+        roadside(m, s, width + drop, -0.01 - drop);
+      for (let m = from; m < to; m++) {
+        const drop = Math.min(
+          9,
+          reach[m] - width,
+          reach[(m + 1) % len] - width,
+        );
+        reach[m] = Math.min(reach[m], width);
+        if (drop > 0)
+          face(
+            slope(m, 0),
+            slope(m + 1, 0),
+            slope(m + 1, drop),
+            slope(m, drop),
+            "grass",
+          );
+      }
+    }
     // Keep the upper shoulder on the deck. The lower road has its own verge.
     for (const [a, b, shoulder] of decks) {
       reach.fill(shoulder, a, b + 1);
@@ -577,7 +601,7 @@ export function buildCircuit(
           const banner = detail.fenceBanners?.find(
             ([side, start, end]) => side === s && m >= start && m < end,
           );
-          if (banner) panel(h, 2.55, banner[3], 0.06);
+          if (banner) panel(h, banner[4] ?? 2.55, banner[3], 0.06);
           const u0 = m / 0.3,
             u1 = u0 + (b - a) / n / 0.3;
           mesh.add(
@@ -609,7 +633,7 @@ export function buildCircuit(
   const inks = kerbPaint[detail.style?.kerbs ?? "red"];
   for (const [s, a, b, behind] of detail.kerbs) {
     if (behind) strip(s, a, b, KERB_TO, KERB_TO + 0.95, 0.014, behind);
-    if (inks.length === 3) {
+    if (inks === kerbPaint.italy) {
       const wide = (KERB_TO - KERB_FROM) / 3;
       inks.forEach((ink, i) => {
         const from = KERB_FROM + i * wide;
@@ -627,7 +651,7 @@ export function buildCircuit(
         KERB_FROM,
         KERB_TO,
         KERB_HEIGHT,
-        inks[i % 2],
+        inks[i % inks.length],
       );
   }
   const line = gate(detail.finish),
@@ -1197,6 +1221,15 @@ export function buildCircuit(
         }
       continue;
     }
+    if (kind === "waterTower") {
+      const base = roadside(m, s, o + w / 2);
+      const band = rings(gate(m), base, w, l, 0.18, -5);
+      band(0.18, h * 0.6, "concrete");
+      band(1, h - 0.6, "pearl");
+      band(1, h, "concrete");
+      band(0, h, "pearl");
+      continue;
+    }
     if (kind === "tower" || kind === "dome" || kind === "drum") {
       // Join rings in the static scenery batch. Keep the whole silhouette
       // inside the same footprint the clearance check uses for a box.
@@ -1420,10 +1453,15 @@ export function buildCircuit(
   words.finish();
   mesh.finish();
   finish();
-  const mounted = detail.style?.fenceBoards;
-  const signs = new Map<number, T.MeshLambertMaterial>();
-  for (const { m, side, distanceM } of detail.boards) {
-    let mat = signs.get(distanceM);
+  const signs = new Map<string, T.MeshLambertMaterial>();
+  for (const {
+    m,
+    side,
+    distanceM,
+    mounted = detail.style?.fenceBoards ?? false,
+  } of detail.boards) {
+    const key = `${distanceM}-${mounted}`;
+    let mat = signs.get(key);
     if (!mat) {
       const canvas = document.createElement("canvas");
       canvas.width = mounted ? 192 : 512;
@@ -1458,7 +1496,7 @@ export function buildCircuit(
         emissiveMap: map,
         emissiveIntensity: 0.22,
       });
-      signs.set(distanceM, mat);
+      signs.set(key, mat);
     }
     const signBoard = new T.Mesh(
       mounted
