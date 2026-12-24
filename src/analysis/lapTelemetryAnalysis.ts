@@ -322,6 +322,8 @@ export interface PreparedLap {
    */
   clockDriftS?: number;
   speed: Float64Array;
+  /** Replay must not graph the clock reconstruction's filled-in values. */
+  missingSpeed?: Uint8Array;
   throttle: Float64Array;
   brake: Float64Array;
   steering: Float64Array;
@@ -703,6 +705,13 @@ export function prepareLap(
     t,
     clockDriftS,
     speed,
+    missingSpeed:
+      trace.speed?.length === rawDistance.length &&
+      trace.speed.every(Number.isFinite)
+        ? undefined
+        : Uint8Array.from(d, (_, i) =>
+            Number(!Number.isFinite(trace.speed?.[keep[i - 1]])),
+          ),
     throttle: channel("throttle"),
     brake: channel("brake"),
     steering: channel("steering"),

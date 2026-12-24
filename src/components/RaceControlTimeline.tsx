@@ -19,6 +19,10 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  collisionSeverity,
+  collisionsBySeverity,
+} from "../analysis/collisionSeverity";
 import type { DriverData, RaceControlEvent } from "../types/telemetry";
 import { cn } from "../utils/cn";
 import { getTeamColor, getTeamName } from "../utils/colors";
@@ -26,6 +30,8 @@ import {
   eventMatchesRaceControlFocus,
   formatRaceControlClock,
   formatRaceControlEvent,
+  formatRaceControlLap,
+  leaderLapNote,
   formatRaceControlLocation,
   getRaceControlDriverInfos,
   humanizeRaceControlType,
@@ -56,7 +62,7 @@ interface RaceControlTimelineProps {
   onReplay?: (event: RaceControlEvent) => void;
 }
 
-type ViewMode = "key" | "all";
+type ViewMode = "key" | "all" | "collisions";
 
 const FILTER_CAPTION_CLASS =
   "mb-1.5 block text-2xs font-medium uppercase tracking-wider text-tone-600";
@@ -64,6 +70,10 @@ const FILTER_CAPTION_CLASS =
 const VIEW_MODE_OPTIONS = [
   { value: "key", label: "Key events" },
   { value: "all", label: "All events" },
+] as const;
+const VIEW_MODE_OPTIONS_WITH_COLLISIONS = [
+  ...VIEW_MODE_OPTIONS,
+  { value: "collisions", label: "Collisions" },
 ] as const;
 
 const ALL_MESSAGE_TYPES = "all";
@@ -271,7 +281,14 @@ export function RaceControlTimeline({
     () => allEvents.filter((event) => event["message-type"] in EVENT_STYLES),
     [allEvents],
   );
-  const [viewMode, setViewMode] = useState<ViewMode>("key");
+  const collisions = useMemo(() => collisionsBySeverity(events), [events]);
+  const [requestedMode, setViewMode] = useState<ViewMode>("key");
+  const viewMode =
+    requestedMode === "collisions" && !collisions.length
+      ? "key"
+      : requestedMode;
+  const bySeverity = viewMode === "collisions";
+  const sourceEvents = bySeverity ? collisions : events;
   const [focusOnly, setFocusOnly] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [messageTypeFilter, setMessageTypeFilter] = useState<string[]>([]);
@@ -299,14 +316,14 @@ export function RaceControlTimeline({
 
   const baseEvents = useMemo(
     () =>
-      events.filter((event) => {
+      sourceEvents.filter((event) => {
         if (viewMode === "key" && !isKeyRaceControlEvent(event)) return false;
         if (focusOnly && !eventMatchesRaceControlFocus(event, focusedDriver)) {
           return false;
         }
         return true;
       }),
-    [events, focusedDriver, focusOnly, viewMode],
+    [sourceEvents, focusedDriver, focusOnly, viewMode],
   );
 
   const messageTypeOptions = useMemo<PillSelectOption[]>(() => {
@@ -328,7 +345,7 @@ export function RaceControlTimeline({
   }, [baseEvents]);
 
   useEffect(() => {
-    if (messageTypeFilter.length === 0) return;
+    if (bySeverity || messageTypeFilter.length === 0) return;
     const validTypes = new Set(
       messageTypeOptions.slice(1).map((o) => String(o.value)),
     );
@@ -336,7 +353,7 @@ export function RaceControlTimeline({
     if (filtered.length !== messageTypeFilter.length) {
       setMessageTypeFilter(filtered);
     }
-  }, [messageTypeFilter, messageTypeOptions]);
+  }, [bySeverity, messageTypeFilter, messageTypeOptions]);
 
   useEffect(() => {
     setVisiblePageCount(1);
@@ -346,6 +363,7 @@ export function RaceControlTimeline({
     () =>
       baseEvents.filter((event) => {
         if (
+          !bySeverity &&
           messageTypeFilter.length > 0 &&
           !messageTypeFilter.includes(event["message-type"])
         ) {
@@ -356,11 +374,14 @@ export function RaceControlTimeline({
           event,
           searchQuery,
           firstTimestamp,
-          formatRaceControlLapLabel(event, firstNumberedLapTimestamp),
+          bySeverity
+            ? `${formatRaceControlLap(event)} ${collisionSeverity(event)}`
+            : formatRaceControlLapLabel(event, firstNumberedLapTimestamp),
         );
       }),
     [
       baseEvents,
+      bySeverity,
       firstNumberedLapTimestamp,
       firstTimestamp,
       messageTypeFilter,
@@ -416,14 +437,14 @@ export function RaceControlTimeline({
 
   const visibleEvents = useMemo(
     () =>
-      activeLapFilter === ALL_LAPS
+      bySeverity || activeLapFilter === ALL_LAPS
         ? matchingEvents
         : matchingEvents.filter(
             (event) =>
               getRaceControlLapKey(event, firstNumberedLapTimestamp) ===
               activeLapFilter,
           ),
-    [activeLapFilter, firstNumberedLapTimestamp, matchingEvents],
+    [activeLapFilter, bySeverity, firstNumberedLapTimestamp, matchingEvents],
   );
 
   const pagedEvents = useMemo(
@@ -432,31 +453,17 @@ export function RaceControlTimeline({
   );
 
   const groups = useMemo(() => {
-    const grouped: {
-      key: string;
-      label: string;
-      events: RaceControlEvent[];
-    }[] = [];
-    const indexByKey = new Map<string, number>();
-
+    const grouped = new Map<string, RaceControlEvent[]>();
     for (const event of pagedEvents) {
-      const lapKey = getRaceControlLapKey(event, firstNumberedLapTimestamp);
-      const key = lapKey === SESSION_EVENTS ? SESSION_EVENTS : `lap-${lapKey}`;
-      let index = indexByKey.get(key);
-      if (index == null) {
-        index = grouped.length;
-        indexByKey.set(key, index);
-        grouped.push({
-          key,
-          label: formatRaceControlLapLabel(event, firstNumberedLapTimestamp),
-          events: [],
-        });
-      }
-      grouped[index].events.push(event);
+      const label = bySeverity
+        ? collisionSeverity(event)
+        : formatRaceControlLapLabel(event, firstNumberedLapTimestamp);
+      const group = grouped.get(label);
+      if (group) group.push(event);
+      else grouped.set(label, [event]);
     }
-
-    return grouped;
-  }, [firstNumberedLapTimestamp, pagedEvents]);
+    return [...grouped];
+  }, [bySeverity, firstNumberedLapTimestamp, pagedEvents]);
 
   if (!events.length) return null;
 
@@ -468,7 +475,11 @@ export function RaceControlTimeline({
       <SectionHeader
         size="sm"
         title="Race control"
-        hint={`${keyEventCount} key event${keyEventCount === 1 ? "" : "s"} · ${events.length} total`}
+        hint={
+          bySeverity
+            ? "Game severity · All laps"
+            : `${keyEventCount} key event${keyEventCount === 1 ? "" : "s"} · ${events.length} total`
+        }
         className="mb-4"
         action={
           <HStack wrap className="gap-3 sm:gap-4">
@@ -477,7 +488,11 @@ export function RaceControlTimeline({
               size="sm"
               value={viewMode}
               onChange={setViewMode}
-              options={VIEW_MODE_OPTIONS}
+              options={
+                collisions.length
+                  ? VIEW_MODE_OPTIONS_WITH_COLLISIONS
+                  : VIEW_MODE_OPTIONS
+              }
             />
             {focusedDriver && (
               <>
@@ -502,53 +517,66 @@ export function RaceControlTimeline({
           "mb-5 grid gap-3 p-2.5 @2xl:grid-cols-2 @5xl:grid-cols-[minmax(16rem,1fr)_minmax(11rem,15rem)_minmax(16rem,19rem)]",
         )}
       >
-        <div className="min-w-0 @2xl:col-span-2 @5xl:col-span-1">
+        <div
+          className={cn(
+            "min-w-0",
+            bySeverity ? "col-span-full" : "@2xl:col-span-2 @5xl:col-span-1",
+          )}
+        >
           <span className={FILTER_CAPTION_CLASS}>Search</span>
           <Input
             type="search"
             size="md"
             value={searchQuery}
             onChange={(event) => setSearchQuery(event.target.value)}
-            placeholder="Events, drivers, or locations..."
+            placeholder={
+              bySeverity
+                ? "Drivers, laps, or severity..."
+                : "Events, drivers, or locations..."
+            }
             aria-label="Search race-control events"
             leftAdornment={<Search aria-hidden="true" />}
           />
         </div>
-        <div className="min-w-0">
-          <span className={FILTER_CAPTION_CLASS}>Event type</span>
-          <MultiPillSelect
-            value={messageTypeFilter}
-            onChange={setMessageTypeFilter}
-            options={messageTypeOptions}
-            ariaLabel="Filter race-control event type"
-            width="full"
-            size="md"
-          />
-        </div>
-        <div className="min-w-0">
-          <span className={FILTER_CAPTION_CLASS}>Lap navigation</span>
-          <RaceControlLapNavigator
-            value={activeLapFilter}
-            options={lapOptions}
-            onChange={setLapFilter}
-          />
-        </div>
+        {!bySeverity && (
+          <>
+            <div className="min-w-0">
+              <span className={FILTER_CAPTION_CLASS}>Event type</span>
+              <MultiPillSelect
+                value={messageTypeFilter}
+                onChange={setMessageTypeFilter}
+                options={messageTypeOptions}
+                ariaLabel="Filter race-control event type"
+                width="full"
+                size="md"
+              />
+            </div>
+            <div className="min-w-0">
+              <span className={FILTER_CAPTION_CLASS}>Lap navigation</span>
+              <RaceControlLapNavigator
+                value={activeLapFilter}
+                options={lapOptions}
+                onChange={setLapFilter}
+              />
+            </div>
+          </>
+        )}
       </div>
 
       {visibleEvents.length === 0 ? (
         <div className={cn(EVENT_VIEWPORT_HEIGHT, "flex flex-col pt-3")}>
           <EmptyState
             icon={Flag}
-            title="No race-control events"
+            title={bySeverity ? "No collisions" : "No race-control events"}
             message="Nothing matches this view."
           />
         </div>
       ) : (
         <ScrollArea
-          key={activeLapFilter}
+          key={bySeverity ? "collisions" : activeLapFilter}
           axis="y"
           className={cn(
-            // The sticky lap headers bleed 4 px past each side; clip them
+            // The sticky group headers bleed 4 px past each side; clip them
             // rather than scroll the list sideways.
             "overflow-x-hidden",
             pagedEvents.length > 8 &&
@@ -559,17 +587,18 @@ export function RaceControlTimeline({
           )}
         >
           <div className="space-y-5 pb-0.5">
-            {groups.map((group) => (
-              <section key={group.key} className="space-y-2">
+            {groups.map(([label, group]) => (
+              <section key={label} className="space-y-2">
                 <HStack className="sticky top-0 z-10 -mx-1 gap-2 bg-card-surface px-1 py-1.5">
-                  <Eyebrow className="text-tone-500">{group.label}</Eyebrow>
+                  <Eyebrow className="text-tone-500">{label}</Eyebrow>
                   <span className="h-px flex-1 bg-tone-800/70" />
                 </HStack>
                 <div className="space-y-1.5">
-                  {group.events.map((event) => (
+                  {group.map((event) => (
                     <RaceControlEventRow
                       key={`${event.id}-${event["message-type"]}`}
                       event={event}
+                      showLap={bySeverity}
                       firstTimestamp={firstTimestamp}
                       selected={event.id === selectedEventId}
                       onReplay={
@@ -644,11 +673,13 @@ function formatRaceControlLapLabel(
 
 function RaceControlEventRow({
   event,
+  showLap,
   firstTimestamp,
   selected,
   onReplay,
 }: {
   event: RaceControlEvent;
+  showLap: boolean;
   firstTimestamp: number | undefined;
   selected: boolean;
   onReplay?: () => void;
@@ -663,11 +694,11 @@ function RaceControlEventRow({
   const driverInfos = getRaceControlDriverInfos(event);
   const primaryDriver = driverInfos[0];
   // A replay opened from a link shows its row: the list's own scroll box
-  // moves, not the page, which keeps the replay in view.
+  // moves, not the page. The severity list always opens on the biggest hits.
   const rowRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const row = rowRef.current;
-    if (!selected || !row) return;
+    if (!selected || !row || showLap) return;
     let box = row.parentElement;
     while (box && getComputedStyle(box).overflowY !== "auto")
       box = box.parentElement;
@@ -705,8 +736,18 @@ function RaceControlEventRow({
               justify="end"
               className="shrink-0 gap-x-2 gap-y-1 sm:max-w-[45%]"
             >
-              <Badge size="xs" shape="square" className={style.badgeClass}>
-                {style.label}
+              <Badge
+                size="xs"
+                shape="square"
+                className={
+                  showLap
+                    ? "bg-tone-800/80 text-tone-300 tabular-nums"
+                    : style.badgeClass
+                }
+              >
+                {showLap
+                  ? (leaderLapNote(event) ?? formatRaceControlLap(event))
+                  : style.label}
               </Badge>
               {location && (
                 <Badge

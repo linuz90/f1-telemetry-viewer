@@ -5,10 +5,12 @@ import {
   buildStintComparisonRows,
   listRacePaceCompounds,
 } from "../src/analysis/resultsAnalysis";
+import { buildDriverHistory } from "../src/analysis/driverHistory";
 import type { SessionSpeedAnalysis } from "../src/analysis/speedAnalysis";
 import type {
   DriverData,
   LapHistoryEntry,
+  SessionSummary,
   TelemetrySession,
 } from "../src/types/telemetry";
 
@@ -81,6 +83,142 @@ const session = race([
     { compound: "Medium", timesMs: [92_500, 92_700, 92_900, 93_100, 93_300] },
   ]),
 ]);
+
+const player = driver(0, []);
+const namedRival: DriverData = {
+  ...driver(1, []),
+  "driver-name": "Apex Hunter",
+  "participant-data": {
+    "show-online-names": true,
+    "ai-controlled": false,
+  },
+};
+
+function onlineRace(drivers: DriverData[]): TelemetrySession {
+  const session = race(drivers);
+  return {
+    ...session,
+    "session-info": {
+      ...session["session-info"],
+      "network-game": 1,
+      "session-type": "Race",
+    },
+  };
+}
+
+function sharedRace(
+  slug: string,
+  playerPosition: number,
+  rivalPosition: number,
+): SessionSummary {
+  return {
+    relativePath: slug + ".json",
+    slug,
+    sessionType: "Race",
+    track: "Bahrain",
+    date: "2026-10-25",
+    validLapCount: 12,
+    isOnline: true,
+    playerRaceResult: {
+      position: playerPosition,
+      status: "FINISHED",
+      playerLaps: 12,
+      fieldSize: 10,
+    },
+    rivals: [
+      {
+        key: "apex hunter",
+        name: "APEX\u00a0HUNTER",
+        isTeammate: false,
+        position: rivalPosition,
+        status: "FINISHED",
+        validLapCount: 12,
+        compoundMatchedPaceDeltaMs: 200,
+        overtakes: 0,
+        overtakesOnPlayer: 0,
+        overtakesByPlayer: 0,
+        isAi: false,
+      },
+    ],
+  };
+}
+
+test("head-to-head counts distinct races with two reliable finishes", () => {
+  const one = sharedRace("one", 4, 6);
+  one.sessionUid = "race-one";
+  const two = sharedRace("two", 7, 5);
+  const base = sharedRace("base", 4, 6);
+  const [rival] = base.rivals!;
+  const result = base.playerRaceResult!;
+  const invalid = [
+    { isOnline: false },
+    { isSpectator: true },
+    { isSynthetic: true },
+    { sessionType: "Short Qualifying" },
+    { playerRaceResult: undefined },
+    { playerRaceResult: { ...result, status: undefined } },
+    { playerRaceResult: { ...result, position: 0 } },
+    { playerRaceResult: { ...result, position: 6 } },
+    { rivals: [{ ...rival, status: "DID_NOT_FINISH" }] },
+    { rivals: [{ ...rival, position: undefined }] },
+    { rivals: [{ ...rival, position: 11 }] },
+    { rivals: [{ ...rival, isAi: true }] },
+    { rivals: [{ ...rival, isAi: undefined }] },
+    { rivals: [rival, { ...rival, name: "Apex Hunter", position: 8 }] },
+    { rivals: [rival, { ...rival, key: "other", name: "Other" }] },
+  ];
+  const history = buildDriverHistory(
+    onlineRace([player, namedRival]),
+    namedRival,
+    [
+      one,
+      { ...one, slug: "another-save-of-one" },
+      two,
+      ...invalid.map((overrides, i) => ({
+        ...base,
+        ...overrides,
+        slug: `invalid-${i}`,
+      })),
+    ],
+  );
+  assert.deepEqual(history.sharedFinishes, { ahead: 1, total: 2 });
+  assert.equal(history.racesTogether, invalid.length + 3);
+  assert.equal(history.usualPaceGapMs, 200);
+});
+
+test("a finish comparison needs two races and an identifiable current rival", () => {
+  const one = sharedRace("one", 4, 6);
+  const two = sharedRace("two", 7, 5);
+  const current = onlineRace([player, namedRival]);
+  assert.equal(
+    buildDriverHistory(current, namedRival, [one]).sharedFinishes,
+    null,
+  );
+  assert.equal(
+    buildDriverHistory(
+      onlineRace([player, namedRival, { ...namedRival, index: 2 }]),
+      namedRival,
+      [one, two],
+    ).sharedFinishes,
+    null,
+  );
+  assert.equal(
+    buildDriverHistory(onlineRace([namedRival]), namedRival, [one, two])
+      .sharedFinishes,
+    null,
+  );
+  for (const flags of [
+    { "show-online-names": false, "ai-controlled": false },
+    { "show-online-names": true, "ai-controlled": true },
+  ]) {
+    const rival = { ...namedRival, "participant-data": flags };
+    assert.equal(
+      buildDriverHistory(onlineRace([player, rival]), rival, [one, two])
+        .sharedFinishes,
+      null,
+    );
+  }
+});
 
 test("classification compounds are those someone could get a Race Pace on, softest first", () => {
   assert.deepEqual(listRacePaceCompounds(session), ["Soft", "Medium"]);

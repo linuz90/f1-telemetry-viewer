@@ -2,6 +2,7 @@ import type { FieldStrategyStory } from "./fieldStrategy";
 import type {
   DriverData,
   LapHistoryEntry,
+  RaceControlEvent,
   TelemetrySession,
 } from "../types/telemetry";
 import type { TrackPBs } from "./trackPbs";
@@ -48,6 +49,7 @@ export type WorthTone = "loss" | "gain" | "note";
 
 /** Where an item's evidence lives: a session or track tab, or the track page. */
 export type WorthTarget =
+  | { incidentId: number }
   | "overview"
   | "laps"
   | "tyres"
@@ -204,6 +206,7 @@ export function buildRaceWorthALook({
   pbs,
   stintHistory = [],
   fieldStory = null,
+  canReplay,
 }: {
   session: TelemetrySession;
   driver: DriverData;
@@ -215,6 +218,7 @@ export function buildRaceWorthALook({
   stintHistory?: LabelledStintComparison[];
   /** The winner beat the field on a different stop count. */
   fieldStory?: FieldStrategyStory | null;
+  canReplay?: (event: RaceControlEvent) => boolean;
 }): WorthItem[] {
   const items: WorthItem[] = [];
   const drivers = session["classification-data"] ?? [];
@@ -231,13 +235,20 @@ export function buildRaceWorthALook({
           : contacts.length > 0
             ? `Contact with ${[...new Set(contacts)].join(" and ")}.`
             : undefined;
+    const event =
+      driver["is-player"] &&
+      moment.contacts.length === 1 &&
+      contacts.length === 1
+        ? moment.contacts[0].replayEvent
+        : undefined;
+    const replay = event && canReplay?.(event);
     items.push({
       id: `moment-${moment.kind}-${moment.lap}`,
       tone: moment.places < 0 ? "loss" : "gain",
       claim: `${describeMoment(moment)}.`,
       evidence,
-      target: "laps",
-      targetLabel: "Laps",
+      target: replay ? { incidentId: event.id } : "laps",
+      targetLabel: replay ? "Replay" : "Laps",
       weight: PLACES_WEIGHT + Math.abs(moment.places),
     });
   }

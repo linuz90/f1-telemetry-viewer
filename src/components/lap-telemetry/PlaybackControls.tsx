@@ -6,15 +6,21 @@ const iconButton =
   "inline-flex size-6 items-center justify-center rounded-md text-tone-400 transition-colors hover:bg-tone-800 hover:text-tone-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-tone-600";
 
 /** Play/pause, restart and speed for the lap cursor. */
-export function PlaybackControls({ playback }: { playback: LapPlayback }) {
+export function PlaybackControls({
+  playback,
+  playLabel = "Play lap",
+}: {
+  playback: LapPlayback;
+  playLabel?: string;
+}) {
   const { playing, speed, toggle, restart, cycleSpeed } = playback;
   return (
     <div className="flex shrink-0 items-center gap-0.5">
       <button
         type="button"
         onClick={toggle}
-        aria-label={playing ? "Pause" : "Play lap"}
-        title={playing ? "Pause" : "Play lap"}
+        aria-label={playing ? "Pause" : playLabel}
+        title={playing ? "Pause" : playLabel}
         className={cn(iconButton, "bg-tone-800/70 text-tone-100")}
       >
         {playing ? (

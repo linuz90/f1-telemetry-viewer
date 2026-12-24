@@ -6,9 +6,13 @@ import type {
   RaceControlEvent,
   TelemetrySession,
 } from "../../types/telemetry";
-import { INCIDENT_QUERY_PARAM } from "../../constants/routes";
+import {
+  INCIDENT_QUERY_PARAM,
+  SESSION_TAB_QUERY_PARAM,
+} from "../../constants/routes";
 import {
   pageTabsBottom,
+  revealPageTabBar,
   scrollBelowPageTabsClass,
 } from "../../components/ui/pageTabs";
 import { useTelemetry } from "../../context/TelemetryContext";
@@ -16,7 +20,7 @@ import { useScopedSessions } from "../../hooks/useSessionLog";
 import { useTrackHistory } from "../../hooks/useTrackHistory";
 import { useStintComparison } from "../../hooks/useStintComparison";
 import { useIncidentTraceLinks } from "../../hooks/useLapRecordings";
-import { useCanReplayIncident } from "../../hooks/useIncidentReplay";
+import { useReplayAvailability } from "../../hooks/useIncidentReplay";
 import { IncidentReplay } from "../../components/race-control/IncidentReplay";
 import { useDriverParams } from "../../hooks/useDriverParams";
 import { buildRaceStory, buildRaceHeadline } from "../../analysis/raceStory";
@@ -253,6 +257,7 @@ export function RaceView({
       })),
     [stintModel.defaults, stintModel.label],
   );
+  const { canReplay, canLink } = useReplayAvailability(session, slug);
   // Worth a look is coaching for you, so another driver's race has none.
   const worth = useMemo(
     () =>
@@ -266,9 +271,10 @@ export function RaceView({
             pbs,
             stintHistory,
             fieldStory: buildFieldStrategyStory(session, focused),
+            canReplay: canLink,
           })
         : [],
-    [model, session, focused, pbs, stintHistory, viewingOther],
+    [model, session, focused, pbs, stintHistory, viewingOther, canLink],
   );
   const compareSeries = useMemo(
     () => (compare ? buildDriverLapSeries(compare, session) : null),
@@ -289,7 +295,6 @@ export function RaceView({
     [session],
   );
   const incidentHref = useIncidentTraceLinks(session, slug, focusedDriverIndex);
-  const canReplay = useCanReplayIncident(session, slug);
   // The incident replayed on the Race control tab (?incident=<message id>).
   const [params, setParams] = useSearchParams();
   const incidentId = Number(params.get(INCIDENT_QUERY_PARAM));
@@ -330,6 +335,15 @@ export function RaceView({
 
   const navigate = useNavigate();
   const openTarget = (target: WorthTarget) => {
+    if (typeof target === "object") {
+      // Push the tab and message together so Back returns to Worth a look.
+      const next = new URLSearchParams(params);
+      next.set(SESSION_TAB_QUERY_PARAM, "race-control");
+      next.set(INCIDENT_QUERY_PARAM, String(target.incidentId));
+      revealPageTabBar();
+      setParams(next);
+      return;
+    }
     if (target === "track") {
       if (activeFormulaKey)
         navigate(trackPath(activeFormulaKey, getTrackId(trackName)));
