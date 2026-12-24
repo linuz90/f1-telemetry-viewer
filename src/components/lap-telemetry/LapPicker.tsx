@@ -123,8 +123,8 @@ function RowButton({
         {hasCockpit(getTrackId(row.candidate.recording.trackName) ?? "") &&
           row.candidate.recording.position && (
             <span
-              title="Has an onboard"
-              aria-label="Has an onboard"
+              title="Has an onboard on its own line"
+              aria-label="Has an onboard on its own line"
               className="text-chart-you"
             >
               <Video className="size-3.5" />

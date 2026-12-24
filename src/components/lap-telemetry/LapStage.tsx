@@ -7,6 +7,7 @@ import {
   Maximize,
   Minimize,
   Repeat,
+  Route,
   Keyboard,
 } from "lucide-react";
 import {
@@ -24,6 +25,7 @@ import {
   type CoachCheck,
   type CoachFrame,
   type coachStops,
+  tracedLaps,
 } from "../../analysis/lapCoach";
 import type { LapSeriesSet } from "../../analysis/lapTelemetryAnalysis";
 import type { LapLine } from "../../analysis/trackMap";
@@ -92,7 +94,9 @@ interface Props {
   setLoop: (loop: Range | null) => void;
   onLeaveZoom: () => void;
   onReady: (ready: boolean) => void;
-  /** Stands where the cockpit would, for a lap that has none. */
+  /** Whose line lap A follows, when it was saved without its own. */
+  lineFrom?: string;
+  /** Over the cockpit, or in its place: what this lap was saved without. */
   notice?: ReactNode;
 }
 
@@ -126,7 +130,7 @@ export function LapStage(props: Props) {
   const [showLines, setShowLines] = useState(true);
   const driving = drive && open;
   useLapFullScreen(driving, ref);
-  const traced = lines.flatMap((line, i) => (line.recorded ? [i] : []));
+  const traced = tracedLaps(lines);
   const [from, to] = loop ?? range;
   const d = useHoverDistance(store) ?? from;
 
@@ -269,7 +273,7 @@ export function LapStage(props: Props) {
       role="region"
       aria-label="Onboard"
     >
-      {props.notice}
+      {!driving && props.notice}
       {open && (
         <LapCockpit
           {...props}
@@ -466,6 +470,7 @@ function Cockpit({
   lead,
   showLines,
   drive,
+  lineFrom,
 }: CockpitProps & { track: Circuit; createRenderer: typeof rendererFactory }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const tag = useRef<HTMLSpanElement>(null);
@@ -636,6 +641,14 @@ function Cockpit({
                 {weather ?? "weather not recorded"}
               </div>
             </Tooltip>
+            {lineFrom && (
+              <Tooltip text="This lap was saved without the car's position. Its speed, pedals, steering and timing are its own, but where it drives on the road is that lap's.">
+                <div className="flex items-center gap-1.5 rounded bg-zinc-950/70 px-2 py-1 text-2xs">
+                  <Route className="size-3 text-amber-300" />
+                  Borrowed line: {lineFrom}
+                </div>
+              </Tooltip>
+            )}
             {frame.marker && (
               <Tooltip text="This lap has no car position. The line shows how far round it was, not where on the road.">
                 <div className="flex items-center gap-1.5 rounded bg-zinc-950/70 px-2 py-1 text-2xs">

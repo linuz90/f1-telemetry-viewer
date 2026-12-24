@@ -9,6 +9,10 @@ import {
 import { curveThrough, eased } from "./carMotion";
 import { unwrapAngles, type LapLine } from "./trackMap";
 
+/** Which laps drove the line they have. */
+export const tracedLaps = (lines: readonly LapLine[]) =>
+  lines.flatMap((line, i) => (line.recorded && !line.borrowed ? [i] : []));
+
 export type RoadEdges = readonly (readonly number[])[];
 const clamp = (v: number, min: number, max: number) =>
   Math.max(min, Math.min(max, v));
@@ -103,9 +107,9 @@ const FADE_OVERLAP = 0.4;
 const RATTLE_EASE_S = 0.06;
 
 /**
- * The replay of lap A, which must have a recorded position. Lap B is a car
- * only with its own; without one it is a distance along the lap (`marker`),
- * never a place on the road.
+ * The replay of lap A, along its own recorded position or a borrowed line
+ * (`LapLine.borrowed`). Lap B is a car only with its own; without one it is a
+ * distance along the lap (`marker`), never a place on the road.
  */
 export function buildLapCoach(
   series: LapSeriesSet,
@@ -315,8 +319,8 @@ export function buildLapCoach(
     sample,
     wear,
     trackLengthM,
-    /** Laps with a recorded position, whose driven line can be painted. */
-    traced: lines.flatMap((line, i) => (line.recorded ? [i] : [])),
+    /** Laps whose own driven line can be painted; a borrowed one is not theirs. */
+    traced: tracedLaps(lines),
     trace: point,
   };
 }

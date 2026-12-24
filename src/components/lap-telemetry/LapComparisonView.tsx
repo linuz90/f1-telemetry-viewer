@@ -1,4 +1,4 @@
-import { CircleHelp, PanelTop, Video, VideoOff, X } from "lucide-react";
+import { CircleHelp, PanelTop, Route, Video, VideoOff, X } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   coachStops,
@@ -10,11 +10,16 @@ import {
   buildLapSeries,
   ersCapacityJ,
   compareLaps,
+  positionOn,
   sectorGaps,
   type LapTip,
   type PreparedLap,
 } from "../../analysis/lapTelemetryAnalysis";
-import { buildLapLine, buildTrackMarkers } from "../../analysis/trackMap";
+import {
+  buildLapLine,
+  buildTrackMarkers,
+  type LapLine,
+} from "../../analysis/trackMap";
 import { LAP_POSITION_HINT_STORAGE_KEY } from "../../constants/storage";
 import type { LapCandidate } from "../../analysis/lapTelemetrySelection";
 import { useTrackMap } from "../../hooks/useTrackMap";
@@ -81,27 +86,52 @@ function incidentRunUpStart(
  */
 export interface OnboardOffer {
   lap?: LapCandidate;
+  /** That lap's trace, whose line lap A can borrow; absent until it loads. */
+  prepared?: PreparedLap;
+  /** Still loading, so nothing is said about it yet. */
+  pending?: boolean;
   recording: boolean;
 }
 
+/** "your 1:14.057", "the reference lap": the lap an Onboard can turn to. */
+const offerName = (lap: LapCandidate) =>
+  lap.recording.reference
+    ? "the reference lap"
+    : `your ${msToLapTime(lap.lapTimeMs)}`;
+
 /**
- * Where the cockpit would be, when lap A never recorded where the car was:
- * why, and the one step that gets an onboard.
+ * For a lap A that never recorded where the car was. Over the cockpit it says
+ * whose line the car follows; with no line to borrow, it stands in the
+ * cockpit's place and says what gets one.
  */
-function NoOnboard({
+function OnboardNotice({
   lap,
   recording,
+  borrowed,
   onShow,
-}: OnboardOffer & { onShow: (lap: LapCandidate) => void }) {
+}: OnboardOffer & {
+  borrowed: boolean;
+  onShow: (lap: LapCandidate) => void;
+}) {
+  const Icon = borrowed ? Route : VideoOff;
   return (
     <div className="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-tone-950/40 px-3 py-1.5 text-xs text-tone-400">
-      <VideoOff className="size-3.5 shrink-0 text-tone-500" />
-      <p className="min-w-0 flex-1">
-        <span className="text-tone-200">No onboard for this lap.</span>{" "}
-        {lap && !lap.recording.reference ? (
+      <Icon
+        className={cn(
+          "size-3.5 shrink-0",
+          borrowed ? "text-amber-300" : "text-tone-500",
+        )}
+      />
+      <p className="min-w-0 grow basis-64">
+        <span className="text-tone-200">
+          {borrowed ? "Borrowed line." : "No onboard for this lap."}
+        </span>{" "}
+        {borrowed && lap ? (
+          `This lap was saved without the car's position, so it follows ${offerName(lap)}. Speed, pedals and timing are its own.`
+        ) : lap ? (
           "It was saved without the car's position."
         ) : recording ? (
-          "It was saved without the car's position. Your newer saves have it, so your next lap here gets one."
+          "It was saved without the car's position. Your newer saves have it: drive one lap here and this one can borrow its line."
         ) : (
           <>
             It was saved without the car's position. For your next laps, turn on
@@ -120,8 +150,7 @@ function NoOnboard({
           )}
         >
           <Video className="size-3.5 text-chart-you" />
-          Watch {lap.recording.reference ? "the reference" : "your"}{" "}
-          {msToLapTime(lap.lapTimeMs)}
+          Watch {offerName(lap)}
           <span className="text-tone-500">
             {recordingLabel(lap.recording, lap.ref.driverIndex)}
           </span>
@@ -150,7 +179,7 @@ export function LapComparisonView({
   onboard,
   onShowOnboard,
 }: {
-  /** What can still show the Onboard when lap A cannot. */
+  /** The lap to turn to when lap A has no position of its own. */
   onboard?: OnboardOffer;
   onShowOnboard?: (lap: LapCandidate) => void;
   slots: readonly SlotLap[];
@@ -327,8 +356,18 @@ export function LapComparisonView({
   const [panels, setPanels] = useLapPanels();
   const hasStage = !!lines && hasCockpit(layout);
   const wantStage = hasStage && (panels.onboard ?? true);
-  // The onboard is the lap as driven, so it needs that lap's own position.
-  const cockpit = wantStage && lines[0].recorded;
+  // Without its own position lap A can follow another lap's real line, said
+  // wherever it shows. No lap here with one, no onboard: a line is never made up.
+  const lender = onboard?.prepared;
+  const borrowedLine = useMemo((): LapLine | undefined => {
+    const position = lender && positionOn(lender, series.grid);
+    if (!trackMap || !position || lines?.[0].recorded) return undefined;
+    return {
+      ...buildLapLine(trackMap, series.grid, series.trackLengthM, position),
+      borrowed: true,
+    };
+  }, [trackMap, lender, series, lines]);
+  const cockpit = wantStage && (lines[0].recorded || !!borrowedLine);
   const [mode, setMode] = useState<"Coach" | "Free">("Coach");
 
   const stops = useMemo(
@@ -351,16 +390,16 @@ export function LapComparisonView({
   }, [track, trackLengthM, markers]);
   // Laps that began a lap apart share no clock, so the other car has no place
   // in this one's replay.
-  const replay = useMemo(
-    () =>
-      hideGap
-        ? {
-            series: { ...series, laps: series.laps.slice(0, 1) },
-            lines: lines?.slice(0, 1),
-          }
-        : { series, lines },
-    [hideGap, series, lines],
-  );
+  const replay = useMemo(() => {
+    const driven =
+      lines && borrowedLine ? [borrowedLine, ...lines.slice(1)] : lines;
+    return hideGap
+      ? {
+          series: { ...series, laps: series.laps.slice(0, 1) },
+          lines: driven?.slice(0, 1),
+        }
+      : { series, lines: driven };
+  }, [hideGap, series, lines, borrowedLine]);
   function setZoom(next: [number, number] | null) {
     setLoop(null);
     updateZoom(next);
@@ -669,11 +708,16 @@ export function LapComparisonView({
       weather={laps[0].context.weather}
       compound={laps[0].context.compound}
       onReady={setReady}
+      lineFrom={
+        borrowedLine && onboard?.lap ? offerName(onboard.lap) : undefined
+      }
       notice={
         wantStage &&
-        !cockpit && (
-          <NoOnboard
+        !lines[0].recorded &&
+        !onboard?.pending && (
+          <OnboardNotice
             {...(onboard ?? { recording: false })}
+            borrowed={!!borrowedLine}
             onShow={(lap) => onShowOnboard?.(lap)}
           />
         )

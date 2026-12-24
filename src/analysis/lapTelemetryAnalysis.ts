@@ -1023,6 +1023,19 @@ function gapSeries(
 }
 
 /** Resample laps onto one distance grid; the first lap is A. */
+/** A lap's world position at each grid point, when it recorded one. */
+export function positionOn(
+  lap: PreparedLap,
+  grid: Float64Array,
+): LapSeries["position"] {
+  return (
+    lap.position && {
+      x: resample(lap, lap.position.x, grid),
+      z: resample(lap, lap.position.z, grid),
+    }
+  );
+}
+
 export function buildLapSeries(laps: readonly PreparedLap[]): LapSeriesSet {
   const trackLengthM = Math.min(...laps.map((lap) => lap.trackLengthM));
   const grid = buildGrid(trackLengthM);
@@ -1044,10 +1057,7 @@ export function buildLapSeries(laps: readonly PreparedLap[]): LapSeriesSet {
         ersMode: resample(lap, lap.ersMode, grid, "step"),
       },
       ersRecorded: lap.ersRecorded,
-      position: lap.position && {
-        x: resample(lap, lap.position.x, grid),
-        z: resample(lap, lap.position.z, grid),
-      },
+      position: positionOn(lap, grid),
       yaw: lap.yaw && resample(lap, lap.yaw, grid),
       surface: lap.surface && resample(lap, lap.surface, grid, "step"),
     };

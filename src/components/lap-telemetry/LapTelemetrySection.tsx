@@ -65,7 +65,7 @@ import { LoadingRegion, Skeleton } from "../ui/Skeleton";
 import { driverLabel, recordingLabel } from "./labels";
 import { CompareSuggestions } from "./CompareSuggestions";
 import { LapChips } from "./LapChips";
-import { LapComparisonView } from "./LapComparisonView";
+import { LapComparisonView, type OnboardOffer } from "./LapComparisonView";
 import { LapImportsRow } from "./LapImportsRow";
 import { LapPicker } from "./LapPicker";
 import { hasCockpit } from "./LapStage";
@@ -603,6 +603,38 @@ export function LapTelemetrySection({
     reference,
   ]);
 
+  // A lap A without a position borrows that lap's line for the Onboard. Its
+  // summary usually says so up front, so both traces load side by side.
+  const lineless = preparedLaps
+    ? !preparedLaps[0].position
+    : selected[0]?.recording.position === false;
+  const lender = lineless ? onboard.lap : undefined;
+  const { manifests: lenderManifests, failed: failedLenderManifests } =
+    useLapRecordingManifests(
+      useMemo(() => (lender ? [lender.ref.recordingSlug] : []), [lender]),
+    );
+  const [lenderTrace] = useLapTraces(
+    useMemo(() => (lender ? [lender.ref] : []), [lender]),
+  );
+  const lenderManifest =
+    lender && lenderManifests.get(lender.ref.recordingSlug);
+  const onboardOffer = useMemo((): OnboardOffer => {
+    if (!lender) return onboard;
+    if (lenderTrace?.trace && lenderManifest) {
+      try {
+        return {
+          ...onboard,
+          prepared: prepareCandidate(lender, lenderManifest, lenderTrace.trace),
+        };
+      } catch {
+        return onboard;
+      }
+    }
+    const failed =
+      lenderTrace?.error || failedLenderManifests.has(lender.ref.recordingSlug);
+    return { ...onboard, pending: !failed };
+  }, [onboard, lender, lenderTrace, lenderManifest, failedLenderManifests]);
+
   const ownRecordingSlug = ownRecording?.id;
   const slots = useMemo(
     (): SlotLap[] =>
@@ -915,7 +947,7 @@ export function LapTelemetrySection({
           sectorStarts={sectorStarts}
           track={family?.track}
           footer={<LapImportsRow slugs={trackSlugs} />}
-          onboard={onboard}
+          onboard={onboardOffer}
           onShowOnboard={(lap) => {
             // B stays, unless it is the lap moving up, which swaps the two.
             const [a, b] = selected;

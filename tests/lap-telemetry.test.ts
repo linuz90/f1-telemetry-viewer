@@ -1743,6 +1743,32 @@ test("a comparison lap without position is a distance along the road, never a ca
   );
 });
 
+test("a lap saved without position drives a borrowed line at its own pace, never painted as its own", () => {
+  const series = buildLapSeries([lap("a", {}), lap("b", {})]);
+  const [a, b] = series.laps;
+  series.grid.forEach((d, i) => {
+    a.clock[i] = d / 80;
+    b.clock[i] = d / 64;
+  });
+  a.channels.steering.fill(30);
+  const own = middleLine(series.grid);
+  const coach = buildLapCoach(
+    series,
+    [{ ...own, borrowed: true }, own],
+    cockpit.edges,
+    4,
+  );
+  assert.deepEqual(coach.traced, [1]);
+  const { car, time } = coach.sample(800, 0);
+  const road = roadSection(
+    cockpit.edges,
+    (800 * cockpit.edges.length) / TRACK_LENGTH,
+  );
+  assert.ok(Math.hypot(car.x - road.x, car.z - road.z) < 0.5);
+  assert.ok(Math.abs(time - 10) < 0.01);
+  assert.ok(Math.abs(car.steer - 0.3) < 0.01);
+});
+
 test("easing keeps steady movement exact up to both ends, and a stop still", () => {
   const t = [0, 0.02, 0.05, 0.07, 0.1, 0.12, 5, 5.02, 5.04, 5.07];
   const steady = eased(
