@@ -87,6 +87,7 @@ const AZIMUTH: Record<string, number> = {
   hungaroring: 2.33,
   montreal: 1.97,
   spa: 1.43,
+  monza: 1.32,
   zandvoort: 2.83,
   baku: 2.82,
   interlagos: -1.39,

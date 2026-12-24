@@ -43,7 +43,15 @@ export interface Circuit {
   bankedRunoff?: Span[];
   vergeLimit?: [...Span, width: number][];
   runoff: [...Span, number, number, string][];
-  gantries: [number, number, number, string, string?][];
+  gantries: [
+    metre: number,
+    span: number,
+    height: number,
+    paint: string,
+    kind?: string,
+    pier?: string,
+    depth?: number,
+  ][];
   stands: [...Placement, number, number, string?, string?][];
   buildings: [...Placement, string][];
   screens: Placement[];
@@ -77,7 +85,8 @@ export interface Circuit {
     hills: [number, Side, number, number, number][];
     ridge: number[][];
   };
-  forest: [...Span, number, number, string?][];
+  forest: [...Span, number, number, string?, number?][];
+  banks?: [...Span, setback: number, rise: number][];
   boards: { m: number; side: Side; distanceM: number; mounted?: boolean }[];
   finish: number;
 }
@@ -116,7 +125,7 @@ const paint: Record<string, string> = {
   edge: "#d2cfc6",
 };
 
-/** Paints alternate along a kerb, except for the lengthwise Italian tricolour. */
+/** Paints alternate along a kerb, except for the lengthwise stripes of `italy`. */
 const kerbPaint = {
   orange: ["orange", "white"],
   red: ["kerb", "white"],
@@ -124,6 +133,7 @@ const kerbPaint = {
   greenGold: ["#18794c", "#efc44b"],
   brazil: ["#18794c", "white", "#efc44b"],
   italy: ["green", "white", "kerb"],
+  tricolour: ["kerb", "white", "#70aa69", "white"],
 };
 const KERB_FROM = 0.05,
   KERB_TO = 1.1;
@@ -617,6 +627,19 @@ export function buildCircuit(
       }
     }
   }
+  // The terrain grid leaves a flat verge. Close banks rise just behind the rail.
+  for (const [s, a, b, off, rise] of detail.banks ?? []) {
+    const crest = (m: number) =>
+      roadside(m, s, off + 12, rise * Math.min(1, (m - a) / 30, (b - m) / 30));
+    for (let m = a; m < b; m++)
+      face(
+        roadside(m, s, off),
+        roadside(m + 1, s, off),
+        crest(m + 1),
+        crest(m),
+        "grass",
+      );
+  }
   for (const [s, a, b, u, v, ink] of detail.runoff) {
     // Split where the ground can change slope.
     if (u < 2) strip(s, a, b, u, Math.min(v, 2), 0.006, ink);
@@ -738,7 +761,8 @@ export function buildCircuit(
       block(point(d, y - 1.3), yaw, width * 0.84, 1.3, 2.6, "concrete");
     }
   }
-  for (const [m, w, h, color, kind] of detail.gantries) {
+  for (const gantry of detail.gantries) {
+    const [m, w, h, color, kind, pier = "#36b4bb", depth = 4] = gantry;
     const f = gate(m);
     if (kind === "wing" || kind === "arch") {
       const arch = kind === "arch";
@@ -802,6 +826,13 @@ export function buildCircuit(
     }
     const shift = kind === "rightArm" ? w / 2 - f.width / 2 - 1.6 : 0;
     const put = local(m, null, 0);
+    if (kind === "lights") {
+      put(w / 2 - 0.24, h / 2, 0, 0.24, h, 0.24, color);
+      put(w / 4 - 1, h, 0, w / 2 + 2, 0.22, 0.26, color);
+      for (let j = -2; j <= 2; j++)
+        put(j * 0.7, h - 0.6, 0, 0.55, 1.2, 0.5, color);
+      continue;
+    }
     for (const side of [-1, 1])
       if (kind !== (side > 0 ? "rightArm" : "arm"))
         put(
@@ -813,9 +844,13 @@ export function buildCircuit(
           0.45,
           "steel",
         );
-    if (kind === "bridge")
+    if (kind === "bridge") {
+      // Keep the sign at the approach face as the covered road grows behind it.
+      const centre = depth / 2 - 2;
       for (const side of [-1, 1])
-        put(side * (w / 2 + 1.6), h / 2, 0, 4, h + 3.4, 4, "#36b4bb");
+        put(side * (w / 2 + 1.6), h / 2, centre, 4, h + 3.4, depth, pier);
+      if (depth > 4) put(0, h + 0.8, centre + 1.3, w, 1.6, depth - 2.6, pier);
+    }
     put(shift, h + 0.84, 0, w, 1.72, 1.2, color);
     put(shift, h - 0.025, 0, w, 0.09, 1.24, "glow");
     // Three words across the face drivers see, left to right.
@@ -1132,6 +1167,30 @@ export function buildCircuit(
       }
       continue;
     }
+    if (kind === "crane") {
+      // The boom rises towards the road, within the surveyed footprint.
+      put(w - 1.6, 1, 0, 3.2, 2, l, "yellow");
+      const foot = roadside(m, s, o + w - 1.6, 1.8);
+      const tip = roadside(m, s, o + 1, h - 1);
+      const along = new T.Vector3(-gate(m).nz, 0, gate(m).nx);
+      const edge = (p: T.Vector3, z: number) =>
+        p.clone().addScaledVector(along, z);
+      face(
+        edge(foot, -0.5),
+        edge(foot, 0.5),
+        edge(tip, 0.25),
+        edge(tip, -0.25),
+        "yellow",
+      );
+      const up = new T.Vector3(0, 0.9, 0);
+      for (const z of [-0.5, 0.5]) {
+        const a = edge(foot, z),
+          b = edge(tip, z / 2);
+        face(a, b, b.clone().add(up), a.clone().add(up), "lemon");
+      }
+      put(1, h - 0.5, 0, 1.8, 1, 1.7, "ink");
+      continue;
+    }
     if (kind === "pylon") {
       // Cross braces on two planes keep the lattice open from either approach.
       const base = roadside(m, s, o + w / 2);
@@ -1428,7 +1487,7 @@ export function buildCircuit(
       if (!nearRoad(p.x, p.z, 2))
         woods.add(p, h * (0.9 + random() * 0.2), false, palmLeaf, 0);
     }
-  for (const [s, a, b, off, h, tint] of detail.forest) {
+  for (const [s, a, b, off, h, tint, mix = 0.12] of detail.forest) {
     const foliage = tint ? new T.Color(tint) : null;
     for (let layer = 0; layer < 3; layer++)
       for (let m = a + random() * 5; m <= b; m += 2.6 + random() * 3.6) {
@@ -1443,7 +1502,7 @@ export function buildCircuit(
         woods.add(
           p,
           height * (wood === "conifer" ? 1.2 : 1.35),
-          palms.length > 0 || random() > 0.12,
+          palms.length > 0 || random() > mix,
           foliage ?? leaf[Math.floor(random() * leaf.length)],
           layer / 2,
         );
