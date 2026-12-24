@@ -23,7 +23,7 @@ export function LapChips({
           key={slot.key}
           className={cn(
             insetTileClass,
-            "flex min-w-0 max-w-full items-stretch lg:max-w-68 2xl:max-w-96",
+            "flex min-w-0 max-w-full items-stretch lg:max-w-52 xl:max-w-68 2xl:max-w-96",
           )}
         >
           <button

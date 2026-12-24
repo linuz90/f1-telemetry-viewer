@@ -6,6 +6,8 @@
   --color-tone-500: var(--color-zinc-300);
   --color-tone-800: var(--color-zinc-800);
   --color-tone-900: var(--color-zinc-950);
+  --color-brand: #e70000;
+  --color-compound-hard: #e5e7eb;
   --color-chart-you: #0aa2c6;
   --color-ahead: #4ade80;
   --color-behind: #f87171;

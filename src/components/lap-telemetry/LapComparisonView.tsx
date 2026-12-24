@@ -335,9 +335,27 @@ export function LapComparisonView({
     () => buildCoachChecks(series, cockpit ? (comparison?.tips ?? []) : []),
     [series, comparison, cockpit],
   );
-  const corners = useMemo(
-    () => (track ? getTrackCorners(track, trackLengthM) : []),
-    [track, trackLengthM],
+  // Where nobody publishes turns (Madring, the reverse layouts), the road's
+  // own corners still give the transport somewhere to jump.
+  const corners = useMemo(() => {
+    const published = track ? getTrackCorners(track, trackLengthM) : [];
+    if (published.length) return published;
+    return (markers?.corners ?? []).map(({ number, startM, endM }) => ({
+      number,
+      distanceM: (startM + endM) / 2,
+    }));
+  }, [track, trackLengthM, markers]);
+  // Laps that began a lap apart share no clock, so the other car has no place
+  // in this one's replay.
+  const replay = useMemo(
+    () =>
+      hideGap
+        ? {
+            series: { ...series, laps: series.laps.slice(0, 1) },
+            lines: lines?.slice(0, 1),
+          }
+        : { series, lines },
+    [hideGap, series, lines],
   );
   function setZoom(next: [number, number] | null) {
     setLoop(null);
@@ -656,13 +674,13 @@ export function LapComparisonView({
           />
         )
       }
-      series={series}
-      lines={lines ?? []}
+      series={replay.series}
+      lines={replay.lines ?? []}
       batteryMj={ersCapacityJ(laps[0].context) / 1_000_000}
       name={
         // Another driver's ghost carries their name; one of the same
         // driver's laps, its lap number.
-        !comparisonSlot
+        !comparisonSlot || hideGap
           ? ""
           : comparisonSlot.label !== slots[0].label
             ? comparisonSlot.label

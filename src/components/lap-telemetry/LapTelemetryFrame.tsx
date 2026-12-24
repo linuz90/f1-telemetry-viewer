@@ -234,7 +234,8 @@ export function LapTelemetryFrame({
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-3 max-lg:px-4 max-lg:pt-4">
           {leading}
           {summary}
-          <div ref={setSlot} className="min-w-0 flex-1 empty:hidden" />
+          {/* Wide enough for the gap itself: it wraps before it is cut off. */}
+          <div ref={setSlot} className="min-w-36 flex-1 empty:hidden" />
           {action && <div className="ml-auto shrink-0">{action}</div>}
         </div>
       </header>

@@ -542,11 +542,18 @@ export function LapTelemetrySection({
   }, [pickerSlot, presets, selected, presetPool]);
 
   // The quickest of your laps here whose recording has the car's position,
-  // from the same kind of session when there is one.
+  // from the same kind of session when there is one. Never lap A itself, whose
+  // own position can be too patchy to use.
   const onboard = useMemo(() => {
     const filmed = (pool: readonly LapCandidate[]) =>
       pool
-        .filter((c) => c.isPlayer && c.eligible && c.recording.position)
+        .filter(
+          (c) =>
+            c.isPlayer &&
+            c.eligible &&
+            c.recording.position &&
+            !(selected[0] && sameLapRef(c.ref, selected[0].ref)),
+        )
         .sort((a, b) => a.lapTimeMs - b.lapTimeMs)[0];
     return {
       lap: filmed(familyPool) ?? filmed(bestLapCandidates(trackRecordings)),
@@ -554,7 +561,7 @@ export function LapTelemetrySection({
         (r) => r.position && r.playerIndex !== undefined,
       ),
     };
-  }, [familyPool, trackRecordings, recordings]);
+  }, [familyPool, trackRecordings, recordings, selected]);
 
   const ownRecordingSlug = ownRecording?.id;
   const slots = useMemo(

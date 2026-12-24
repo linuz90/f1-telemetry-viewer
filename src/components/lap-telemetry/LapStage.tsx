@@ -250,8 +250,7 @@ export function LapStage(props: Props) {
   const shortcuts = [
     "Space play/pause",
     "← → 2 s",
-    "↑ ↓ corner",
-    "L loop",
+    ...(corners.length ? ["↑ ↓ corner", "L loop"] : []),
     "[ ] speed",
     ...(open && name ? ["G ghost"] : []),
     ...(open && traced.length ? ["R lines"] : []),
@@ -287,34 +286,38 @@ export function LapStage(props: Props) {
         )}
       >
         <PlaybackControls playback={playback} />
-        <button
-          className={iconButton}
-          aria-label="Previous corner"
-          title="Previous corner (↑)"
-          onClick={() => jump(false)}
-        >
-          <ChevronLeft className="size-3.5" />
-        </button>
-        <button
-          className={cn(
-            iconButton,
-            "aria-pressed:bg-tone-800 aria-pressed:text-chart-you",
-          )}
-          aria-label="Loop corner"
-          title="Loop corner (L)"
-          aria-pressed={!!loop}
-          onClick={toggleLoop}
-        >
-          <Repeat className="size-3.5" />
-        </button>
-        <button
-          className={iconButton}
-          aria-label="Next corner"
-          title="Next corner (↓)"
-          onClick={() => jump(true)}
-        >
-          <ChevronRight className="size-3.5" />
-        </button>
+        {corners.length > 0 && (
+          <>
+            <button
+              className={iconButton}
+              aria-label="Previous corner"
+              title="Previous corner (↑)"
+              onClick={() => jump(false)}
+            >
+              <ChevronLeft className="size-3.5" />
+            </button>
+            <button
+              className={cn(
+                iconButton,
+                "aria-pressed:bg-tone-800 aria-pressed:text-chart-you",
+              )}
+              aria-label="Loop corner"
+              title="Loop corner (L)"
+              aria-pressed={!!loop}
+              onClick={toggleLoop}
+            >
+              <Repeat className="size-3.5" />
+            </button>
+            <button
+              className={iconButton}
+              aria-label="Next corner"
+              title="Next corner (↓)"
+              onClick={() => jump(true)}
+            >
+              <ChevronRight className="size-3.5" />
+            </button>
+          </>
+        )}
         <input
           className="coach-scrub mx-1 h-8 min-w-0 flex-1 cursor-pointer"
           style={{ "--at": (d - from) / (to - from) } as CSSProperties}
@@ -532,10 +535,13 @@ function Cockpit({
           compound,
         });
         setError("");
-        observer.observe(el);
         resize();
+        observer.observe(el);
         onReady(true);
       } catch {
+        // A first frame that fails would fail on every render after it.
+        renderer.current?.dispose();
+        renderer.current = null;
         setError(
           "The onboard view needs WebGL 2. Check hardware acceleration.",
         );

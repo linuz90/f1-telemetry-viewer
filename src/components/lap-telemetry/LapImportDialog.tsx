@@ -1,7 +1,7 @@
 import { listItemClass } from "../ui/surfaces";
 import { lapColorBarClass } from "./lapColorBar";
 import { useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import {
   familyOf,
   importedLapRefs,
@@ -14,6 +14,7 @@ import {
   type LapImport,
   type LapImportOwner,
 } from "../../context/lapImports";
+import { TRACK_TAB_QUERY_PARAM } from "../../constants/routes";
 import { useTelemetry } from "../../context/TelemetryContext";
 import { useLapRecordingList } from "../../hooks/useLapRecordings";
 import { cn } from "../../utils/cn";
@@ -39,6 +40,11 @@ function OwnerForm({ entry }: { entry: LapImport }) {
   const { formulaOptions } = useTelemetry();
   const { recordings } = useLapRecordingList();
   const navigate = useNavigate();
+  const location = useLocation();
+  const params = new URLSearchParams(location.search);
+  const inWindow =
+    params.get(TRACK_TAB_QUERY_PARAM) === "lap-telemetry" ||
+    params.has(LAPS_QUERY_PARAM);
 
   const drivers = useMemo(() => {
     const summary = summarizeLapRecording(entry.raw);
@@ -101,6 +107,8 @@ function OwnerForm({ entry }: { entry: LapImport }) {
       : "";
     navigate(
       `${trackPath(family.formulaKey, family.track, family.kind)}${laps}`,
+      // Over an open Lap telemetry, the window stays and keeps its way out.
+      inWindow ? { replace: true, state: location.state } : undefined,
     );
   };
 

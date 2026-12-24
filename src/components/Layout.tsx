@@ -66,10 +66,25 @@ function useScrollMemory() {
     const remember = () => scrollPositions.set(location.key, window.scrollY);
     const saved = scrollPositions.get(location.key);
     let frame = 0;
+    let release = () => {};
     if (loaded.current && navigationType === "POP" && saved != null) {
+      // The page may still be loading, as after a reload inside Lap telemetry:
+      // it goes back to its place once it is tall enough, unless the reader
+      // has moved on by then.
+      const growth = new ResizeObserver(() => {
+        window.scrollTo(0, saved);
+        if (Math.abs(window.scrollY - saved) < 1) release();
+      });
+      const taken = ["wheel", "touchstart", "keydown", "pointerdown"] as const;
+      release = () => {
+        growth.disconnect();
+        for (const type of taken) window.removeEventListener(type, release);
+      };
+      for (const type of taken)
+        window.addEventListener(type, release, { passive: true });
       // Two frames: the restored page may grow its log after the first paint.
       frame = requestAnimationFrame(() => {
-        frame = requestAnimationFrame(() => window.scrollTo(0, saved));
+        frame = requestAnimationFrame(() => growth.observe(document.body));
       });
     } else {
       if (navigationType !== "REPLACE") window.scrollTo(0, 0);
@@ -79,6 +94,7 @@ function useScrollMemory() {
     window.addEventListener("scroll", remember, { passive: true });
     return () => {
       cancelAnimationFrame(frame);
+      release();
       window.removeEventListener("scroll", remember);
     };
   }, [location.key, navigationType]);
