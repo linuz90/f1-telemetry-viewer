@@ -1539,13 +1539,13 @@ export function buildCircuit(
         edge(foot, 0.5),
         edge(tip, 0.25),
         edge(tip, -0.25),
-        "yellow",
+        tint ?? "yellow",
       );
       const up = new T.Vector3(0, 0.9, 0);
       for (const z of [-0.5, 0.5]) {
         const a = edge(foot, z),
           b = edge(tip, z / 2);
-        face(a, b, b.clone().add(up), a.clone().add(up), "lemon");
+        face(a, b, b.clone().add(up), a.clone().add(up), tint ?? "lemon");
       }
       put(1, h - 0.5, 0, 1.8, 1, 1.7, "ink");
       continue;
@@ -1703,6 +1703,21 @@ export function buildCircuit(
       band(1, h - 0.6, "pearl");
       band(1, h, "concrete");
       band(0, h, "pearl");
+      continue;
+    }
+    if (kind === "rotunda") {
+      // Recess the glass behind the balcony rims and the overhanging roof.
+      const base = roadside(m, s, o + w / 2);
+      const band = rings(gate(m), base, w, l, 0.84, -5);
+      const floors = Math.max(1, Math.round(h / 4.5));
+      for (let i = 1; i <= floors; i++) {
+        const top = (h * i) / floors;
+        const rim = i === floors ? 1 : 0.96;
+        band(0.84, top - 0.7, "glass");
+        band(rim, top - 0.7, "concrete");
+        band(rim, top, tint ?? "steel");
+        band(i === floors ? 0 : 0.84, top, "concrete");
+      }
       continue;
     }
     if (kind === "tower" || kind === "dome" || kind === "drum") {

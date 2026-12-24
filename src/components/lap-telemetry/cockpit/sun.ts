@@ -35,6 +35,7 @@ const SUN: Record<
   austin: [7.6, 18.9, 14, 60],
   "mexico-city": [6.5, 18.1, 14, 76],
   interlagos: [5.3, 18.4, 14],
+  portimao: [6.6, 20.4, 15, 63],
   "las-vegas": [6.4, 16.5, 22],
   lusail: [5.7, 16.8, 19],
   "yas-marina": [6.8, 17.6, 17],
@@ -96,6 +97,7 @@ const AZIMUTH: Record<string, number> = {
   "mexico-city": 0.89,
   austin: 1.76,
   interlagos: -1.39,
+  portimao: 0.25,
 };
 
 /** The sun's angle on the map, in radians from +x towards +y. */
