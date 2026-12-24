@@ -4,6 +4,7 @@ import type { Circuit } from "./circuit";
 import type { Lighting } from "./lighting";
 import { CAR_SHADE, type CarShade } from "./shade";
 import {
+  grainUniforms,
   KIND,
   NOISE,
   underCar,
@@ -61,6 +62,7 @@ export function asphalt(
     withoutNormals(shader);
     const { sun, key, sunColor, sunIntensity } = light;
     Object.assign(shader.uniforms, shade, veilUniforms(light), {
+      ...grainUniforms,
       toSun: { value: new T.Vector2(sun.x, sun.z).normalize() },
       sheen: {
         value: sunColor.clone().multiplyScalar(0.5 * light.shadow),
@@ -90,10 +92,10 @@ export function asphalt(
           "#include <color_fragment>",
           `
  float wet=rain*(1.-roof);
- float d=vRoad.x, x=vRoad.y, amount=vRoad.z;
- float noise=noise2d(vec2(d*.066,x*1.6));
- float dry=noise2d(vec2(d*.18,x*9.));
- float haze=1.-smoothstep(.42,2.1,abs(x+.16*(noise-.5)));
+ float d=vRoad.x, x=vRoad.y, amount=vRoad.z, across=x+vRoad.w;
+ float noise=soft2d(vec2(d*.066,x*1.6));
+ float dry=soft2d(vec2(d*.18,x*9.));
+ float groove=1.-smoothstep(.42,2.1,abs(x+.16*(noise-.5)));
  float marks=0.;
  for(int i=0;i<4;i++){
  float r=float(i);
@@ -103,20 +105,25 @@ export function asphalt(
  float pressure=smoothstep(.23,.82,noise2d(vec2(d*.062,r*11.)));
  marks+=tyre*pressure*(.6+.4*dry);
  }
- float wear=(.1+.19*amount)*haze*(.68+.46*noise+.15*dry)+.155*amount*marks;
+ // Every tyre that ever passed drew the surface out along the lap.
+ float drawn=soft2d(vec2(d*.013,across*1.7))*.4+soft2d(vec2(d*.03+9.,across*5.3))*.35+soft2d(vec2(d*.07+5.,across*17.))*.25-.5;
+ float rubber=(.12+.2*amount)*groove*(.68+.46*noise+.15*dry)+.155*amount*marks;
  float lanes=noise2d(vec2(d*.011,x*.42));
  float close=1.-smoothstep(10.,60.,length(vWorld-cameraPosition));
- float grain=close>0.?noise2d(vRoad.xy*vec2(15.,24.))*.6+noise2d(vRoad.xy*41.)*.4:.5;
- diffuseColor.rgb*=1.-min(.56,wear)+.17*(grain-.5)*close+.07*(noise-.5)+.15*(lanes-.5);
+ float grain=soft2d(vRoad.xy*vec2(15.,24.))*.6+soft2d(vRoad.xy*41.)*.4-.5;
+ diffuseColor.rgb*=1.-min(.58,rubber)+.17*grain*close+.07*(noise-.5)+.15*(lanes-.5)+(.3+.16*groove)*drawn;
+ // Dust settles where nobody drives.
+ float dusty=smoothstep(2.2,6.5,abs(x))*(.55+.9*(noise-.5)+drawn);
+ diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(1.2,1.17,1.1)+.012,clamp(dusty,0.,1.)*.75);
  // Joints between the paver's passes, and the odd patch of newer asphalt.
- float across=x+vRoad.w;
  float joint=abs(fract(across/3.9+.31)-.5)*3.9;
  float seam=(1.-smoothstep(.012,.03+fwidth(across),joint))*smoothstep(.25,.6,noise2d(vec2(d*.045,floor(across/3.9)*7.)));
  float patchy=smoothstep(.76,.8,noise2d(vec2(d*.016+3.,floor(across/3.9+.31)*5.)));
  diffuseColor.rgb*=(1.-.2*seam)*(1.-.09*patchy);
- // Stones in the surface, some of them bright.
- float stone=close>0.?noise2d(vRoad.xy*75.):.5;
- diffuseColor.rgb*=1.+(stone-.5)*.3*close*close+.5*smoothstep(.93,.99,stone)*close*close;
+ // Stones in the surface, some of them bright, filled in where rubber lies.
+ float stone=soft2d(vRoad.xy*75.);
+ float bare=close*close*(1.-.6*groove*amount);
+ diffuseColor.rgb*=1.+(stone-.5)*.34*bare+.5*smoothstep(.93,.99,stone)*bare;
  diffuseColor.rgb*=(1.-.38*wet)*(1.-.66*roof*lamps);
  `,
         )
@@ -132,6 +139,8 @@ export function asphalt(
  float facing=pow(max(0.,dot(normalize(look.xz),toSun)),4.);
  float lit=clamp(reflectedLight.directDiffuse.g/max(.001,diffuseColor.g*full),0.,1.);
  outgoingLight+=sheen*(1.-roof)*facing*graze*lit*(.75+.5*noise);
+ // Rubbered asphalt is smoother, and shows a little of the sky far ahead.
+ outgoingLight+=skyline*graze*(1.-roof)*(1.-lamps)*(.035+.075*groove*(.4+amount))*(.7+.6*noise);
  float puddles=smoothstep(.35,.75,noise2d(vec2(d*.05,across*.5)));
  outgoingLight=mix(outgoingLight,skyline*.9,wet*pow(1.-abs(look.y),4.)*(.3+.45*puddles));
  #include <opaque_fragment>`,
@@ -159,7 +168,7 @@ function ridgeMaterial(
     color,
   });
   mat.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, veilUniforms(light));
+    Object.assign(shader.uniforms, veilUniforms(light), grainUniforms);
     shader.uniforms.haze = { value: fog };
     shader.uniforms.rock = { value: rock ?? color };
     shader.uniforms.bare = { value: rock ? 1 : 0 };
@@ -216,11 +225,13 @@ export function landscape(
         sun: { value: light.sun },
         cloud: { value: light.cloud },
         day: { value: 1 - light.lamps },
+        disc: { value: light.disc },
+        ...grainUniforms,
       },
       vertexShader: `varying vec3 dir;
  void main(){dir=position;gl_Position=projectionMatrix*viewMatrix*vec4(position+cameraPosition,1.);}`,
       fragmentShader: `varying vec3 dir;
- uniform vec3 top,mid,horizon,glow,sun; uniform float cloud,day;
+ uniform vec3 top,mid,horizon,glow,sun; uniform float cloud,day,disc;
  ${NOISE}
  void main(){
  vec3 n=normalize(dir);
@@ -240,6 +251,8 @@ export function landscape(
  float near=max(0.,dot(n,normalize(sun)));
  float level=max(0.,dot(normalize(vec3(n.x,.0001,n.z)),normalize(vec3(sun.x,0.,sun.z))));
  c+=glow*(.16*pow(near,5.)+.35*pow(near,60.)+.13*pow(level,4.)*(1.-smoothstep(0.,.4,h)));
+ // The sun itself, far brighter than the screen can show, for the lens.
+ c+=glow*disc*(.5*pow(near,900.)+24.*smoothstep(.99992,.99997,near));
  gl_FragColor=vec4(c,1.);
  #include <colorspace_fragment>
  }`,

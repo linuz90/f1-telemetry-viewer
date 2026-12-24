@@ -1,7 +1,7 @@
 import * as T from "three";
 import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
 import type { Lighting } from "./lighting";
-import { NOISE, VEIL, veilUniforms } from "./world";
+import { grainUniforms, NOISE, seeded, VEIL, veilUniforms } from "./world";
 
 type Random = () => number;
 export type Wood = "conifer" | "broadleaf";
@@ -104,7 +104,7 @@ type Sketch = ReturnType<typeof sketch>;
 
 /** A trunk whose limbs each carry a clump of leaves, with sky between them. */
 function broadleaf(draw: Sketch, random: Random) {
-  const clumps = 20 + Math.floor(random() * 5);
+  const clumps = 32 + Math.floor(random() * 8);
   const heart = new T.Vector3(0, 0.6, 0);
   const way = new T.Vector3(),
     out = new T.Vector3();
@@ -113,20 +113,22 @@ function broadleaf(draw: Sketch, random: Random) {
     const y = 1 - (2 * (k + 0.5)) / clumps,
       around = k * 2.4 + random(),
       r = Math.sqrt(1 - y * y),
-      reach = 0.55 + 0.45 * random();
+      reach = 0.5 + 0.58 * random();
     const centre = [
       Math.cos(around) * r * 0.31 * reach,
       0.6 + y * 0.25 * reach,
       Math.sin(around) * r * 0.31 * reach,
     ];
-    const size = 0.085 + 0.06 * random();
-    draw.limb(
-      [0.004, 0.2 + 0.26 * random(), 0],
-      [centre[0], centre[1] - size * 0.3, centre[2]],
-      0.006,
-      0.002,
-    );
-    const dense = Math.round(size * 11000);
+    const size = 0.055 + 0.065 * random() ** 1.4;
+    // A few limbs show between the leaves; one to each clump reads as a fan.
+    if (k % 4 === 0)
+      draw.limb(
+        [0.004, 0.2 + 0.26 * random(), 0],
+        [centre[0], centre[1] - size * 0.3, centre[2]],
+        0.006,
+        0.002,
+      );
+    const dense = Math.round(size * 10500);
     for (let i = 0; i < dense; i++) {
       out.set(random() * 2 - 1, random() * 2 - 1, random() * 2 - 1);
       if (out.lengthSq() > 1) continue;
@@ -339,6 +341,8 @@ export function forest(
     form: [],
     tint: [],
   };
+  // Apart from `random`, which places the scenery in the order it is drawn.
+  const own = seeded(5);
   return {
     /** `deep` is 0 for a tree at the edge of the wood, up to 1 inside it. */
     add(
@@ -357,7 +361,14 @@ export function forest(
         tile,
         deep,
       );
-      trees.tint.push(...tint.toArray());
+      // No two trees are quite the same green.
+      const bright = 0.82 + own() * 0.3,
+        warm = (own() - 0.5) * 0.22;
+      trees.tint.push(
+        tint.r * bright * (1 + warm),
+        tint.g * bright,
+        tint.b * bright * (1 - warm),
+      );
     },
     finish(scene: T.Scene) {
       if (!trees.at.length) return () => {};
@@ -398,6 +409,7 @@ export function forest(
         haze: { value: light.fog },
         murk: { value: light.fogDensity },
         ...veilUniforms(light),
+        ...grainUniforms,
       };
       const vertexShader = `
  attribute vec3 at,tint; attribute vec4 form;
@@ -443,11 +455,12 @@ export function forest(
  vec3 ink=mix(vec3(.085,.068,.052),leaf,t.b);
  float facing=dot(n,key);
  vec3 lit=sun*max(0.,facing*.82+.18)*smoothstep(.12,.75,open);
- lit+=mix(below,above,n.y*.5+.5)*open;
+ // Light finds its way between leaves, so a wood in shade is never black.
+ lit+=mix(below,above,n.y*.5+.5)*(open*1.25+.18);
  vec3 c=ink*lit;
  // Leaves glow when the sun is behind them.
  float through=pow(max(0.,dot(look,key)),2.)*max(0.,.5-facing*.5);
- c+=leaf*vec3(1.35,1.2,.45)*sun*through*open*t.b*.42;
+ c+=leaf*vec3(1.25,1.15,.5)*sun*through*open*t.b*.3;
  c=mix(haze,c,exp(-murk*murk*away*away));
  gl_FragColor=vec4(veiled(c,vWorld),cover);
  }`,
@@ -461,8 +474,12 @@ export function forest(
         defines: { CAST: "" },
         vertexShader,
         fragmentShader: `#include <packing>
- uniform sampler2D paint; varying vec2 vUv;
- void main(){if(texture2D(paint,vUv).a<.45) discard; gl_FragColor=packDepthToRGBA(gl_FragCoord.z);}`,
+ uniform sampler2D paint; varying vec2 vUv; varying vec3 vWorld,vTint;
+ ${NOISE}
+ void main(){
+ // Sun comes through the crown in patches, which dapple the road.
+ float gap=noise2d(vec2(vWorld.x+vWorld.z,vWorld.y)*1.1+vTint.xy*90.)*.6+noise2d(vec2(vWorld.x-vWorld.z,vWorld.y)*2.7)*.4;
+ if(texture2D(paint,vUv).a<.45||gap>.6) discard; gl_FragColor=packDepthToRGBA(gl_FragCoord.z);}`,
       });
       scene.add(mesh);
       return () => {

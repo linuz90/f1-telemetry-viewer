@@ -2,7 +2,7 @@ import * as T from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Lighting } from "./lighting";
 import { CAR_SHADE, type CarShade } from "./shade";
-import { NOISE } from "./world";
+import { grainUniforms, NOISE } from "./world";
 
 /** How rough a surface is, and how much carbon weave shows through it. */
 export type Finish = [roughness: number, weave: number];
@@ -116,6 +116,7 @@ export function surroundings(
     new T.ShaderMaterial({
       side: T.BackSide,
       uniforms: {
+        ...grainUniforms,
         top: { value: light.sky.top },
         mid: { value: light.sky.mid },
         horizon: { value: light.sky.horizon },
@@ -201,16 +202,26 @@ export function fitOut(
   });
   for (const mat of materials) {
     mat.envMap = env;
-    const finish = mat.userData.finish ? "#define FINISH\n" : "";
+    const finish = mat.userData.finish
+      ? "#define FINISH\n"
+      : mat.userData.cloth
+        ? "#define CLOTH\n"
+        : "";
+    const trim = { value: mat.userData.cloth };
     // Materials alike but for this would otherwise share one program.
     mat.customProgramCacheKey = () => "car" + finish;
     mat.onBeforeCompile = (shader) => {
-      Object.assign(shader.uniforms, shade, outside);
+      Object.assign(shader.uniforms, shade, outside, grainUniforms, {
+        trim,
+      });
       shader.vertexShader =
         finish +
         `attribute float open; varying float vOpen,vOutside; varying vec3 vWorld,vCar;
  #ifdef FINISH
  attribute vec2 finish; varying vec2 vFinish;
+ #endif
+ #ifdef CLOTH
+ varying vec2 vSeam; varying vec3 vCloth;
  #endif
  uniform mat4 carSpace,sunView; uniform sampler2D sunMap;
  #include <packing>
@@ -232,6 +243,9 @@ export function fitOut(
  #endif
  #ifdef FINISH
  vFinish=finish;
+ #endif
+ #ifdef CLOTH
+ vSeam=uv; vCloth=position*1000.;
  #endif`,
         );
       shader.fragmentShader =
@@ -239,6 +253,10 @@ export function fitOut(
         `varying float vOpen,vOutside; varying vec3 vWorld,vCar;
  #ifdef FINISH
  varying vec2 vFinish;
+ #endif
+ #ifdef CLOTH
+ varying vec2 vSeam; varying vec3 vCloth; uniform vec3 trim;
+ ${NOISE}
  #endif
  ${CAR_SHADE}
 ` +
@@ -263,6 +281,18 @@ export function fitOut(
  diffuseColor.rgb*=1.+clear*(over*.5-.2-.3*(over>.5?bow.y:bow.x));
  roughnessFactor+=clear*(.5-over)*.03;
  }
+ #endif
+ #ifdef CLOTH
+ // A pale back, dark suede where the hand grips, and a seam between them.
+ float cut=max(fwidth(vSeam.x),.2), hem=max(fwidth(vSeam.y),.2);
+ float back=smoothstep(-cut,cut,vSeam.x)*(1.-smoothstep(-hem,hem,vSeam.y-82.));
+ float seam=1.-smoothstep(.7,.7+cut,abs(vSeam.x)), band=1.-smoothstep(1.4,1.4+hem,abs(vSeam.y-111.));
+ vec3 dye=mix(vec3(.017,.018,.021),vec3(.3,.3,.32),back);
+ if(vSeam.y<-500.) dye=vec3(.042,.045,.055);
+ dye=mix(dye,vec3(.006),seam*step(vSeam.y,82.)*.85);
+ dye=mix(dye,trim,band);
+ float knit=noise2d(vCloth.xy*.9+vCloth.z*.7)*.5+noise2d(vCloth.zy*.33)*.5;
+ diffuseColor.rgb*=dye*(.84+.32*knit);
  #endif`,
           )
           .replace(
@@ -272,6 +302,14 @@ export function fitOut(
  reflectedLight.directDiffuse*=direct; reflectedLight.directSpecular*=direct;
  // The sky already comes with the reflections.
  irradiance=vec3(0.);`,
+          )
+          .replace(
+            "#include <opaque_fragment>",
+            `#ifdef CLOTH
+ // Fibres catch the light round the edge of a sleeve.
+ outgoingLight+=1.6*pow(1.-saturate(dot(normal,normalize(vViewPosition))),3.)*diffuseColor.rgb;
+ #endif
+ #include <opaque_fragment>`,
           )
           .replace(
             "#include <lights_fragment_maps>",

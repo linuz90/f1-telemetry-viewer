@@ -9,9 +9,13 @@ const SHUTTER = 0.5;
 /** Further than this between frames, in metres, is a jump and not driving. */
 const CUT_M = 12;
 
-function pass(fragmentShader: string, uniforms: Record<string, T.IUniform>) {
+function pass(
+  fragmentShader: string,
+  uniforms: Record<string, T.IUniform>,
+  vertexShader = VERTEX,
+) {
   return new T.ShaderMaterial({
-    vertexShader: VERTEX,
+    vertexShader,
     fragmentShader,
     uniforms,
     depthTest: false,
@@ -20,8 +24,8 @@ function pass(fragmentShader: string, uniforms: Record<string, T.IUniform>) {
 }
 
 /**
- * The camera's lens and film: glow around lights, motion blur while the lap
- * plays, then exposure, tone and a little falloff towards the corners.
+ * The camera's lens and film: glow around lights, the glare and faint
+ * reflections of a sun in shot, motion blur while the lap plays, then exposure, tone and a little falloff towards the corners.
  * Materials that travel with the camera write alpha 0, so they stay sharp.
  */
 export function addLens(renderer: T.WebGLRenderer, light: Lighting) {
@@ -41,7 +45,7 @@ export function addLens(renderer: T.WebGLRenderer, light: Lighting) {
   const bright = pass(
     `varying vec2 vUv; uniform sampler2D from; uniform vec2 texel; uniform float floor_;
  vec3 take(vec2 o){
- vec3 c=min(texture2D(from,vUv+o*texel).rgb,vec3(6.));
+ vec3 c=min(texture2D(from,vUv+o*texel).rgb,vec3(3.));
  float peak=max(c.r,max(c.g,c.b));
  return c*max(0.,peak-floor_)/max(peak,.001);
  }
@@ -70,8 +74,21 @@ export function addLens(renderer: T.WebGLRenderer, light: Lighting) {
     },
   );
   const film = pass(
-    `varying vec2 vUv; uniform sampler2D view,depth,glow; uniform mat4 was;
- uniform float shutter,strength,exposure; uniform vec2 texel;
+    `varying vec2 vUv; varying float vSun; uniform sampler2D view,depth,glow; uniform mat4 was;
+ uniform float shutter,strength,exposure; uniform vec2 texel; uniform vec3 sun,sunlight;
+ /** Light scattered in the glass around the sun, and its reflections in it. */
+ vec3 flare(){
+ float wide=texel.y/texel.x;
+ vec2 p=(vUv-sun.xy)*vec2(wide,1.); float r=length(p), a=atan(p.y,p.x);
+ float glare=.07*exp(-r*2.)+.28*exp(-r*9.)+.9*exp(-r*34.)+.12*exp(-r*5.)*(pow(abs(cos(a*3.+.35)),40.)+.5*pow(abs(cos(a*3.+1.1)),90.));
+ vec3 c=vec3(glare);
+ for(int i=0;i<3;i++){
+ float k=i==0?.62:i==1?1.28:1.55, size=i==0?.045:i==1?.028:.1;
+ float d=length((vUv-mix(sun.xy,vec2(.5),k*1.35))*vec2(wide,1.))/size;
+ c+=(i==0?vec3(.5,.9,.7):i==1?vec3(1.,.7,.4):vec3(.45,.6,1.))*(1.-smoothstep(.8,1.,d))*(.3+.7*d*d)*.012;
+ }
+ return c*sunlight*vSun;
+ }
  // The shoulder of Khronos' neutral curve: only highlights roll off.
  vec3 tone(vec3 c){
  float peak=max(c.r,max(c.g,c.b));
@@ -97,6 +114,7 @@ export function addLens(renderer: T.WebGLRenderer, light: Lighting) {
  }
  }
  c+=texture2D(glow,vUv).rgb*strength;
+ if(vSun>0.) c+=flare();
  vec2 off=vUv-.5;
  c*=exposure*(1.-.42*dot(off,off));
  c=sRGBTransferOETF(vec4(max(tone(c),0.),1.)).rgb;
@@ -114,7 +132,22 @@ export function addLens(renderer: T.WebGLRenderer, light: Lighting) {
       strength: { value: light.bloom[0] },
       exposure: { value: light.exposure },
       texel: { value: new T.Vector2() },
+      sun: { value: new T.Vector3() },
+      sunlight: { value: light.sunColor },
     },
+    // How much of the sun is in the clear, worked out once per corner of the
+    // screen: anything drawn over it, down to a branch, dims the flare.
+    `varying vec2 vUv; varying float vSun; uniform sampler2D depth; uniform vec3 sun; uniform vec2 texel;
+ void main(){
+ vUv=uv; vSun=0.;
+ if(sun.z>0.) for(int i=0;i<16;i++){
+ float r=.011*sqrt((float(i)+.5)/16.), a=float(i)*2.4;
+ vec2 at=sun.xy+vec2(cos(a)*texel.x/texel.y,sin(a))*r;
+ vSun+=step(.999995,textureLod(depth,clamp(at,.002,.998),0.).r)/16.;
+ }
+ vSun*=sun.z;
+ gl_Position=vec4(position.xy,0.,1.);
+ }`,
   );
   const quad = new FullScreenQuad();
   function run(material: T.ShaderMaterial, to: T.WebGLRenderTarget | null) {
@@ -123,6 +156,7 @@ export function addLens(renderer: T.WebGLRenderer, light: Lighting) {
     quad.render(renderer);
   }
   const before = new T.Matrix4();
+  const sunAt = new T.Vector3();
   const eye = new T.Vector3(),
     lastEye = new T.Vector3();
   let moved = false;
@@ -177,6 +211,16 @@ export function addLens(renderer: T.WebGLRenderer, light: Lighting) {
         camera.matrixWorldInverse,
       );
       moved = moving;
+      // Where the sun is in the picture, fading as it leaves the edge.
+      sunAt.copy(eye).addScaledVector(light.sun, 4000).project(camera);
+      const out = Math.max(Math.abs(sunAt.x), Math.abs(sunAt.y));
+      film.uniforms.sun.value.set(
+        sunAt.x / 2 + 0.5,
+        sunAt.y / 2 + 0.5,
+        sunAt.z < 1
+          ? light.disc * (1 - T.MathUtils.smoothstep(out, 0.95, 1.4))
+          : 0,
+      );
       run(film, null);
       renderer.autoClear = true;
     },

@@ -1,192 +1,267 @@
 import * as T from "three";
 
-// Cross-sections in wheel space (mm), running from cuff to fingertips.
-// The last component tilts the section as the cloth bends over the grip.
-type Section = [
-  x: number,
-  y: number,
-  z: number,
-  rx: number,
-  ry: number,
-  tilt: number,
+type Point = [x: number, y: number, z: number];
+type Bone = [from: Point, to: Point, r0: number, r1: number];
+
+/**
+ * The right hand on its grip, in wheel space (mm): x to the right, y up the
+ * grip, z towards the driver. Each finger leaves its knuckle on the outside,
+ * passes behind the rim and comes back round the inside.
+ */
+const finger = (y: number, out: number, back: number, r: number): Bone[] => {
+  const knuckle: Point = [out, y, back],
+    middle: Point = [out - 8, y + 1, -25],
+    end: Point = [139, y, -28],
+    tip: Point = [124, y - 1, -12];
+  return [
+    [knuckle, middle, r + 1, r],
+    [middle, end, r, r - 0.8],
+    [end, tip, r - 0.8, r - 1.8],
+  ];
+};
+const FINGERS = [
+  finger(31, 177, 9, 10.4),
+  finger(10.5, 181, 6, 10.8),
+  finger(-10, 179, 8, 10.4),
+  finger(-29, 173, 13, 9.4),
 ];
+const THUMB: Bone[] = [
+  [[142, -1, 42], [130, 19, 36], 13.5, 11.2],
+  [[130, 19, 36], [119, 38, 29], 11.6, 8.8],
+];
+const PALM: Bone[] = [
+  ...FINGERS.map(
+    ([[knuckle]], i): Bone => [[160, -19 - 4 * i, 72], knuckle, 14, 11.5],
+  ),
+  [[157, -14, 52], [163, -4, 26], 21, 15],
+  [[153, -25, 72], [142, -1, 42], 16, 13.5],
+  [[159, -28, 74], [158, -40, 100], 24, 25],
+];
+/** The gauntlet flares over the end of the sleeve and stops there. */
+const GAUNTLET: Bone = [[157, -34, 92], [157, -47, 122], 31.5, 42];
+const CUFF_MM = 116;
 
-const SLICES = 40;
+const smooth = T.MathUtils.smoothstep;
 
-function gloveShape(sections: Section[]) {
-  const pos: number[] = [],
+/** Distance to a bone thicker at one end, as a limb is. */
+function toBone(x: number, y: number, z: number, [a, b, r0, r1]: Bone) {
+  const dx = b[0] - a[0],
+    dy = b[1] - a[1],
+    dz = b[2] - a[2];
+  const px = x - a[0],
+    py = y - a[1],
+    pz = z - a[2];
+  const t = Math.min(
+    1,
+    Math.max(0, (px * dx + py * dy + pz * dz) / (dx * dx + dy * dy + dz * dz)),
+  );
+  const ex = px - dx * t,
+    ey = py - dy * t,
+    ez = pz - dz * t;
+  return Math.sqrt(ex * ex + ey * ey + ez * ez) - (r0 + (r1 - r0) * t);
+}
+
+/** Joins two shapes, filling the crease between them over `k` mm. */
+function join(a: number, b: number, k: number) {
+  const h = Math.max(0, k - Math.abs(a - b)) / k;
+  return Math.min(a, b) - (h * h * k) / 4;
+}
+const joined = (x: number, y: number, z: number, bones: Bone[], k: number) =>
+  bones.reduce((d, bone) => join(d, toBone(x, y, z, bone), k), 1e3);
+
+/** Distance to the glove's surface, negative inside. `folds` is how deep the
+ * cloth creases at the wrist. */
+function hand(x: number, y: number, z: number, folds = 1.1) {
+  let fingers = 1e3;
+  // Fingers press together but stay apart: a tight crease between them.
+  for (const bones of FINGERS)
+    fingers = join(fingers, joined(x, y, z, bones, 5), 2.2);
+  let d = join(joined(x, y, z, PALM, 13), fingers, 8);
+  d = join(d, joined(x, y, z, THUMB, 5), 9);
+  // Cloth gathers where the wrist bends.
+  const gather = smooth(z, 62, 74) * (1 - smooth(z, 88, 98));
+  d +=
+    gather * folds * Math.sin(z * 0.72 + Math.sin(x * 0.09 + y * 0.05) * 1.6);
+  return Math.max(join(d, toBone(x, y, z, GAUNTLET), 4), z - CUFF_MM);
+}
+
+const CELL = 3;
+const FROM: Point = [98, -98, -46],
+  TO: Point = [204, 58, 122];
+
+/** A smooth mesh of `hand()`: one vertex per cell its surface crosses. */
+function gloveShape() {
+  const [nx, ny, nz] = FROM.map((a, k) => Math.ceil((TO[k] - a) / CELL) + 1);
+  const at = (i: number, j: number, k: number) => i + nx * (j + ny * k);
+  const field = new Float32Array(nx * ny * nz);
+  // Most of the box is well clear of the surface: one look at the middle of
+  // each block settles it.
+  const block = 6,
+    clear = (block * CELL * Math.sqrt(3)) / 2 + 2;
+  for (let k = 0; k < nz; k++)
+    for (let j = 0; j < ny; j++)
+      for (let i = 0; i < nx; i++) {
+        if (i % block || j % block || k % block) continue;
+        const middle = [i, j, k].map(
+          (c, axis) => FROM[axis] + (c + (block - 1) / 2) * CELL,
+        ) as Point;
+        const far = hand(...middle);
+        for (let c = k; c < Math.min(nz, k + block); c++)
+          for (let b = j; b < Math.min(ny, j + block); b++)
+            for (let a = i; a < Math.min(nx, i + block); a++)
+              field[at(a, b, c)] =
+                Math.abs(far) > clear
+                  ? far
+                  : hand(
+                      FROM[0] + a * CELL,
+                      FROM[1] + b * CELL,
+                      FROM[2] + c * CELL,
+                    );
+      }
+  const vertex = new Int32Array(field.length).fill(-1);
+  const position: number[] = [],
+    normal: number[] = [],
     uv: number[] = [],
+    color: number[] = [],
     indices: number[] = [];
-  const rows = (sections.length - 1) * 3;
-  for (let i = 0; i <= SLICES; i++) {
-    const a = 2 * Math.PI * (i / SLICES - 0.25);
-    const line = new T.CatmullRomCurve3(
-      sections.map(([x, y, z, rx, ry, tilt]) =>
-        new T.Vector3(
-          x + rx * Math.cos(a),
-          y + ry * Math.sin(a),
-          z + tilt * Math.sin(a),
-        ).multiplyScalar(0.001),
-      ),
-    );
-    line.getPoints(rows).forEach((p, j) => {
-      const k = pos.length / 3,
-        prev = k - (rows + 1);
-      pos.push(p.x, p.y, p.z);
-      uv.push(i / SLICES, j / rows);
-      if (i && j) indices.push(prev - 1, prev, k, prev - 1, k, k - 1);
-    });
-  }
-  const geo = new T.BufferGeometry();
-  geo.setAttribute("position", new T.Float32BufferAttribute(pos, 3));
-  geo.setAttribute("uv", new T.Float32BufferAttribute(uv, 2));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  // UVs wrap at the little finger. The two sides of the seam share a normal.
-  const normals = geo.attributes.normal;
   const n = new T.Vector3(),
-    other = new T.Vector3();
-  for (let i = 0; i <= rows; i++) {
-    const end = i + SLICES * (rows + 1);
-    n.fromBufferAttribute(normals, i)
-      .add(other.fromBufferAttribute(normals, end))
+    broad = new T.Vector3();
+  const slope = (out: T.Vector3, [x, y, z]: Point, e: number, folds?: number) =>
+    out
+      .set(
+        hand(x + e, y, z, folds) - hand(x - e, y, z, folds),
+        hand(x, y + e, z, folds) - hand(x, y - e, z, folds),
+        hand(x, y, z + e, folds) - hand(x, y, z - e, folds),
+      )
       .normalize();
-    normals.setXYZ(i, n.x, n.y, n.z);
-    normals.setXYZ(end, n.x, n.y, n.z);
-  }
+  for (let k = 0; k < nz - 1; k++)
+    for (let j = 0; j < ny - 1; j++)
+      for (let i = 0; i < nx - 1; i++) {
+        let crossings = 0,
+          x = 0,
+          y = 0,
+          z = 0;
+        for (let edge = 0; edge < 12; edge++) {
+          // Edges run along x, y, then z, four of each.
+          const axis = edge >> 2,
+            u = edge & 1,
+            v = (edge >> 1) & 1;
+          const c = axis === 0 ? [0, u, v] : axis === 1 ? [u, 0, v] : [u, v, 0];
+          const a = field[at(i + c[0], j + c[1], k + c[2])];
+          const e = [...c];
+          e[axis] = 1;
+          const b = field[at(i + e[0], j + e[1], k + e[2])];
+          if (a < 0 === b < 0) continue;
+          c[axis] = a / (a - b);
+          x += c[0];
+          y += c[1];
+          z += c[2];
+          crossings++;
+        }
+        if (!crossings) continue;
+        vertex[at(i, j, k)] = position.length / 3;
+        x = FROM[0] + (i + x / crossings) * CELL;
+        y = FROM[1] + (j + y / crossings) * CELL;
+        z = FROM[2] + (k + z / crossings) * CELL;
+        slope(n, [x, y, z], 0.9);
+        // The seam follows the hand's form, not each fold in the cloth.
+        slope(broad, [x, y, z], 4, 0);
+        position.push(x / 1000, y / 1000, z / 1000);
+        normal.push(n.x, n.y, n.z);
+        // Pale across the back of the hand and thumb, dark suede where they
+        // grip. In mm from the seam, so the shader can cut a sharp edge.
+        const thumb = smooth(
+          joined(x, y, z, PALM, 8) - joined(x, y, z, THUMB, 5),
+          -3,
+          5,
+        );
+        const back =
+          thumb * (0.15 * broad.x + 0.35 * broad.y + 0.93 * broad.z - 0.45) +
+          (1 - thumb) *
+            (0.86 * broad.x + 0.42 * broad.y + 0.28 * broad.z - 0.3);
+        uv.push(back * 12, z);
+        // How far the creases between the fingers close over.
+        const room =
+          (hand(x + n.x * 5, y + n.y * 5, z + n.z * 5) / 5) * 0.55 +
+          (hand(x + n.x * 11, y + n.y * 11, z + n.z * 11) / 11) * 0.45;
+        const shade = 0.22 + 0.78 * smooth(room, 0.25, 0.97);
+        color.push(shade, shade, shade);
+      }
+  for (let k = 1; k < nz - 1; k++)
+    for (let j = 1; j < ny - 1; j++)
+      for (let i = 1; i < nx - 1; i++) {
+        const inside = field[at(i, j, k)] < 0;
+        for (const [step, p, q] of [
+          [at(1, 0, 0), at(0, 1, 0), at(0, 0, 1)],
+          [at(0, 1, 0), at(0, 0, 1), at(1, 0, 0)],
+          [at(0, 0, 1), at(1, 0, 0), at(0, 1, 0)],
+        ]) {
+          const o = at(i, j, k);
+          if (inside === field[o + step] < 0) continue;
+          const [a, b, c, d] = [o - p - q, o - q, o, o - p].map(
+            (cell) => vertex[cell],
+          );
+          if (inside) indices.push(a, b, c, a, c, d);
+          else indices.push(a, c, b, a, d, c);
+        }
+      }
+  const geo = new T.BufferGeometry();
+  geo.setAttribute("position", new T.Float32BufferAttribute(position, 3));
+  geo.setAttribute("normal", new T.Float32BufferAttribute(normal, 3));
+  geo.setAttribute("uv", new T.Float32BufferAttribute(uv, 2));
+  geo.setAttribute("color", new T.Float32BufferAttribute(color, 3));
+  geo.setIndex(indices);
   return geo;
 }
 
-function gloveCloth(red: string) {
-  const c = document.createElement("canvas");
-  c.width = 512;
-  c.height = 384;
-  const ctx = c.getContext("2d")!;
-  ctx.fillStyle = "#202126";
-  ctx.fillRect(0, 0, 512, 384);
-  // Light fabric arches over the knuckles, with dark suede towards the palm.
-  const panel = new Path2D(
-    "M64 0 H374 Q378 93 333 142 L257 211 Q206 239 138 226 Q87 192 64 0 Z",
-  );
-  ctx.fillStyle = "#a4a4ab";
-  ctx.fill(panel);
-  ctx.strokeStyle = "#070709";
-  ctx.lineWidth = 10;
-  ctx.stroke(panel);
-  ctx.strokeStyle = "#87878b";
-  ctx.lineWidth = 2;
-  ctx.setLineDash([5, 4]);
-  ctx.stroke(panel);
-  ctx.setLineDash([]);
-  // Curved padding channels follow the fingers across the knuckle panel.
-  ctx.strokeStyle = "#686870";
-  ctx.lineWidth = 3;
-  for (let i = 0; i < 3; i++) {
-    const x = 188 + 39 * i;
-    ctx.beginPath();
-    ctx.moveTo(x, 64);
-    ctx.quadraticCurveTo(x - 14, 126, x + 8, 173);
-    ctx.stroke();
+/** Shaped once and kept: every circuit has the same driver. */
+let glove: T.BufferGeometry | undefined;
+
+/** An arm in race overalls, a metre long to be stretched, with soft folds. */
+function sleeveShape() {
+  const geo = new T.CylinderGeometry(0.029, 0.054, 1, 40, 64, true);
+  const { position, uv } = geo.attributes;
+  const shade: number[] = [];
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i),
+      y = position.getY(i),
+      z = position.getZ(i);
+    const around = Math.atan2(z, x);
+    // Folds wind round the arm and never quite close.
+    const fold =
+      Math.sin(y * 34 + Math.sin(around + 0.6) * 1.9) * 0.6 +
+      Math.sin(y * 57 - around * 2 + 1.3) * 0.4;
+    const depth =
+      fold *
+      (0.6 + 0.4 * Math.sin(around * 1 + y * 9)) *
+      smooth(0.5 - y, 0, 0.2);
+    const r = 1 + 0.13 * depth;
+    position.setXYZ(i, x * r, y, z * r);
+    shade.push(...Array(3).fill(0.72 + 0.28 * depth));
+    // Below any glove's seams, which the shader takes as overalls.
+    uv.setXY(i, -60, -1000);
   }
-  ctx.fillStyle = red;
-  ctx.fill(new Path2D("M117 159 L302 109 L293 131 L121 177 Z"));
-  ctx.fillStyle = "#33343a";
-  ctx.fillRect(0, 246, 512, 83);
-  ctx.fillStyle = "#121214";
-  ctx.fillRect(0, 250, 512, 74);
-  ctx.fillStyle = red;
-  ctx.fillRect(0, 326, 512, 7);
-  ctx.fillStyle = "#d7d7da";
-  ctx.fillRect(0, 340, 512, 3);
-  // An understated knit on the fabric, filtered out at a distance.
-  ctx.fillStyle = "rgba(8,8,11,0.14)";
-  for (let y = 0; y < 384; y += 3) {
-    for (let x = 0; x < 512; x += 4) ctx.fillRect(x + (y % 4), y, 2, 1);
-  }
-  const texture = new T.CanvasTexture(c);
-  texture.colorSpace = T.SRGBColorSpace;
-  texture.anisotropy = 4;
-  return new T.MeshStandardMaterial({
-    map: texture,
-    roughness: 0.88,
-  });
+  geo.setAttribute("color", new T.Float32BufferAttribute(shade, 3));
+  geo.computeVertexNormals();
+  // The normals break where the tube closes, so that side faces away.
+  return geo.rotateY(Math.PI);
 }
 
 export function addGloves(car: T.Group, rim: T.Group, red: string) {
-  const suit = new T.MeshStandardMaterial({
-    color: "#24252b",
-    roughness: 0.88,
+  const cloth = new T.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.9,
   });
-  const hand = new T.Group();
-  const cloth = gloveCloth(red);
-  const palm = gloveShape([
-    [156, -45, 115, 28, 26, 13],
-    [156, -47, 120, 40, 38, 19],
-    [156, -46, 117, 41, 39, 19],
-    [156, -39, 102, 39, 37, 18],
-    [156, -33, 90, 35, 34, 16],
-    [157, -30, 84, 36, 35, 16],
-    [157, -23, 67, 33, 32, 14],
-    [162, -13, 49, 33, 39, 12],
-    [166, -3, 32, 32, 47, 10],
-    [171, 0, 17, 28, 47, 6],
-    [174, 2, 2, 22, 47, 3],
-    [169, 2, -10, 19, 43, 0],
-    [163, 3, -17, 13, 35, 0],
-    [162, 3, -19, 0, 0, 0],
-  ]);
-  // The thumb hooks into the gap below the switch cluster. The four fingers
-  // curl the other way, behind the rim, leaving their tips inside the grip.
-  const thumb = gloveShape([
-    [154, -19, 60, 8, 12, 5],
-    [143, -9, 52, 17, 19, 5],
-    [133, -2, 44, 16, 20, 3],
-    [122, 6, 37, 14, 17, 3],
-    [118, 15, 31, 12, 15, 2],
-    [118, 21, 26, 11, 12, 0],
-    [118, 23, 23, 8, 9, 0],
-    [118, 24, 20, 0, 0, 0],
-  ]);
-  const suede: number[] = [];
-  const color = new T.Color();
-  for (let i = 0; i < thumb.attributes.uv.count; i++) {
-    const t = thumb.attributes.uv.getY(i);
-    const ink = t < 0.44 ? 0x34343b : t < 0.78 ? 0x898990 : 0x4b4b52;
-    color.set(ink).toArray(suede, suede.length);
-  }
-  thumb.setAttribute("color", new T.Float32BufferAttribute(suede, 3));
-  hand.add(
-    new T.Mesh(
-      thumb,
-      new T.MeshStandardMaterial({
-        vertexColors: true,
-        roughness: 0.88,
-      }),
-    ),
-  );
-  for (let i = 0; i < 4; i++) {
-    const y = 0.034 - 0.021 * i;
-    const finger = new T.CatmullRomCurve3([
-      new T.Vector3(0.176, y, 0.008),
-      new T.Vector3(0.17, y, -0.016),
-      new T.Vector3(0.149, y, -0.026),
-      new T.Vector3(0.13, y, -0.016),
-      new T.Vector3(0.147, y, 0.002),
-    ]);
-    hand.add(new T.Mesh(new T.TubeGeometry(finger, 16, 0.0105, 10), suit));
-  }
+  cloth.userData.cloth = new T.Color(red);
+  const shape = (glove ??= gloveShape());
+  const arm = sleeveShape();
   const sleeves = [-1, 1].map((side) => {
-    const glove = hand.clone();
-    const skin = palm.clone();
-    const mitt = new T.Mesh(skin, cloth);
-    mitt.userData.moves = true;
-    glove.add(mitt);
-    glove.scale.x = side;
-    rim.add(glove);
-    const sleeve = new T.Mesh(
-      new T.CylinderGeometry(0.034, 0.055, 1, 24),
-      suit,
-    );
+    const skin = shape.clone();
+    const hand = new T.Mesh(skin, cloth);
+    hand.userData.moves = true;
+    hand.scale.x = side;
+    rim.add(hand);
+    const sleeve = new T.Mesh(arm, cloth);
     sleeve.userData.moves = true;
     car.add(sleeve);
     return {
@@ -203,17 +278,22 @@ export function addGloves(car: T.Group, rim: T.Group, red: string) {
   const axis = new T.Vector3(),
     point = new T.Vector3(),
     normal = new T.Vector3();
-  const bend = new T.Quaternion(),
+  const still = new T.Quaternion(),
+    bend = new T.Quaternion(),
     inverse = new T.Quaternion(),
     rotation = new T.Quaternion();
-  const { position, normal: normals, uv } = palm.attributes;
-  const rows = position.count / (SLICES + 1);
+  // Only the wrist and gauntlet follow the arm: fingers and thumb keep hold.
+  const { position, normal: normals } = shape.attributes;
+  const follows = Array.from({ length: position.count }, (_, i) => ({
+    i,
+    t: smooth(position.getZ(i), 0.054, 0.096),
+  })).filter(({ t }) => t > 0);
   let lastSteer: number | undefined;
   return (steer: number) => {
     if (steer === lastSteer) return;
     lastSteer = steer;
     // At full lock the outside arm comes up as the hands cross.
-    const lift = 0.14 * T.MathUtils.smoothstep(Math.abs(steer), 0.68, 1);
+    const lift = 0.14 * smooth(Math.abs(steer), 0.68, 1);
     inverse.copy(rim.quaternion).invert();
     for (const { side, sleeve, skin, elbow } of sleeves) {
       elbow.y = 0.44 - side * Math.sign(steer) * lift;
@@ -221,33 +301,27 @@ export function addGloves(car: T.Group, rim: T.Group, red: string) {
       wrist.x *= side;
       wrist.applyQuaternion(rim.quaternion).add(rim.position);
       axis.subVectors(elbow, wrist).normalize();
-      wrist.addScaledVector(axis, 0.04);
+      wrist.addScaledVector(axis, 0.045);
       sleeve.position.lerpVectors(elbow, wrist, 0.5);
       sleeve.scale.y = wrist.distanceTo(elbow);
       sleeve.quaternion.setFromUnitVectors(down, axis);
 
-      // Bend the cuff towards the elbow in the mirrored wheel coordinates.
-      // Blend into a fixed palm, keeping fingers and thumbs on the grips.
+      // Bend the wrist towards the elbow in the mirrored wheel coordinates.
       axis.applyQuaternion(inverse);
       axis.x *= side;
       bend.setFromUnitVectors(rest, axis);
       const dst = skin.attributes;
-      // Rotate each cross-section as a unit. Interpolating individual
-      // vertices would narrow the wrist when the wheel reaches full lock.
-      for (let row = 0; row < rows; row++) {
-        const grip = T.MathUtils.smoothstep(uv.getY(row), 0.3, 0.59);
-        if (grip === 1) break;
-        rotation.identity().slerp(bend, 1 - grip);
-        for (let i = row; i < position.count; i += rows) {
-          point
-            .fromBufferAttribute(position, i)
-            .sub(pivot)
-            .applyQuaternion(rotation)
-            .add(pivot);
-          dst.position.setXYZ(i, point.x, point.y, point.z);
-          normal.fromBufferAttribute(normals, i).applyQuaternion(rotation);
-          dst.normal.setXYZ(i, normal.x, normal.y, normal.z);
-        }
+      for (const { i, t } of follows) {
+        // Turning each slice as a unit keeps the wrist's width at full lock.
+        rotation.slerpQuaternions(still, bend, t);
+        point
+          .fromBufferAttribute(position, i)
+          .sub(pivot)
+          .applyQuaternion(rotation)
+          .add(pivot);
+        dst.position.setXYZ(i, point.x, point.y, point.z);
+        normal.fromBufferAttribute(normals, i).applyQuaternion(rotation);
+        dst.normal.setXYZ(i, normal.x, normal.y, normal.z);
       }
       dst.position.needsUpdate = dst.normal.needsUpdate = true;
     }

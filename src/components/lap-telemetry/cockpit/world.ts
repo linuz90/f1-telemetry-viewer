@@ -2,14 +2,65 @@ import * as T from "three";
 import type { Lighting } from "./lighting";
 import { CAR_SHADE, type CarShade } from "./shade";
 
-/** Value noise shared by the road, the scenery and the clouds. */
+/** Repeatable random numbers from 0 to 1, so a circuit is the same each time. */
+export function seeded(seed: number) {
+  return () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+}
+
+const GRAIN_PX = 256;
+/** Random numbers in a tile, to look up rather than work out per pixel. */
+const grain = (() => {
+  const data = new Uint8Array(GRAIN_PX * GRAIN_PX);
+  const random = seeded(7);
+  for (let i = 0; i < data.length; i++) data[i] = random() * 256;
+  const map = new T.DataTexture(data, GRAIN_PX, GRAIN_PX, T.RedFormat);
+  map.wrapS = map.wrapT = T.RepeatWrapping;
+  map.magFilter = T.LinearFilter;
+  map.minFilter = T.LinearMipmapLinearFilter;
+  map.generateMipmaps = true;
+  map.anisotropy = 8;
+  map.needsUpdate = true;
+  return map;
+})();
+export const grainUniforms = { grainMap: { value: grain } };
+/** Frees the tile's copy on the graphics card. It loads again when needed. */
+export const freeGrain = () => grain.dispose();
+
+/**
+ * Value noise shared by the road, the scenery and the clouds; add
+ * `grainUniforms` to a shader that uses it. `soft2d` settles to its average
+ * where it is finer than a pixel, but only works outside branches.
+ */
 export const NOISE = `
- float hash2(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
- float noise2d(vec2 p){
- vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f);
- return mix(mix(hash2(i),hash2(i+vec2(1,0)),f.x),mix(hash2(i+vec2(0,1)),hash2(i+vec2(1,1)),f.x),f.y);
+ uniform sampler2D grainMap;
+ float hash2(vec2 p){return texelFetch(grainMap,ivec2(mod(p,${GRAIN_PX}.)),0).r;}
+ vec2 grainAt(vec2 p){vec2 i=floor(p),f=fract(p); return (i+f*f*(3.-2.*f)+.5)/${GRAIN_PX}.;}
+ float noise2d(vec2 p){return textureLod(grainMap,grainAt(p),0.).r;}
+ float soft2d(vec2 p){return texture(grainMap,grainAt(p)).r;}
+ `;
+
+/** Grass seen from above, for the ground and the blades that stand on it. */
+export const TURF = `
+ uniform vec3 straw;
+ vec3 turf(vec3 ink,vec2 ground,float away){
+ float close=1.-smoothstep(25.,140.,away), fine=1.-smoothstep(6.,34.,away);
+ float patches=noise2d(ground*.055)*.55+noise2d(ground*.31)*.45;
+ // Tufts at three sizes, the finest only where a pixel can show them.
+ float clumps=close>0.?noise2d(ground*1.15)*.6+noise2d(ground*3.1)*.4:.5;
+ float tufts=fine>0.?noise2d(ground*9.7):.5;
+ float blades=fine>0.?noise2d(ground*27.)*.6+hash2(floor(ground*55.))*.4:.5;
+ vec3 c=mix(ink,straw,smoothstep(.4,.9,patches)*.5+smoothstep(.62,.9,mix(clumps,tufts,.5))*.35*close);
+ // Lusher where it is not dry.
+ c*=mix(vec3(.72,.86,.7),vec3(1.),smoothstep(.12,.5,patches));
+ return c*(.82+.32*patches+(clumps-.5)*.62*close+((tufts-.5)*.5+(blades-.5)*.8)*fine);
  }
  `;
+export const turfUniforms = (grass: T.ColorRepresentation = "#9b9250") => ({
+  straw: { value: new T.Color("#9b9250").lerp(new T.Color(grass), 0.6) },
+});
 
 /**
  * Flat shading takes its normals from the screen, so the geometry stores
@@ -82,15 +133,11 @@ export function worldMaterial(
   mat.onBeforeCompile = (shader) => {
     withoutNormals(shader);
     Object.assign(shader.uniforms, shade, veilUniforms(light), {
+      ...grainUniforms,
+      ...turfUniforms(grass),
       lamps: { value: light.lamps },
       crowd: { value: shirts[0] },
       crowd2: { value: shirts[1] ?? shirts[0] },
-      straw: {
-        value: new T.Color("#9b9250").lerp(
-          new T.Color(grass ?? "#9b9250"),
-          0.6,
-        ),
-      },
       skyline: { value: light.sky.horizon },
       overhead: { value: light.sky.mid },
     });
@@ -101,8 +148,9 @@ export function worldMaterial(
         "#include <begin_vertex>\nvKind=kind; vWorld=position;",
       );
     shader.fragmentShader =
-      `uniform float lamps; uniform vec3 skyline,overhead,crowd,crowd2,straw; centroid varying float vKind; varying vec3 vWorld;
+      `uniform float lamps; uniform vec3 skyline,overhead,crowd,crowd2; centroid varying float vKind; varying vec3 vWorld;
  ${NOISE}
+ ${TURF}
  ${VEIL}
  ${CAR_SHADE}
  ` +
@@ -116,13 +164,7 @@ export function worldMaterial(
  // Derivatives are only defined outside the branches that use them.
  vec3 facet=normalize(cross(dFdx(vWorld),dFdy(vWorld)));
  if(vKind>.5&&vKind<1.5){
- float patches=noise2d(ground*.055)*.55+noise2d(ground*.31)*.45;
- // Tufts at three sizes, the finest only where a pixel can show them.
- float fine=1.-smoothstep(6.,34.,away);
- float tufts=close>0.?noise2d(ground*3.1)*.5+noise2d(ground*9.7)*.5:.5;
- float blades=fine>0.?noise2d(ground*27.)*.6+hash2(floor(ground*55.))*.4:.5;
- diffuseColor.rgb=mix(diffuseColor.rgb,straw,smoothstep(.4,.9,patches)*.45+smoothstep(.62,.9,tufts)*.3*close);
- diffuseColor.rgb*=.8+.34*patches+(tufts-.5)*.7*close+(blades-.5)*.85*fine;
+ diffuseColor.rgb=turf(diffuseColor.rgb,ground,away);
  }else if(vKind>1.5&&vKind<2.5){
  float stones=close>0.?noise2d(ground*11.)*.5+noise2d(ground*27.)*.5:.5;
  diffuseColor.rgb*=.9+.2*noise2d(ground*.35)+(stones-.5)*.85*close;
@@ -257,6 +299,9 @@ export function lettering(words: string[], seatLabels: string[] = []) {
 }
 
 const SHADOW_REACH = 150;
+/** 7 cm to a pixel, or fence posts smear along the road when the sun is low.
+ * That takes 128 MB, which a phone doesn't have to spare. */
+const shadowPx = () => (matchMedia("(pointer: coarse)").matches ? 2048 : 4096);
 const SHADOW_STEP = 30;
 /** Turning swings the map's centre further than the car itself moves. */
 const SHADOW_SWING = 60;
@@ -269,6 +314,7 @@ export function sunlight(renderer: T.WebGLRenderer, light: Lighting) {
   const sun = new T.DirectionalLight(light.sunColor, light.sunIntensity);
   sun.position.copy(light.key);
   const strength = light.shadow;
+  const mapPx = shadowPx();
   if (strength > 0.05) {
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = T.PCFSoftShadowMap;
@@ -276,8 +322,8 @@ export function sunlight(renderer: T.WebGLRenderer, light: Lighting) {
     sun.castShadow = true;
     const { shadow } = sun;
     shadow.intensity = strength;
-    shadow.mapSize.set(2048, 2048);
-    shadow.bias = -0.0009;
+    shadow.mapSize.set(mapPx, mapPx);
+    shadow.bias = -1 / mapPx - 0.0003;
     Object.assign(shadow.camera, {
       left: -SHADOW_REACH,
       right: SHADOW_REACH,
@@ -294,7 +340,7 @@ export function sunlight(renderer: T.WebGLRenderer, light: Lighting) {
     lastCar = new T.Vector3();
   const right = new T.Vector3(0, 1, 0).cross(light.key).normalize(),
     up = light.key.clone().cross(right).normalize();
-  const texel = (2 * SHADOW_REACH) / 2048;
+  const texel = (2 * SHADOW_REACH) / mapPx;
   return {
     sun,
     /** Keeps the shadows ahead of a car at `p` driving along `heading`. */

@@ -3,6 +3,7 @@ import { roadSection, type CoachModel } from "../../../analysis/lapCoach";
 import { asphalt, landscape } from "./surface";
 import type { Lighting } from "./lighting";
 import { forest } from "./trees";
+import { blades, contact } from "./verge";
 import {
   clothMaterial,
   fenceMaterial,
@@ -10,6 +11,7 @@ import {
   lettering,
   worldMaterial,
   type Kind,
+  seeded,
 } from "./world";
 import type { CarShade } from "./shade";
 
@@ -547,11 +549,12 @@ export function buildCircuit(
   const decks = detail.decks ?? [];
   const onDeck = (m: number) => decks.some(([a, b]) => m >= a && m <= b);
   const { face, block, finish } = scenery(scene, light, shade, detail.style);
-  let seed = detail.circuit;
-  const random = () => {
-    seed = (seed * 1664525 + 1013904223) >>> 0;
-    return seed / 4294967296;
-  };
+  const standing = blades(
+    light,
+    new T.Color(detail.style?.grass ?? paint.grass),
+  );
+  const creases = contact();
+  const random = seeded(detail.circuit);
   const roadside = (m: number, side: Side, off: number, y = 0) => {
     const f = gate(m);
     // Continue the crossfall into banked gravel traps and their barriers.
@@ -814,6 +817,46 @@ export function buildCircuit(
     grass(2, 11, -0.01);
     grass(11, 26, -0.09);
     const wall = detail.walls[s];
+    // Blades stand wherever that grass shows between the line and the wall.
+    const paved = [
+      ...detail.runoff.map(
+        ([side, a, b, u, v, , uEnd, vEnd]) =>
+          [side, a, b, u, v, uEnd ?? u, vEnd ?? v] as const,
+      ),
+      ...detail.kerbs.map(([side, a, b, behind, width]) => {
+        const [to, toEnd = to] = [
+          width ?? detail.style?.kerbSize?.[0] ?? KERB_TO,
+        ].flat();
+        const strip = behind ? 0.95 : 0;
+        return [side, a, b, 0, to + strip, 0, toEnd + strip] as const;
+      }),
+      ...(detail.teeth ?? []).map(
+        ([side, a, b, u, v]) => [side, a, b, u, v, u, v] as const,
+      ),
+    ].filter(([side]) => side === s);
+    for (let m = 0, i = 1; m < len; m++) {
+      while (i < wall.length - 1 && wall[i][0] <= m) i++;
+      const [a, u] = wall[i - 1],
+        [b, v] = wall[i];
+      const barrier = u + ((v - u) * (m - a)) / (b - a || 1);
+      const edge = Math.min(reach[m], reach[(m + 1) % len], barrier, 7);
+      const here = paved.filter(([, a, b]) => m + 1 > a && m < b);
+      for (let k = 0; k < edge * 4.5; k++) {
+        // Thickest by the road, where the eye rests.
+        const off = 0.2 + (edge - 0.25) * standing.random() ** 1.4;
+        const along = m + standing.random();
+        if (
+          off < edge &&
+          !here.some(([, a, b, u, v, uEnd, vEnd]) => {
+            const t = T.MathUtils.clamp((along - a) / (b - a), 0, 1);
+            return (
+              off > u + (uEnd - u) * t - 0.08 && off < v + (vEnd - v) * t + 0.08
+            );
+          })
+        )
+          standing.add(along, beside(along, s, off, -0.01));
+      }
+    }
     for (let i = 1; i < wall.length; i++) {
       const [a, u, style, height, base, bare] = wall[i - 1],
         [b, v] = wall[i];
@@ -845,6 +888,27 @@ export function buildCircuit(
         if (base != null) panel(base, foot, "stone");
         else if (!deck) panel(-2, foot, footing);
         panel(h - 0.05, h, rail ? "steel" : "concrete", -0.015);
+        if (!deck) {
+          const near = Math.min(0.9, u, v);
+          creases.add(
+            [
+              pos(t, 0.02),
+              pos(r, 0.02),
+              pos(r, 0.02, -near),
+              pos(t, 0.02, -near),
+            ],
+            0.5,
+          );
+          creases.add(
+            [
+              pos(t, 0, -0.022),
+              pos(r, 0, -0.022),
+              pos(r, 0.4, -0.022),
+              pos(t, 0.4, -0.022),
+            ],
+            0.42,
+          );
+        }
         const ridge = style === "rail" ? railRidge : "stone";
         if (rail)
           for (const y of [0.22, 0.5]) panel(y, y + 0.065, ridge, -0.02);
@@ -2630,6 +2694,8 @@ export function buildCircuit(
       }
   }
   const dispose = woods.finish(scene);
+  standing.finish(scene);
+  creases.finish(scene);
   words.finish();
   cloth.finish();
   mesh.finish();

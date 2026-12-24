@@ -9,7 +9,7 @@ import { bakeOpenness, carShade } from "./shade";
 import { racingLines } from "./lines";
 import { distanceLine } from "./marker";
 import { lightingFor } from "./lighting";
-import { sunlight } from "./world";
+import { freeGrain, sunlight } from "./world";
 import { COMPOUND_COLORS } from "../../../constants/colors";
 import type { CoachFrame, CoachModel } from "../../../analysis/lapCoach";
 
@@ -148,6 +148,7 @@ export function createRenderer(
       freeCircuit();
       shade.dispose();
       reflections.dispose();
+      freeGrain();
       lens.dispose();
       renderer.dispose();
     },

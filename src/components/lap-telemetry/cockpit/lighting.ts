@@ -61,6 +61,8 @@ export interface Lighting {
   key: T.Vector3;
   sunColor: T.Color;
   sunIntensity: number;
+  /** How much of the sun's disc shows through the cloud. */
+  disc: number;
   /** How dark cast shadows fall, 0 to 1. */
   shadow: number;
   sky: { top: T.Color; mid: T.Color; horizon: T.Color; glow: T.Color };
@@ -90,17 +92,17 @@ function direction(azimuth: number, elevation: number) {
 /**
  * Light for a session. Scenery paint is each surface's own daylight colour;
  * everything the hour and the weather do to it happens here. By day the sun
- * gives about three quarters of a sunlit road's light, as in the onboards, so
- * shade reads as shade.
+ * gives most of a sunlit road's light and the blue sky the rest: shaded road in
+ * the onboards gets about 8% of the red, 13% of the green and 28% of the blue.
  */
 export function lightingFor(
   layout: string,
   timeOfDay?: number,
   weather?: string,
 ): Lighting {
-  const { minutes, rise, set, peak } = sessionTime(layout, timeOfDay);
+  const { minutes } = sessionTime(layout, timeOfDay);
   const hour = minutes / 60;
-  const e = sunElevation(hour, rise, set, peak);
+  const e = sunElevation(layout, hour);
   const [cloud, wet] = WEATHER[weather ?? ""] ?? [0, 0];
   const day = smooth(e, -4, 17);
   const night = 1 - smooth(e, -12, -3);
@@ -163,8 +165,9 @@ export function lightingFor(
       day,
     ),
     sunIntensity:
-      lerp(1.9, lerp(2.6, 5, day), 1 - flood) *
+      lerp(1.9, lerp(2.6, 6, day), 1 - flood) *
       (1 - 0.72 * cloud * (1 - night)),
+    disc: smooth(e, -1, 1) * (1 - smooth(cloud, 0.2, 0.7)),
     shadow: (1 - flood) * (1 - 0.88 * cloud),
     sky,
     fog: mix(
@@ -181,18 +184,18 @@ export function lightingFor(
           color("#a9b8ea"),
           1 - night,
         ),
-        mix(color("#d3def0"), color("#e8ecf0"), cloud),
+        mix(color("#b9caf5"), color("#e8ecf0"), cloud),
         day,
       ),
       // By day, sunlight thrown back up by the road and the land keeps walls
       // and roofs in shade from going black.
       mix(color("#4b4a50"), color("#7d7663"), day).multiplyScalar(
-        1 + 1.7 * day * (1 - 0.8 * cloud),
+        1 + 2.1 * day * (1 - 0.8 * cloud),
       ),
-      lerp(2.3 + 1.25 * streetLights, lerp(1.6, 1.5, day), 1 - night) +
-        1.35 * cloud * (1 - night),
+      lerp(2.3 + 1.25 * streetLights, lerp(1.6, 0.95, day), 1 - night) +
+        (1.35 + 0.65 * day) * cloud * (1 - night),
     ],
-    bloom: [lerp(0.55, 0.12, day), lerp(0.8, 1.1, day)],
+    bloom: [lerp(0.6, 0.17, day), lerp(0.8, 0.95, day)],
     exposure: lerp(1.2 + 0.36 * streetLights, 1.1, day),
   };
 }
