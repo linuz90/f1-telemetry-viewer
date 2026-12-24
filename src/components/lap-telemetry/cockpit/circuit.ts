@@ -1218,7 +1218,7 @@ export function buildCircuit(
   for (const [m, s, o, l, w, h, kind, tint] of detail.buildings) {
     const put = local(m, s, o);
     if (kind === "office") {
-      put(w / 2, h / 2 - 2, 0, w, h + 4, l, "glass");
+      put(w / 2, h / 2 - 2, 0, w, h + 4, l, tint ?? "glass");
       // A few occupied offices break up the silhouette at night. Batch
       // just the window faces, including those on the far side of the block.
       if (light.lamps) {
@@ -1358,6 +1358,80 @@ export function buildCircuit(
           (0.78 + 0.22 * Math.sin(t * Math.PI));
         band(radius, h * t, pointed ? "#adb8c0" : "#547591", "glass");
       }
+      continue;
+    }
+    if (kind === "ribbon") {
+      // The stair flights wrap the core. The deck roof curls down its back
+      // and fans out over the stage below.
+      const f = gate(m);
+      const along = new T.Vector3(-f.nz, 0, f.nx);
+      const point = (x: number, y: number, z: number) =>
+        roadside(m, s, o + x, y).addScaledVector(along, z);
+      const core = 0.13 * w;
+      put(core, h * 0.45 - 2, 0, 7, h * 0.9 + 4, 7, "glass");
+      for (const x of [-4, 4])
+        for (const z of [-4, 4])
+          put(core + x, h * 0.46 - 1, z, 0.6, h * 0.92 + 2, 0.6, "pearl");
+      const rise = (h * 0.9) / 32;
+      for (let i = 0; i < 16; i++) {
+        const y = 2 * rise * i;
+        for (const side of [-1, 1]) {
+          const flight = (x: number, z: number, dy: number) =>
+            point(core + side * x, y + dy, side * z);
+          for (const [x, z, u, v, dy] of [
+            [-4, -4, 4, -4, 0],
+            [4, -4, 4, 4, rise],
+          ])
+            face(
+              flight(x, z, dy),
+              flight(u, v, dy + rise),
+              flight(u, v, dy + rise + 1.6),
+              flight(x, z, dy + 1.6),
+              "pearl",
+            );
+        }
+      }
+      put(core, h * 0.91, 0, 15, 2, 14, "pearl");
+      put(core, h * 0.94, 0, 12, 3, 12, "glass");
+      const curve = [
+        [0, 0.98, 9],
+        [0.16, 1, 8],
+        [0.2, 0.99, 7],
+        [0.22, 0.96, 7],
+        [0.28, 0.34, 7],
+        [0.3, 0.27, 8],
+        [0.33, 0.235, 9],
+        [0.39, 0.22, 11],
+        [1, 0.23, l / 2],
+      ];
+      for (let i = 1; i < curve.length; i++) {
+        const end = (j: number, t: number) => {
+          const [x, y, r] = curve[j];
+          return point(x * w, y * h, r * t);
+        };
+        for (let k = -8; k <= 8; k++) {
+          const a = (k - 0.46) / 8.5,
+            b = (k + 0.46) / 8.5;
+          face(
+            end(i - 1, a),
+            end(i - 1, b),
+            end(i, b),
+            end(i, a),
+            tint ?? "red",
+          );
+        }
+      }
+      for (const x of [0.43, 0.86])
+        for (const z of [-1, 1])
+          put(
+            w * x,
+            h * 0.1125 - 1,
+            z * l * x * 0.44,
+            0.65,
+            h * 0.225 + 2,
+            0.65,
+            "steel",
+          );
       continue;
     }
     if (kind === "crane") {

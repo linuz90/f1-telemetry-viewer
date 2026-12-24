@@ -31,7 +31,8 @@ const SUN: Record<
   madring: [7.4, 20.6, 15],
   baku: [6.6, 18.9, 15],
   "marina-bay": [7.0, 19.1, 20],
-  austin: [7.6, 18.9, 14],
+  // The main canopy shades the outer apron at 16:18.
+  austin: [7.6, 18.9, 14, 60],
   "mexico-city": [6.5, 18.1, 14, 76],
   interlagos: [5.3, 18.4, 14],
   "las-vegas": [6.4, 16.5, 22],
@@ -92,6 +93,7 @@ const AZIMUTH: Record<string, number> = {
   zandvoort: 2.83,
   baku: 2.82,
   "mexico-city": 0.89,
+  austin: 1.76,
   interlagos: -1.39,
 };
 
