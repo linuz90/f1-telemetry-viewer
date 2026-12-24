@@ -77,6 +77,7 @@ export function sunElevation(
  * brightness of the sky across the onboard.
  */
 const AZIMUTH: Record<string, number> = {
+  melbourne: 2.91,
   suzuka: 1.77,
   shanghai: -1.49,
   spielberg: 2.91,

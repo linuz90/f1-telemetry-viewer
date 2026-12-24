@@ -25,13 +25,17 @@ export interface Circuit {
     kerbs?: keyof typeof kerbPaint;
     trees?: "conifer" | "broadleaf";
     road?: string;
+    edge?: string;
     crowd?: string;
+    palmLeaf?: string;
     fenceBoards?: boolean;
     darkBoards?: boolean;
     grassBanks?: boolean;
   };
   /** The last value paints a strip behind the kerb. */
   kerbs: [...Span, string?][];
+  /** Public road markings, inset from the edge. Omit dash length for a solid line. */
+  lanes?: [...Span, inset: number, dash?: number][];
   walls: Record<Side, [number, number, string, number?][]>;
   bankedRunoff?: Span[];
   runoff: [...Span, number, number, string][];
@@ -113,6 +117,7 @@ const kerbPaint = {
   orange: ["orange", "white"],
   red: ["kerb", "white"],
   gold: ["kerb", "gold"],
+  greenGold: ["#18794c", "#efc44b"],
   italy: ["green", "white", "kerb"],
 };
 const KERB_FROM = 0.05,
@@ -449,7 +454,7 @@ export function buildCircuit(
     shade,
   );
   for (const s of ["L", "R"] as const) {
-    strip(s, 0, len, -0.1, 0.12, 0.016, "edge");
+    strip(s, 0, len, -0.1, 0.12, 0.016, detail.style?.edge ?? "edge");
     const reach = grassReach(gates, nearRoad, s, 26, decks);
     // Keep the upper shoulder on the deck. The lower road has its own verge.
     for (const [a, b, shoulder] of decks) {
@@ -574,6 +579,13 @@ export function buildCircuit(
     if (u < 2) strip(s, a, b, u, Math.min(v, 2), 0.006, ink);
     if (v > 2) strip(s, a, b, Math.max(u, 2), v, 0.006, ink);
   }
+  for (const [side, from, to, inset, dash] of detail.lanes ?? []) {
+    const run = dash && dash > 0 ? dash : to - from;
+    for (let m = from; m < to; m += 3 * run) {
+      const end = Math.min(m + run, to);
+      strip(side, m, end, -inset, 0.13 - inset, 0.012, "edge");
+    }
+  }
   const inks = kerbPaint[detail.style?.kerbs ?? "red"];
   for (const [s, a, b, behind] of detail.kerbs) {
     if (behind) strip(s, a, b, KERB_TO, KERB_TO + 0.95, 0.014, behind);
@@ -585,7 +597,8 @@ export function buildCircuit(
       });
       continue;
     }
-    const n = Math.max(1, Math.round((b - a) / 1.5));
+    const pitch = inks === kerbPaint.greenGold ? 3 : 1.5;
+    const n = Math.max(1, Math.round((b - a) / pitch));
     for (let i = 0; i < n; i++)
       strip(
         s,
@@ -1052,7 +1065,8 @@ export function buildCircuit(
       }
       continue;
     }
-    const house = kind === "house";
+    const house = kind === "house" || kind === "brick";
+    const facade = kind === "brick" ? "#884638" : "plaster";
     if (kind === "terrace") {
       for (let z = 1 - l / 2; z < l / 2; z += 5)
         for (const x of [0, w]) put(x, h / 2 - 2, z, 0.3, h + 4, 0.3, "white");
@@ -1071,15 +1085,16 @@ export function buildCircuit(
       w,
       h + 6,
       l,
-      house ? "plaster" : paleBody ? "pearl" : "concrete",
+      house ? facade : paleBody ? "pearl" : "concrete",
     );
     if (kind === "hall") continue;
     if (kind === "garage") {
       put(w / 2 - 3, h + 0.6, 0, w + 7, 0.65, l + 1, "carbon");
       put(-0.3, h - 2, 0, 0.65, 4, l, "glass");
     }
+    const roof = kind === "brick" ? "#782c40" : "tile";
     if (kind === "tent" || house)
-      put(w / 2, h + 0.3, 0, w + 1, 0.6, l + 1, house ? "tile" : "pearl");
+      put(w / 2, h + 0.3, 0, w + 1, 0.6, l + 1, house ? roof : "pearl");
     if (kind === "tent") continue;
     if (kind === "stadium") {
       put(w / 2, h + 2, 0, w + 35, 1.5, l + 35, "pearl");
@@ -1108,7 +1123,7 @@ export function buildCircuit(
         0.27,
         h,
         house ? 1.4 : 0.24,
-        house ? "plaster" : "steel",
+        house ? facade : "steel",
       );
   }
   // A distant silhouette. Flat strips keep the rim
@@ -1207,7 +1222,7 @@ export function buildCircuit(
   ).map((hex) => new T.Color(hex));
   const palms = detail.palms ?? [];
   const woods = forest(renderer, light, wood, random, palms.length > 0);
-  const palmLeaf = new T.Color("#627636");
+  const palmLeaf = new T.Color(detail.style?.palmLeaf ?? "#627636");
   for (const [s, a, b, step, off, h] of palms)
     for (let m = a; m <= b; m += step) {
       const p = roadside(m, s, off);
