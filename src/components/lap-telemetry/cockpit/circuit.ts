@@ -544,7 +544,13 @@ export function buildCircuit(
     material,
     spans: [name, tag, ...seatSpans],
   } = lettering(
-    [layout.replace("-", " ").toUpperCase(), "LAP TELEMETRY"],
+    [
+      layout
+        .replace(/-reverse$/, "")
+        .replace("-", " ")
+        .toUpperCase(),
+      "LAP TELEMETRY",
+    ],
     detail.stands.flatMap((stand) => (stand[8] ? [stand[8]] : [])),
   );
   const spans = [name, tag];
@@ -679,11 +685,13 @@ export function buildCircuit(
         const alternating = style === "tyres" || style === "blocks";
         const stripe = style === "blocks" ? "red" : "indigo";
         const ink = alternating ? (j % 2 ? "ice" : stripe) : style;
-        if (base != null) panel(base, -2, "stone");
-        // From a lower road, what holds the wall up is its bank.
+        // From a lower road, what holds the wall up is its bank, or the
+        // retaining wall down to it.
         const deck = onDeck(a + (b - a) * t);
-        panel(deck ? -0.75 : -0.12, h, ink);
-        if (!deck && base == null) panel(-2, -0.12, footing);
+        const foot = deck ? -0.75 : -0.12;
+        panel(foot, h, ink);
+        if (base != null) panel(base, foot, "stone");
+        else if (!deck) panel(-2, foot, footing);
         panel(h - 0.05, h, rail ? "steel" : "concrete", -0.015);
         const ridge = style === "rail" ? railRidge : "stone";
         if (rail)
@@ -1708,7 +1716,7 @@ export function buildCircuit(
           [rim[2], rim[3], near, far],
           [rim[3], rim[0], near, near],
         ])
-          face(p, q, u, v, roof, tent ? KIND.glow : KIND.plain);
+          face(p, q, u, v, roof);
       }
       continue;
     }

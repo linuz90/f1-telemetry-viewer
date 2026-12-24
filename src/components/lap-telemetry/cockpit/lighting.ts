@@ -22,6 +22,34 @@ const NIGHT = {
   "yas-marina": ["#0b1424", "#15202e", "#252d37", "#1d252f"],
 };
 
+/**
+ * A clear afternoon's sky per circuit, some way up and at the horizon, fitted
+ * to the onboards: hazy grey at Zandvoort, deep blue at Monaco.
+ */
+const SKY: Record<string, [mid: string, horizon: string]> = {
+  spielberg: ["#99b6ca", "#ccd4d7"],
+  catalunya: ["#b5c6d5", "#d1d9d5"],
+  imola: ["#a4bbcf", "#bdcbce"],
+  montreal: ["#a8c1d1", "#c4c9cd"],
+  spa: ["#a2bfd0", "#c1ced2"],
+  hungaroring: ["#93adba", "#c5c3c3"],
+  austin: ["#73a5c8", "#9bbcc9"],
+  baku: ["#96a9b5", "#c9cdce"],
+  interlagos: ["#a4bbd1", "#b7c0cb"],
+  madring: ["#8fb9d5", "#b1c6d2"],
+  melbourne: ["#99b1c0", "#cccecc"],
+  "mexico-city": ["#caf3ff", "#f8feff"],
+  miami: ["#c1d6e1", "#b8cfe0"],
+  monaco: ["#84b8d3", "#a7d0df"],
+  monza: ["#accbdb", "#d4dcdd"],
+  "paul-ricard": ["#a6b4c6", "#d3d8dc"],
+  portimao: ["#93b9e3", "#bfd4ee"],
+  shanghai: ["#a4bed3", "#bbc5d1"],
+  silverstone: ["#8ab4ce", "#b4ccd5"],
+  suzuka: ["#94b8ce", "#b9c6cf"],
+  zandvoort: ["#9db8c2", "#98a8ab"],
+};
+
 export interface Lighting {
   /** Floodlights on. */
   lamps: number;
@@ -96,6 +124,10 @@ export function lightingFor(
   const tone = (c: T.Color, t: number) => mix(c, overcast, cloud * t);
   // The floodlit twilight at Sakhir stays blue down to the horizon.
   const cool = layout === "sakhir";
+  const [clear, haze] = SKY[layout.replace(/-reverse$/, "")] ?? [
+    "#a3c4dc",
+    "#d9e4ea",
+  ];
   const dark = (NIGHT[layout as keyof typeof NIGHT] ?? NIGHT.neutral).map(
     color,
   );
@@ -107,12 +139,12 @@ export function lightingFor(
     ),
     mid: mix(
       mix(dark[1], color(cool ? "#436993" : "#4b5884"), 1 - night),
-      tone(color("#a3c4dc"), 0.85),
+      tone(color(clear), 0.85),
       day,
     ),
     horizon: mix(
       mix(dark[2], color(cool ? "#607789" : "#a58a93"), 1 - night),
-      tone(mix(color("#d9e4ea"), color("#f2d3ae"), warm), 0.8),
+      tone(mix(color(haze), color("#f2d3ae"), warm), 0.8),
       day,
     ),
     glow: mix(color("#000000"), color(cool ? "#638cc1" : "#ff9a5c"), dusk)
