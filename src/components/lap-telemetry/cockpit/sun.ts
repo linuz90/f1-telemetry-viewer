@@ -19,7 +19,8 @@ const SUN: Record<
   // The disc is about 15° above the back straight at 16:19.
   miami: [6.6, 20.0, 16, 20],
   imola: [6.0, 20.3, 15],
-  monaco: [5.9, 21.1, 15],
+  // Estimated from the sunlit pit straight and the shade at Casino and Rascasse.
+  monaco: [5.9, 21.1, 15, 60],
   montreal: [5.1, 20.9, 14],
   catalunya: [6.7, 21.5, 15],
   spielberg: [5.0, 21.0, 15],
@@ -88,6 +89,7 @@ const AZIMUTH: Record<string, number> = {
   catalunya: -2.23,
   miami: -3.06,
   imola: 3.14,
+  monaco: 2.88,
   hungaroring: 2.33,
   montreal: 1.97,
   spa: 1.43,
