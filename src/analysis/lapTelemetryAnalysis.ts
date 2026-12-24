@@ -307,6 +307,8 @@ export interface LapContext {
   weather?: string;
   /** The game's clock when the lap began, minutes since midnight. */
   timeOfDay?: number;
+  /** The recorded clock by lap distance, in order, from where the lap began. */
+  clockMarks?: { distance: number; timeOfDay: number }[];
   /** Battery store size from the paired session JSON, joules. */
   ersMaxCapacityJ?: number;
 }

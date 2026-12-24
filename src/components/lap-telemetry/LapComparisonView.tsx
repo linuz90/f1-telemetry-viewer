@@ -705,6 +705,7 @@ export function LapComparisonView({
       open={cockpit}
       layout={layout}
       timeOfDay={laps[0].context.timeOfDay}
+      clockMarks={laps[0].context.clockMarks}
       weather={laps[0].context.weather}
       compound={laps[0].context.compound}
       onReady={setReady}

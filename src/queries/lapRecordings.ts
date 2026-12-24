@@ -19,6 +19,7 @@ import type {
   LapTrace,
   RecordedLap,
 } from "../utils/lapRecording/types";
+import { fetchApiConditions } from "./apiConditions";
 import type { Mode } from "./telemetry";
 
 /**
@@ -56,7 +57,10 @@ async function fetchApiJson<T>(path: string): Promise<T | undefined> {
 type ApiSession = Omit<LapRecordingManifest, "drivers">;
 type ApiDriver = Omit<LapRecordingManifest["drivers"][number], "laps">;
 
-/** Three requests, however many drivers: the session, its drivers, all their laps. */
+/**
+ * The session, its drivers and all their laps, however many drivers, then
+ * whatever conditions the session left out.
+ */
 async function fetchApiManifest(
   slug: string,
 ): Promise<LapRecordingManifest | undefined> {
@@ -71,7 +75,11 @@ async function fetchApiManifest(
   // failing and retrying.
   if (!session || !drivers || !laps) return undefined;
   return {
-    ...session,
+    ...(await fetchApiConditions(
+      session,
+      `${API_BASE}/sessions/${id}/environment`,
+      `${import.meta.env.BASE_URL}api/sessions`,
+    )),
     drivers: drivers.map((driver) => ({
       ...driver,
       laps: laps[driver.index] ?? [],

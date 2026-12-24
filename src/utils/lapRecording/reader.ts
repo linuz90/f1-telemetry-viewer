@@ -178,6 +178,31 @@ export function buildRecordingPairing(
   };
 }
 
+/**
+ * Fills the weather and clock a lap API left out, from its environment samples
+ * and the paired session. What the manifest already has is kept.
+ */
+export function withRecordingConditions<
+  T extends Pick<
+    LapRecordingManifest,
+    "weather" | "timeOfDay" | "weatherLog" | "clockLog"
+  >,
+>(
+  manifest: T,
+  environment?: RecordedEnvironment,
+  session?: PairableSession,
+): T {
+  const paired = session && buildRecordingPairing("", session);
+  const logs = environment && environmentLogs(environment);
+  return {
+    ...manifest,
+    weather: manifest.weather ?? paired?.weather,
+    timeOfDay: manifest.timeOfDay ?? paired?.timeOfDay,
+    weatherLog: manifest.weatherLog ?? logs?.weatherLog,
+    clockLog: manifest.clockLog ?? logs?.clockLog,
+  };
+}
+
 interface DistanceCoverage {
   sampleCount: number;
   startDistanceM: number | null;
@@ -442,7 +467,7 @@ export async function openLapArchive(
  * the manifest, completeness rules, pairing, or anything else a manifest is
  * computed from changes.
  */
-export const LAP_MANIFEST_CACHE_VERSION = 6;
+export const LAP_MANIFEST_CACHE_VERSION = 7;
 
 /**
  * Open a `.pngt` and build its manifest: session metadata, drivers, and every
@@ -574,7 +599,7 @@ export async function openLapRecording(
     playerIndex: pairing?.playerIndex,
     sectorStartsM: pairing?.sectorStartsM,
     weather: pairing?.weather,
-    weatherLog: readWeatherLog(file),
+    ...readEnvironmentLogs(file),
     timeOfDay: pairing?.timeOfDay,
     ersMaxCapacityJ: pairing?.ersMaxCapacityJ,
     position:
@@ -601,21 +626,66 @@ const WEATHER_NAMES = [
   "Thunderstorm",
 ];
 
-/** The recorded weather, one entry per change, or undefined without any. */
-function readWeatherLog(file: PngtFile): LapRecordingManifest["weatherLog"] {
+/**
+ * Environment samples by key, as recorded: a `.pngt`'s own arrays, or the lap
+ * API's JSON with null for a missing sample. Empty without any.
+ */
+export interface RecordedEnvironment {
+  frame_id?: ArrayLike<number | null>;
+  weather?: ArrayLike<number | null>;
+  time_of_day?: ArrayLike<number | null>;
+}
+
+/** One entry per change of a sensor's value, or undefined without any. */
+function valueChanges<T>(
+  samples: ArrayLike<number | null> | undefined,
+  frames: ArrayLike<number | null> | undefined,
+  read: (sample: number) => T | undefined,
+): [frame: number, value: T][] | undefined {
+  if (!samples || !frames) return undefined;
+  const log: [number, T][] = [];
+  Array.from(samples).forEach((sample, i) => {
+    const value = sample === null ? undefined : read(sample);
+    const frame = frames[i];
+    if (value !== undefined && frame !== null && value !== log.at(-1)?.[1])
+      log.push([frame, value]);
+  });
+  return log.length ? log : undefined;
+}
+
+/** The weather and the game's clock through the session, as far as recorded. */
+function environmentLogs({
+  frame_id: frames,
+  weather,
+  time_of_day: clock,
+}: RecordedEnvironment): Pick<LapRecordingManifest, "weatherLog" | "clockLog"> {
+  const times = valueChanges(clock, frames, (minutes) =>
+    Number.isFinite(minutes) ? minutes : undefined,
+  );
+  return {
+    weatherLog: valueChanges(
+      weather,
+      frames,
+      (code) => WEATHER_NAMES[code],
+    )?.map(([frame, name]) => ({ frame, weather: name })),
+    // Offline events that never set the clock record zero throughout.
+    clockLog: times?.some(([, minutes]) => minutes > 0)
+      ? times.map(([frame, timeOfDay]) => ({ frame, timeOfDay }))
+      : undefined,
+  };
+}
+
+function readEnvironmentLogs(file: PngtFile) {
   try {
-    const codes = file.environmentTelemetry.getSensor("weather");
-    const frames = file.environmentTelemetry.getSensor("frame_id");
-    if (!codes || !frames) return undefined;
-    const log: NonNullable<LapRecordingManifest["weatherLog"]> = [];
-    codes.forEach((code, i) => {
-      const weather = WEATHER_NAMES[code];
-      if (weather && weather !== log.at(-1)?.weather)
-        log.push({ frame: frames[i], weather });
+    const read = (key: string) =>
+      file.environmentTelemetry.getSensor(key) ?? undefined;
+    return environmentLogs({
+      frame_id: read("frame_id"),
+      weather: read("weather"),
+      time_of_day: read("time_of_day"),
     });
-    return log.length ? log : undefined;
   } catch {
-    // Damaged weather leaves the laps readable, under the save's own.
+    // Damaged environment data leaves the laps readable, under the save's own.
     return undefined;
   }
 }

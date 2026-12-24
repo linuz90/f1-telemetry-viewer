@@ -72,7 +72,11 @@ export async function buildPngt(options: {
   /** The session JSON text and where the archive keeps it, deflated unless `stored`. */
   sessionData?: { path: string; text: string; stored?: boolean };
   /** The game's weather codes by frame. Makes the file a version 3 one. */
-  weather?: { frame_id: number[]; weather: number[] };
+  weather?: {
+    frame_id: number[];
+    weather: number[];
+    time_of_day?: number[];
+  };
   drivers: FixtureDriver[];
 }): Promise<Uint8Array> {
   const zip = new JSZip();
@@ -139,6 +143,14 @@ export async function buildPngt(options: {
         environment_channels: { frame_id: plain },
         environment_sensors: {
           weather: { label: "Weather", unit: "", type: "discrete", ...plain },
+          ...(options.weather.time_of_day && {
+            time_of_day: {
+              label: "Time of Day",
+              unit: "min",
+              type: "continuous",
+              ...plain,
+            },
+          }),
         },
       }),
     }),

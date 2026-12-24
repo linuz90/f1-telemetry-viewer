@@ -202,7 +202,12 @@ function prepareCandidate(
       lapTimeMs: candidate.lapTimeMs,
       sectorEndsMs: recorded?.sectorEndsMs,
       compound: candidate.compound,
-      ...lapConditions(manifest, candidate.ref, trace.frame_id),
+      ...lapConditions(
+        manifest,
+        candidate.ref,
+        trace.frame_id,
+        trace.lap_distance,
+      ),
       ersMaxCapacityJ: manifest.ersMaxCapacityJ,
     },
     manifest.trackLengthM,

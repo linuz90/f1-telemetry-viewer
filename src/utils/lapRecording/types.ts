@@ -122,9 +122,11 @@ export interface LapRecordingManifest {
   /**
    * Each change of weather through the session, by the game's frame, as the
    * laps' `frame_id` counts it. Pits n' Giggles records it since late December
-   * 2026; its own server doesn't send it.
+   * 2026. Its server sends the samples from its environment route instead.
    */
   weatherLog?: { frame: number; weather: string }[];
+  /** Each change of the game's clock, in minutes since midnight, by frame. */
+  clockLog?: { frame: number; timeOfDay: number }[];
   /** The game's local time of day at the save, minutes since midnight. */
   timeOfDay?: number;
   ersMaxCapacityJ?: number;

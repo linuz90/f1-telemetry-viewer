@@ -75,6 +75,8 @@ interface Props {
   /** The game's clock (minutes) and weather for lap A, which light the scene. */
   timeOfDay?: number;
   weather?: string;
+  /** The recorded clock through lap A, which the readout follows. */
+  clockMarks?: { distance: number; timeOfDay: number }[];
   /** Colours the sidewalls of its tyres. */
   compound?: string;
   series: LapSeriesSet;
@@ -452,6 +454,7 @@ function Cockpit({
   layout,
   timeOfDay,
   weather,
+  clockMarks,
   compound,
   track,
   createRenderer,
@@ -574,6 +577,10 @@ function Cockpit({
     compound,
   ]);
   const session = sessionTime(layout, timeOfDay);
+  // The scene stays lit for the lap's start; only the readout moves.
+  const now =
+    clockMarks?.filter(({ distance }) => distance <= d).at(-1)?.timeOfDay ??
+    session.minutes;
   return (
     <div
       className={cn(
@@ -630,12 +637,14 @@ function Cockpit({
             <Tooltip
               text={`${
                 session.recorded
-                  ? "Lit for the time this lap began, counted back from when the session was saved."
+                  ? clockMarks
+                    ? "The time as recorded. The scene is lit for when this lap began."
+                    : "Lit for the time this lap began, counted back from when the session was saved."
                   : "No time of day recorded: lit for the race's usual start."
               }${weather ? "" : " Its weather wasn't recorded, so the sky is drawn clear."}`}
             >
               <div className="rounded bg-zinc-950/70 px-2 py-1 text-2xs tabular-nums">
-                {clock(session.minutes)}
+                {clock(now)}
                 {session.recorded ? "" : " race time"}
                 {" · "}
                 {weather ?? "weather not recorded"}

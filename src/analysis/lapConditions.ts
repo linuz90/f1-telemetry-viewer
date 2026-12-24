@@ -1,3 +1,4 @@
+import type { LapContext } from "./lapTelemetryAnalysis";
 import type {
   LapRecordingManifest,
   LapTrace,
@@ -7,19 +8,25 @@ import { isWetCompound } from "./trackStrategyCompounds";
 
 const isRain = (weather: string) => /rain|storm/i.test(weather);
 
+/** The last entry at or before a frame, or the first for an earlier frame. */
+function inForce<T extends { frame: number }>(log: T[], frame: number): T {
+  return log.filter((entry) => entry.frame <= frame).at(-1) ?? log[0];
+}
+
 /**
  * The game's clock when a lap began, and its weather, as far as the recording
- * tells. A save holds one clock and one weather, both from the moment it was
- * written, so a race's first lap can be an hour and a shower away from them.
+ * tells. Without a record through the session, a save holds one clock and one
+ * weather, both from the moment it was written, so a race's first lap can be an hour and a shower away from them.
  */
 export function lapConditions(
   manifest: Pick<
     LapRecordingManifest,
-    "type" | "drivers" | "timeOfDay" | "weather" | "weatherLog"
+    "type" | "drivers" | "timeOfDay" | "weather" | "weatherLog" | "clockLog"
   >,
   ref: { driverIndex: number; lapNumber: number },
   frames?: LapTrace["frame_id"],
-): { timeOfDay?: number; weather?: string } {
+  distances?: LapTrace["lap_distance"],
+): Pick<LapContext, "timeOfDay" | "clockMarks" | "weather"> {
   const laps =
     manifest.drivers.find((driver) => driver.index === ref.driverIndex)?.laps ??
     [];
@@ -58,18 +65,35 @@ export function lapConditions(
   const saved = manifest.timeOfDay;
   return {
     timeOfDay:
-      saved === undefined
+      recordedTime() ??
+      (saved === undefined
         ? undefined
-        : (((saved - sinceMs / 60_000) % 1440) + 1440) % 1440,
+        : (((saved - sinceMs / 60_000) % 1440) + 1440) % 1440),
     weather: lapWeather(),
+    ...(manifest.clockLog &&
+      frames &&
+      distances && { clockMarks: marks(manifest.clockLog) }),
   };
+
+  /** Where in the lap each recorded minute began. */
+  function marks(log: NonNullable<typeof manifest.clockLog>) {
+    return log.flatMap(({ frame, timeOfDay }) => {
+      const i = frames!.findIndex((f) => f >= frame);
+      return i < 0 ? [] : [{ distance: distances![i], timeOfDay }];
+    });
+  }
+
+  function recordedTime() {
+    const start = frames?.find(Number.isFinite);
+    if (!manifest.clockLog || start === undefined) return undefined;
+    return inForce(manifest.clockLog, start).timeOfDay;
+  }
 
   function lapWeather() {
     const log = manifest.weatherLog;
     const middle = frames?.[frames.length >> 1];
     if (log?.length && middle !== undefined && Number.isFinite(middle))
-      return (log.filter(({ frame }) => frame <= middle).at(-1) ?? log[0])
-        .weather;
+      return inForce(log, middle).weather;
     // Only the save's weather is known. Tyres for the other kind of road say
     // it had changed since, and then this lap's is not recorded.
     const { weather } = manifest;
