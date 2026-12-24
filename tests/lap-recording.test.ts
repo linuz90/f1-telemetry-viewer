@@ -767,10 +767,36 @@ test("each lap has the weather recorded while it was driven, and the clock when 
   assert.deepEqual(await at(3), { timeOfDay: 900.5, weather: "Light Rain" });
 });
 
+test("a retired car's laps are timed from the start it shared, not from the end of the race", () => {
+  const driver = (index: number, count: number) => ({
+    index,
+    name: `D${index}`,
+    laps: Array.from(
+      { length: count },
+      (_, i) =>
+        ({
+          lapNumber: i + 1,
+          lapTime: 90_000,
+        }) as LapRecordingManifest["drivers"][number]["laps"][number],
+    ),
+  });
+  const at = (type: string, driverIndex: number, lapNumber: number) =>
+    lapConditions(
+      { type, timeOfDay: 960, drivers: [driver(0, 2), driver(1, 40)] },
+      { driverIndex, lapNumber },
+    ).timeOfDay;
+  assert.equal(at("Race", 0, 1), 900);
+  assert.equal(at("Race", 1, 1), 900);
+  assert.equal(at("Race", 0, 2), 901.5);
+  // In qualifying each car sets off on its own.
+  assert.equal(at("Short Qualifying", 0, 1), 957);
+});
+
 test("tyres for the other kind of road leave a lap's weather unknown", () => {
   const conditions = (weather: string | undefined, tyreCompound: string) =>
     lapConditions(
       {
+        type: "Race",
         weather,
         drivers: [
           {
