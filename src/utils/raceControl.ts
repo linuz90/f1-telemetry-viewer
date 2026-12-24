@@ -102,6 +102,17 @@ export function eventMatchesRaceControlFocus(
   );
 }
 
+/** A lapped driver's story and the race-control list can name different laps. */
+export function leaderLapNote(event: RaceControlEvent): string | null {
+  const leader = event["lap-number"];
+  const laps = event["car-laps"];
+  return leader &&
+    Array.isArray(laps) &&
+    laps.some((lap) => lap != null && lap !== leader)
+    ? `Leader on lap ${leader}`
+    : null;
+}
+
 export function formatRaceControlLap(event: RaceControlEvent): string {
   return typeof event["lap-number"] === "number"
     ? `Lap ${event["lap-number"]}`

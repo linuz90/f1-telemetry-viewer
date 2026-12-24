@@ -9,11 +9,13 @@ export const iconButton =
 /** Play/pause, restart and speed for the lap cursor. */
 export function PlaybackControls({
   playback,
+  playLabel = "Play lap",
 }: {
   playback: Pick<
     LapPlayback,
     "playing" | "speed" | "toggle" | "restart" | "cycleSpeed"
   >;
+  playLabel?: string;
 }) {
   const { playing, speed, toggle, restart, cycleSpeed } = playback;
   return (
@@ -21,8 +23,8 @@ export function PlaybackControls({
       <button
         type="button"
         onClick={toggle}
-        aria-label={playing ? "Pause" : "Play lap"}
-        title={playing ? "Pause" : "Play lap"}
+        aria-label={playing ? "Pause" : playLabel}
+        title={playing ? "Pause" : playLabel}
         className={cn(iconButton, "bg-tone-800/70 text-tone-100")}
       >
         {playing ? (

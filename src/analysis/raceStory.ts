@@ -10,6 +10,7 @@ import {
 import { ordinal } from "../utils/stats/core";
 import { findStintResult } from "../utils/stats/drivers";
 import { getCompletedStints, getDriverStints } from "../utils/stats/tyres";
+import { raceIncident } from "./raceIncidents";
 
 /**
  * The race told as position changes: a lap-by-lap trace, the places breakdown
@@ -26,6 +27,8 @@ export type RaceMomentKind = "start" | "final-lap" | "pit-cycle" | "lap";
 
 export interface RaceContact {
   lap: number;
+  /** Only a message with an unambiguous id and driver lap can be linked. */
+  replayEvent?: RaceControlEvent;
   /** "Turn 1", "Sector 2", or null without location data. */
   location: string | null;
   others: string[];
@@ -156,28 +159,41 @@ export function contactLocation(event: RaceControlEvent): string | null {
   return formatRaceControlLocation(event);
 }
 
-function contactsOnLap(
-  events: RaceControlEvent[],
+function raceContacts(
+  session: TelemetrySession,
   driver: DriverData,
-  lap: number,
-  drivers: DriverData[],
 ): RaceContact[] {
+  const events = getRaceControlEvents(session);
+  const drivers = session["classification-data"] ?? [];
   const nameByIndex = new Map(drivers.map((d) => [d.index, d["driver-name"]]));
-  return events
-    .filter(
-      (event) =>
-        event["message-type"] === "COLLISION" &&
-        event["lap-number"] === lap &&
-        event["involved-drivers"]?.includes(driver.index),
+  const contacts: RaceContact[] = [];
+  for (const event of events) {
+    if (
+      event["message-type"] !== "COLLISION" ||
+      !event["involved-drivers"]?.includes(driver.index)
     )
-    .map((event) => ({
+      continue;
+    // The message gives the leader's lap. Keep it as a fallback for older
+    // stories, but never link a replay on that evidence alone.
+    const ownLap = raceIncident(session, event)?.laps.find(
+      (entry) => entry.driverIndex === driver.index,
+    )?.lapNumber;
+    const lap = ownLap ?? event["lap-number"];
+    if (lap == null) continue;
+    const uniqueId =
+      Number.isSafeInteger(event.id) &&
+      !events.some((other) => other !== event && other.id === event.id);
+    contacts.push({
       lap,
+      replayEvent: ownLap && uniqueId ? event : undefined,
       location: contactLocation(event),
       others: event["involved-drivers"]
         .filter((index) => index !== driver.index)
         .map((index) => nameByIndex.get(index))
         .filter((name): name is string => Boolean(name)),
-    }));
+    });
+  }
+  return contacts;
 }
 
 /**
@@ -269,7 +285,9 @@ export function buildRaceStory(
   trace[0] = grid;
   const classified =
     (outcome !== "unfinished" && classifiedPosition) || trace[lastLap];
-  const events = getRaceControlEvents(session);
+  const allContacts = raceContacts(session, driver);
+  const contactsOnLap = (lap: number) =>
+    allContacts.filter((c) => c.lap === lap);
   const traces = new Map(
     drivers.map((d) => [d.index, buildPositionTrace(session, d)]),
   );
@@ -282,7 +300,7 @@ export function buildRaceStory(
     from: grid,
     to: trace[1],
     places: grid - trace[1],
-    contacts: contactsOnLap(events, driver, 1, drivers),
+    contacts: contactsOnLap(1),
   });
 
   pitInLaps(driver).forEach((inLap, stopIndex) => {
@@ -318,7 +336,7 @@ export function buildRaceStory(
       from: trace[lastLap - 1],
       to: trace[lastLap],
       places: trace[lastLap - 1] - trace[lastLap],
-      contacts: contactsOnLap(events, driver, lastLap, drivers),
+      contacts: contactsOnLap(lastLap),
     });
   }
 
@@ -357,7 +375,7 @@ export function buildRaceStory(
     if (Math.abs(from - to) >= MOMENT_MIN_PLACES && held) {
       const contacts: RaceContact[] = [];
       for (let l = lap; l <= end; l++) {
-        contacts.push(...contactsOnLap(events, driver, l, drivers));
+        contacts.push(...contactsOnLap(l));
       }
       moments.push({
         kind: "lap",

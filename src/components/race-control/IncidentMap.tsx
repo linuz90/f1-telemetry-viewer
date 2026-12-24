@@ -3,20 +3,19 @@ import { cn } from "../../utils/cn";
 import { useElementWidth } from "../charts/useElementWidth";
 import {
   carPath,
-  carSize,
   MapText,
   path,
   Road,
   StartLine,
 } from "../lap-telemetry/RoadMapLayers";
 
-/** How much road the view spans across, at most: the battle and its run-in. */
+/** Maximum width for an overview without measured separation. */
 const VIEW_WIDTH_M = 220;
 /** A narrow map shows less road rather than shrinking the cars past this. */
 const MIN_PX_PER_M = 2.4;
 const MIN_VIEW_WIDTH_M = 120;
 const VIEW_ASPECT = 16 / 10;
-/** A car stays this big on screen however far the view is out. */
+/** Keep illustrative markers readable in the overview. */
 const CAR_MIN_LENGTH_PX = 14;
 const CAR_MIN_WIDTH_PX = 7;
 
@@ -33,7 +32,6 @@ export interface MapCar {
   angle: number;
   /** Where it drove over the last seconds, oldest first. */
   trail: { x: number[]; y: number[] };
-  labelBelow?: boolean;
 }
 
 const LABEL_SIZE_PX = 10.5;
@@ -42,12 +40,8 @@ const LABEL_OFFSET_PX = 16;
 /** Rough width of one character at the label size, for overlap. */
 const LABEL_CHAR_PX = 6;
 
-/**
- * Car names that stay readable in a pack: the involved cars' always (the
- * second one's below its car, since the two are usually side by side), any
- * other's only where it clears the names already placed.
- */
-function placeLabels(cars: readonly MapCar[], pxPerM: number) {
+/** Put the two names outside the pair so neither label covers the other car. */
+function placeLabels(cars: readonly MapCar[], pxPerM: number, length: number) {
   const placed: {
     key: string;
     text: string;
@@ -60,15 +54,32 @@ function placeLabels(cars: readonly MapCar[], pxPerM: number) {
   const byPriority = [...cars].sort(
     (a, b) => Number(b.involved) - Number(a.involved),
   );
+  const [first, second] = byPriority;
+  const lower = second?.involved && first.y > second.y ? first : second;
   for (const car of byPriority) {
-    const y = car.y + ((car.labelBelow ? 1 : -1) * LABEL_OFFSET_PX) / pxPerM;
+    const y =
+      car.y +
+      ((car.involved && car === lower ? 1 : -1) *
+        Math.max(LABEL_OFFSET_PX, length / 2 + 9)) /
+        pxPerM;
     const halfWidthPx = (car.label.length * LABEL_CHAR_PX) / 2 + 3;
     const clashes = placed.some(
       (other) =>
         Math.abs(other.x - car.x) * pxPerM < other.halfWidthPx + halfWidthPx &&
         Math.abs(other.y - y) * pxPerM < LABEL_SIZE_PX + 2,
     );
-    if (clashes && !car.involved) continue;
+    // A nearby driver's name must leave the cars themselves visible too.
+    if (
+      !car.involved &&
+      (clashes ||
+        cars.some(
+          (other) =>
+            other !== car &&
+            Math.abs(other.x - car.x) * pxPerM < halfWidthPx + length / 2 &&
+            Math.abs(other.y - y) * pxPerM < (LABEL_SIZE_PX + length) / 2,
+        ))
+    )
+      continue;
     placed.push({
       key: car.key,
       text: car.label,
@@ -91,27 +102,39 @@ export function IncidentMap({
   geometry,
   cars,
   spot,
-  recording,
+  size,
+  toScale,
   className,
 }: {
   geometry: TrackMapGeometry;
   cars: readonly MapCar[];
   /** The spot of the message, map-frame metres. */
   spot: { x: number; y: number };
-  /** Formula and year, for the cars' size. */
-  recording: { formula?: string; gameYear?: number };
+  size: { lengthM: number; widthM: number };
+  toScale: boolean;
   className?: string;
 }) {
   const [ref, widthPx] = useElementWidth<SVGSVGElement>(0, 0);
-  const viewWidthM =
+  const overviewM =
     widthPx > 0
       ? Math.min(
           VIEW_WIDTH_M,
           Math.max(MIN_VIEW_WIDTH_M, widthPx / MIN_PX_PER_M),
         )
       : VIEW_WIDTH_M;
-  const pxPerM = widthPx > 0 ? widthPx / viewWidthM : 3;
   const followed = cars.filter((car) => car.involved);
+  // A fixed close view while fighting, widening only as the pair spread
+  // out. Keep both in the central two thirds, including on vertical roads.
+  const [a, b] = followed;
+  const viewWidthM =
+    toScale && a && b
+      ? Math.max(
+          Math.min(90, Math.max(45, widthPx / 6)),
+          1.5 * Math.abs(a.x - b.x),
+          1.5 * VIEW_ASPECT * Math.abs(a.y - b.y),
+        )
+      : overviewM;
+  const pxPerM = widthPx > 0 ? widthPx / viewWidthM : 3;
   const [cx, cy] =
     followed.length > 0
       ? [
@@ -120,9 +143,11 @@ export function IncidentMap({
         ]
       : [spot.x, spot.y];
   const heightM = viewWidthM / VIEW_ASPECT;
-  const size = carSize(recording);
-  const length = Math.max(CAR_MIN_LENGTH_PX, size.lengthM * pxPerM);
-  const width = Math.max(CAR_MIN_WIDTH_PX, size.widthM * pxPerM);
+  const length = Math.max(
+    toScale ? 0 : CAR_MIN_LENGTH_PX,
+    size.lengthM * pxPerM,
+  );
+  const width = Math.max(toScale ? 0 : CAR_MIN_WIDTH_PX, size.widthM * pxPerM);
   // Involved cars last, so they draw over the others.
   const ordered = [...cars].sort(
     (a, b) => Number(a.involved) - Number(b.involved),
@@ -169,12 +194,12 @@ export function IncidentMap({
           transform={`translate(${car.x.toFixed(2)} ${car.y.toFixed(2)}) rotate(${((car.angle * 180) / Math.PI).toFixed(1)}) scale(${(1 / pxPerM).toFixed(5)})`}
           fill={car.color}
           stroke="var(--color-tone-950)"
-          strokeWidth={1.5}
+          strokeWidth={toScale ? Math.min(1, width / 5) : 1.5}
           strokeLinejoin="round"
           vectorEffect="non-scaling-stroke"
         />
       ))}
-      {placeLabels(cars, pxPerM).map((label) => (
+      {placeLabels(cars, pxPerM, length).map((label) => (
         <MapText
           key={`${label.key}-label`}
           x={label.x}

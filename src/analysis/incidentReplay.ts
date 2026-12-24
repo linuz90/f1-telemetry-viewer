@@ -232,6 +232,10 @@ export interface CarTimeline {
    * race time, where a gap can also be a car that stood still.
    */
   maxGapS?: number;
+  /** Raw frame IDs, aligned with t after flashbacks have been cut out. */
+  frames?: Float64Array;
+  /** A held position can keep a marker visible, but cannot measure clearance. */
+  recordedPose?: Uint8Array;
 }
 
 export interface TimedLap {
@@ -279,7 +283,9 @@ export function buildCarTimeline(
     x: take((lap) => lap.position?.x),
     z: take((lap) => lap.position?.z),
     yaw: take((lap) => lap.yaw),
-    speed: take((lap) => lap.speed)!,
+    speed: Float64Array.from(sources, ({ lap: { lap }, index }) =>
+      lap.missingSpeed?.[index] ? NaN : lap.speed[index],
+    ),
     throttle: take((lap) => lap.throttle)!,
     brake: take((lap) => lap.brake)!,
     steering: take((lap) => lap.steering)!,
@@ -425,18 +431,29 @@ export function buildFrameTimelines(
       samples.length * RECORDED_MIN_SHARE;
     const hasPosition =
       recorded("motion.position.x") && recorded("motion.position.z");
+    const hasYaw = recorded("motion.yaw");
+    const frames = raw("frame_id");
     return {
       trackLengthM,
+      frames,
+      recordedPose:
+        hasPosition && hasYaw
+          ? Uint8Array.from(samples, ({ trace, index }) =>
+              Number(
+                Number.isFinite(trace["motion.position.x"]?.[index]) &&
+                  Number.isFinite(trace["motion.position.z"]?.[index]) &&
+                  Number.isFinite(trace["motion.yaw"]?.[index]),
+              ),
+            )
+          : undefined,
       maxGapS: MAX_FRAME_GAP_S,
-      t: raw("frame_id").map(
-        (frame) => ((played(frame) - eventAt) * frameMs) / 1000,
-      ),
+      t: frames.map((frame) => ((played(frame) - eventAt) * frameMs) / 1000),
       lap: Int16Array.from(samples, ({ lapNumber }) => lapNumber),
       d: raw("lap_distance"),
       x: hasPosition ? channel("motion.position.x") : undefined,
       z: hasPosition ? channel("motion.position.z") : undefined,
-      yaw: recorded("motion.yaw") ? channel("motion.yaw") : undefined,
-      speed: channel("speed"),
+      yaw: hasYaw ? channel("motion.yaw") : undefined,
+      speed: raw("speed"),
       throttle: channel("throttle"),
       brake: channel("brake"),
       steering: channel("steering"),
@@ -451,6 +468,7 @@ export interface CarState {
   x?: number;
   z?: number;
   yaw?: number;
+  hasRecordedPose: boolean;
   speed: number;
   throttle: number;
   brake: number;
@@ -506,7 +524,16 @@ export function carStateAt(
     x: timeline.x && mix(timeline.x),
     z: timeline.z && mix(timeline.z),
     yaw,
-    speed: mix(timeline.speed),
+    hasRecordedPose:
+      !!timeline.recordedPose &&
+      (w === 1 || !!timeline.recordedPose[i]) &&
+      (w === 0 || !!timeline.recordedPose[j]),
+    speed:
+      w === 0
+        ? timeline.speed[i]
+        : w === 1
+          ? timeline.speed[j]
+          : mix(timeline.speed),
     throttle: mix(timeline.throttle),
     brake: mix(timeline.brake),
     steering: mix(timeline.steering),
@@ -623,3 +650,86 @@ export function coversSpan(
 
 /** The span before an overtake's message that `passOnTrack()` searches. */
 export const PASS_SEARCH_S = MOMENT_SLACK_S;
+
+/** Keep the two original drivers in view even when a third car hits one of them. */
+export function relatedContactTimes(
+  events: readonly RaceControlEvent[],
+  selected: RaceControlEvent,
+  involved: readonly { driverIndex: number; timeline: CarTimeline | null }[],
+  fromS: number,
+  toS: number,
+): number[] {
+  const times = new Set<number>();
+  for (const event of events) {
+    const frame = event["frame-id"];
+    if (
+      event === selected ||
+      event.id === selected.id ||
+      event["message-type"] !== "COLLISION" ||
+      frame == null
+    )
+      continue;
+    for (const { driverIndex, timeline } of involved) {
+      if (
+        !timeline?.frames ||
+        !event["involved-drivers"]?.includes(driverIndex)
+      )
+        continue;
+      const i = lowerBound(timeline.frames, frame);
+      // A frame discarded by a flashback must not reappear at its boundary.
+      if (timeline.frames[i] !== frame) continue;
+      const at = timeline.t[i];
+      if (at >= fromS && at <= toS) times.add(at);
+    }
+  }
+  return [...times].sort((a, b) => a - b);
+}
+
+/** Split the line at missing laps, lost packets and absent speed readings. */
+export function replaySpeedRuns(
+  car: CarTimeline | null,
+  fromS: number,
+  toS: number,
+) {
+  const runs: { t: number; speed: number }[][] = [];
+  if (!car) return runs;
+  let drawing = false;
+  for (
+    let i = lowerBound(car.t, fromS);
+    i < car.t.length && car.t[i] <= toS;
+    i++
+  ) {
+    const speed = car.speed[i];
+    if (!Number.isFinite(speed)) {
+      drawing = false;
+      continue;
+    }
+    if (!drawing || gapBefore(car, i)) runs.push([]);
+    runs[runs.length - 1].push({ t: car.t[i], speed });
+    drawing = true;
+  }
+  return runs;
+}
+
+/** A session list has the roster. A manifest can also rule out missing laps. */
+export function canReplayFrom(
+  session: TelemetrySession,
+  event: RaceControlEvent,
+  drivers: readonly {
+    index: number;
+    laps?: readonly { lapNumber: number }[];
+  }[],
+) {
+  const incident = raceIncident(session, event);
+  return (
+    !!incident &&
+    (incident.momentS !== undefined || incident.frame !== undefined) &&
+    incident.laps.some(({ driverIndex, lapNumber }) => {
+      const driver = drivers.find((d) => d.index === driverIndex);
+      return (
+        !!driver &&
+        (!driver.laps || driver.laps.some((lap) => lap.lapNumber === lapNumber))
+      );
+    })
+  );
+}

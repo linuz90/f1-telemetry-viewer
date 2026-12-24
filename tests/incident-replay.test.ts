@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { estimatedClearance } from "../src/analysis/replayGeometry";
 import {
+  canReplayFrom,
+  type RawLap,
+  replaySpeedRuns,
+  relatedContactTimes,
   buildCarTimeline,
   buildFrameTimelines,
   carStateAt,
@@ -368,7 +373,7 @@ const metres = (from: number, count: number) =>
   Array.from({ length: count }, (_, i) => from + i);
 
 function frameTimelines(
-  cars: ReturnType<typeof frameLap>[][],
+  cars: RawLap[][],
   eventFrame: number,
   flashbackFrames: number[] = [],
 ) {
@@ -772,4 +777,162 @@ test("frames missing around an incident leave nothing to replay", () => {
   const laps = [frameLap(2, 1, metres(0, 3)), frameLap(3, 3997, metres(0, 3))];
   assert.equal(recordedAround(laps, 2000), false);
   assert.equal(recordedAround(laps, 3500), true);
+});
+
+test("the speed strip breaks at a recording hole and stays inside the replay", () => {
+  const [car] = frameTimelines(
+    [[frameLap(1, 1000, metres(1, 100)), frameLap(1, 1200, metres(201, 100))]],
+    1050,
+  );
+  assert.ok(car);
+  const runs = replaySpeedRuns(car, -0.5, 3.5);
+  assert.deepEqual(
+    runs.map((run) => [run[0].t, run.at(-1)?.t, run[0].speed]),
+    [
+      [-0.5, 0.98, 180],
+      [3, 3.5, 180],
+    ],
+  );
+  assert.deepEqual(replaySpeedRuns(null, -1, 1), []);
+});
+
+test("secondary contacts use a shared car's recorded frame and the replay's flashback clock", () => {
+  const [car] = frameTimelines(
+    [[frameLap(1, 1000, metres(1, 100)), frameLap(1, 1700, metres(101, 100))]],
+    1050,
+    [1699],
+  );
+  const at = (id: number, frame: number | undefined, drivers = [2, 4]) => ({
+    ...collision,
+    id,
+    "frame-id": frame,
+    "involved-drivers": drivers,
+  });
+  const events = [
+    at(1, 1050),
+    at(2, 1700),
+    at(3, 1051, [3, 4]),
+    at(4, 1200),
+    at(5, undefined),
+    at(6, 1060),
+    { ...at(7, 1070), "message-type": "OVERTAKE" },
+  ];
+  assert.deepEqual(
+    relatedContactTimes(
+      events,
+      collision,
+      [{ driverIndex: 2, timeline: car }],
+      -1,
+      1,
+    ),
+    [0.2, 1],
+  );
+  assert.deepEqual(
+    relatedContactTimes(
+      events,
+      collision,
+      [{ driverIndex: 2, timeline: car }],
+      -1,
+      0.9,
+    ),
+    [0.2],
+  );
+  assert.deepEqual(
+    relatedContactTimes(
+      events,
+      collision,
+      [{ driverIndex: 2, timeline: null }],
+      -1,
+      1,
+    ),
+    [],
+  );
+});
+
+test("clearance is between oriented bodies, including diagonal gaps and crossing cars", () => {
+  const size = { lengthM: 5, widthM: 2 };
+  const car = (x: number, z: number, yaw = 0) => ({
+    x,
+    z,
+    yaw,
+    hasRecordedPose: true,
+  });
+  const a = car(0, 0);
+  assert.equal(estimatedClearance(a, car(3, 0), size), 1);
+  assert.equal(estimatedClearance(a, car(0, 7), size), 2);
+  assert.equal(estimatedClearance(a, car(5, 9), size), 5);
+  assert.equal(estimatedClearance(a, car(0, 0, Math.PI / 2), size), 0);
+  assert.ok(
+    Math.abs(estimatedClearance(a, car(4, 0, Math.PI / 2), size)! - 0.5) < 1e-8,
+  );
+  assert.equal(estimatedClearance(a, null, size), null);
+  assert.equal(
+    estimatedClearance(a, { ...car(4, 0), hasRecordedPose: false }, size),
+    null,
+  );
+  assert.equal(
+    estimatedClearance(a, { ...car(4, 0), yaw: undefined }, size),
+    null,
+  );
+});
+
+test("only genuine frame-synced motion samples support a body gap", () => {
+  const lap = frameLap(1, 1000, metres(0, 100));
+  const values = new Float32Array(100).fill(1);
+  const yaw = values.slice();
+  yaw[51] = NaN;
+  const [car] = frameTimelines(
+    [
+      [
+        {
+          ...lap,
+          trace: {
+            ...lap.trace,
+            "motion.position.x": values,
+            "motion.position.z": values,
+            "motion.yaw": yaw,
+          },
+        },
+      ],
+    ],
+    1050,
+  );
+  assert.ok(car);
+  assert.equal(carStateAt(car, 0)?.hasRecordedPose, true);
+  assert.equal(carStateAt(car, 0.01)?.hasRecordedPose, false);
+  assert.equal(carStateAt(car, 0.02)?.hasRecordedPose, false);
+  assert.equal(carStateAt(car, 0.04)?.hasRecordedPose, true);
+  const [noMotion] = frameTimelines([[lap]], 1050);
+  assert.equal(
+    estimatedClearance(carStateAt(car, 0), carStateAt(noMotion!, 0), {
+      lengthM: 5,
+      widthM: 2,
+    }),
+    null,
+  );
+});
+
+test("a race-clock lap without speed still replays without a false zero-speed line", () => {
+  const lap = prepareLap(
+    {
+      lap_distance: Float32Array.from(metres(1, 100)),
+      lap_time_ms: Float32Array.from(metres(1, 100), (i) => i * 20),
+    },
+    { ...steadyLap(1, 80).context, lapTimeMs: 80000 },
+    TRACK_LENGTH_M,
+  );
+  const car = buildCarTimeline([{ lapNumber: 1, startS: 0, lap }]);
+  assert.ok(car);
+  assert.deepEqual(replaySpeedRuns(car, 0, 80), []);
+});
+
+test("the roster alone cannot confirm a story replay on a lap that was never saved", () => {
+  const roster = [
+    { index: 1, laps: [{ lapNumber: 1 }] },
+    { index: 2, laps: [{ lapNumber: 1 }] },
+  ];
+  const event = { ...collision, "car-laps": [2, 2], "frame-id": 4500 };
+  assert.equal(canReplayFrom(session(), event, roster), false);
+  roster[0].laps.push({ lapNumber: 2 });
+  assert.equal(canReplayFrom(session(), event, roster), true);
 });

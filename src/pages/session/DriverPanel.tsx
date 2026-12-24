@@ -12,11 +12,11 @@ import {
   describeDamage,
 } from "../../analysis/fieldStrategy";
 import { buildPositionTrace } from "../../analysis/raceStory";
+import { buildDriverHistory } from "../../analysis/driverHistory";
 import type { LapChartBand } from "../../analysis/lapChartModel";
 import { useScopedSessions } from "../../hooks/useSessionLog";
 import { getCompoundColor } from "../../utils/colors";
 import { msToLapTime } from "../../utils/format";
-import { driverNameKey } from "../../utils/stats/drivers";
 import { formatOwnPenalty } from "../../utils/raceControl";
 import { LapChart } from "../../components/charts/LapChart";
 import { Badge } from "../../components/ui/Badge";
@@ -62,24 +62,10 @@ export function DriverPanel({
 }) {
   const scoped = useScopedSessions();
   const isYou = !!you && driver.index === you.index;
-  const key = driverNameKey(driver["driver-name"]);
-  // History across sessions is by name, so a name two cars share here
-  // (hidden online names) has none.
-  const namesake = (session["classification-data"] ?? []).some(
-    (d) => d.index !== driver.index && driverNameKey(d["driver-name"]) === key,
+  const { racesTogether, usualPaceGapMs, sharedFinishes } = useMemo(
+    () => buildDriverHistory(session, driver, scoped),
+    [session, driver, scoped],
   );
-  const meetings =
-    isYou || namesake
-      ? []
-      : scoped.filter((s) => s.rivals?.some((r) => r.key === key));
-  const paced = meetings
-    .map(
-      (s) => s.rivals!.find((r) => r.key === key)!.compoundMatchedPaceDeltaMs,
-    )
-    .filter((d): d is number => typeof d === "number");
-  const avgPace = paced.length
-    ? paced.reduce((a, b) => a + b, 0) / paced.length
-    : null;
 
   const race = useMemo(
     () => buildDriverRace(session, driver),
@@ -319,7 +305,7 @@ export function DriverPanel({
         </DrawerSection>
       )}
 
-      {(theirs?.racePace || meetings.length > 0) && !isYou ? (
+      {(theirs?.racePace || racesTogether > 0) && !isYou ? (
         <DrawerSection title={`You and ${driver["driver-name"]}`}>
           <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 text-sm">
             {theirs && theirs.racePace > 0 && (
@@ -336,20 +322,29 @@ export function DriverPanel({
                 </dd>
               </>
             )}
-            {meetings.length > 0 && (
+            {racesTogether > 0 && (
               <>
                 <dt className="text-tone-400">Races together</dt>
                 <dd className="text-right tabular-nums text-tone-100">
-                  {meetings.length}
+                  {racesTogether}
                 </dd>
               </>
             )}
-            {avgPace != null && (
+            {sharedFinishes && (
+              <>
+                <dt className="text-tone-400">You finished ahead</dt>
+                <dd className="text-right tabular-nums text-tone-100">
+                  {sharedFinishes.ahead} of {sharedFinishes.total} shared
+                  finishes
+                </dd>
+              </>
+            )}
+            {usualPaceGapMs != null && (
               <>
                 <dt className="text-tone-400">Usual pace gap</dt>
                 <dd className="text-right">
                   <DeltaVsYou
-                    value={avgPace}
+                    value={usualPaceGapMs}
                     format={(abs) => `${(abs / 1000).toFixed(3)} s`}
                   />
                 </dd>

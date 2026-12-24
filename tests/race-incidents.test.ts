@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {
+  collisionSeverity,
+  collisionsBySeverity,
+} from "../src/analysis/collisionSeverity";
 import { raceIncident } from "../src/analysis/raceIncidents";
 import type {
   DriverData,
@@ -65,6 +69,55 @@ function event(fields: Partial<RaceControlEvent>): RaceControlEvent {
     ...fields,
   } as RaceControlEvent;
 }
+
+test("collisions rank by game severity across laps, then by time and message ID", () => {
+  const messages = [
+    event({ id: 1, timestamp: 5, "lap-number": 1, severity: "LOW" }),
+    event({ id: 2, timestamp: 6, "lap-number": 1, severity: "None" }),
+    event({ id: 3, timestamp: 10, "lap-number": 1, severity: "MEDIUM" }),
+    event({ id: 6, timestamp: 96, "lap-number": 2, severity: "HIGH" }),
+    event({ id: 5, timestamp: 96, "lap-number": 2, severity: "HIGH" }),
+    event({ id: 4, timestamp: 81, "lap-number": 2, severity: "HIGH" }),
+    event({ id: 7, timestamp: 190 }),
+    event({ id: 8, timestamp: 191, severity: "Unknown (99)" }),
+    event({
+      id: 9,
+      timestamp: 192,
+      "message-type": "CAR_DAMAGE",
+      severity: "HIGH",
+    }),
+  ];
+  assert.deepEqual(
+    collisionsBySeverity(messages).map((message) => [
+      message.id,
+      collisionSeverity(message),
+    ]),
+    [
+      [4, "High"],
+      [5, "High"],
+      [6, "High"],
+      [3, "Medium"],
+      [1, "Low"],
+      [2, "Unrated"],
+      [7, "Unrated"],
+      [8, "Unrated"],
+    ],
+  );
+});
+
+test("the severity view needs at least one collision with a known game rating", () => {
+  const messages = [
+    event({ id: 1, severity: "None" }),
+    event({ id: 2 }),
+    event({ id: 3, "message-type": "PENALTY", severity: "HIGH" }),
+  ];
+  assert.deepEqual(collisionsBySeverity(messages), []);
+  assert.equal(
+    collisionsBySeverity([...messages, event({ id: 4, severity: "LOW" })])
+      .length,
+    3,
+  );
+});
 
 test("cars still finishing the lap the leader has completed keep their own lap", () => {
   // The leader began lap 3 at 120 s; cars 1 and 2 reach 3900 m of lap 2 at

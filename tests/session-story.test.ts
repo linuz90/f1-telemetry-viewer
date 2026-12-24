@@ -3,6 +3,7 @@ import test from "node:test";
 import type {
   DriverData,
   LapHistoryEntry,
+  RaceControlEvent,
   SessionSummary,
   TelemetrySession,
   TyreStint,
@@ -15,7 +16,11 @@ import {
   significantMoments,
 } from "../src/analysis/raceStory";
 import { buildOnlineForm } from "../src/analysis/onlineForm";
-import { buildQualiSummary, qualiHeadline } from "../src/analysis/worthALook";
+import {
+  buildQualiSummary,
+  buildRaceWorthALook,
+  qualiHeadline,
+} from "../src/analysis/worthALook";
 import { getDriverStints } from "../src/utils/stats/tyres";
 
 function summary(overrides: Partial<SessionSummary>): SessionSummary {
@@ -290,6 +295,59 @@ test("places traded back within two laps are not a moment; a held loss is", () =
       ["Laps 2–10", -3],
     ],
   );
+});
+
+test("Worth a look opens only the unique recorded contact on the player's own lap", () => {
+  const you = raceDriver(0, "You", [], 3, 1);
+  const rival = raceDriver(1, "Rival", [], 1, 2);
+  const session = raceSession(
+    [you, rival],
+    [
+      [1, 1, 1, 2, 3, 3, 3, 3, 3, 3, 3],
+      [2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1],
+    ],
+  );
+  session["session-info"]["track-length"] = 5000;
+  const contact: RaceControlEvent = {
+    id: 17,
+    timestamp: 360,
+    "message-type": "COLLISION",
+    "involved-drivers": [1, 0],
+    "lap-number": 5,
+    "car-laps": [5, 4],
+    "lap-distance": 10,
+  };
+  function moment(
+    events: RaceControlEvent[],
+    canReplay?: (event: RaceControlEvent) => boolean,
+  ) {
+    session["race-control"] = events;
+    const story = buildRaceStory(session, you)!;
+    return buildRaceWorthALook({
+      session,
+      driver: you,
+      story,
+      headline: buildRaceHeadline(session, you, story, null),
+      pace: null,
+      pbs: null,
+      canReplay,
+    }).find((item) => item.id === "moment-lap-4")!;
+  }
+  const recorded = (event: RaceControlEvent) => event === contact;
+  assert.deepEqual(moment([contact], recorded).target, { incidentId: 17 });
+  assert.equal(moment([contact]).target, "laps");
+  assert.equal(moment([contact], () => false).target, "laps");
+  // Two collisions across the same multi-lap loss, even if only one was recorded.
+  const earlier = { ...contact, id: 16, "lap-number": 3, "car-laps": [3, 3] };
+  assert.equal(moment([earlier, contact], recorded).target, "laps");
+  // Race control can only address one event per id.
+  const duplicate = { ...contact, "message-type": "PENALTY" };
+  assert.equal(moment([duplicate, contact], recorded).target, "laps");
+  assert.equal(moment([{ ...contact, id: NaN }], () => true).target, "laps");
+  // A replay of the rival alone cannot place this contact on the player's lap.
+  you["session-history"]["lap-history-data"] = [];
+  const unresolved = { ...contact, "lap-number": 4, "car-laps": [4, null] };
+  assert.equal(moment([unresolved], () => true).target, "laps");
 });
 
 test("a retirement's classification slot on its last lap is not places lost", () => {
