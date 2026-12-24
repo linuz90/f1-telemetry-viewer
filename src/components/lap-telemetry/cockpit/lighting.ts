@@ -67,8 +67,9 @@ export function lightingFor(
   const dusk = (1 - day) * (1 - night);
   const warm = smooth(e, -2, 5) * (1 - smooth(e, 9, 22)) * (1 - cloud);
   const lamps = 1 - smooth(e, -1, 9);
-  // Marina Bay has continuous floodlights just above the catch fences.
-  const streetLights = layout === "marina-bay" ? night : 0;
+  // Street circuits lined with floodlights keep the walls bright at night.
+  const streetLights =
+    layout === "marina-bay" || layout === "las-vegas" ? night : 0;
 
   const azimuth = sunAzimuth(layout, hour);
   const sun = direction(azimuth, Math.max(e, 2));

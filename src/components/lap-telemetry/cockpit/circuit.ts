@@ -1629,6 +1629,25 @@ export function buildCircuit(
         }
       continue;
     }
+    if (kind === "sphere") {
+      // The display continues below its widest point to a recessed base.
+      const base = roadside(m, s, o + w / 2);
+      const band = rings(gate(m), base, w, l, 0.68, -4);
+      band(0.68, 0.035 * h, "carbon");
+      for (let i = 0; i <= 24; i++) {
+        const angle = -Math.PI / 4 + (i * Math.PI) / 32;
+        const y = (Math.sin(angle) + Math.SQRT1_2) / (1 + Math.SQRT1_2);
+        const stripe = i === 2 || i === 9;
+        const ink = i < 2 || i > 9 ? "#b43b1d" : (tint ?? "glow");
+        band(
+          Math.cos(angle),
+          h * (0.035 + 0.965 * y),
+          stripe ? "ink" : ink,
+          stripe ? "plain" : "glow",
+        );
+      }
+      continue;
+    }
     if (kind === "woven") {
       // Two sets of light strips wind in opposite directions over an oval hall.
       const f = gate(m);
