@@ -1,0 +1,14 @@
+{
+  "miami": {
+    "lapTimeMs": 85728,
+    "trackLengthM": 5410
+  },
+  "spa": {
+    "lapTimeMs": 103459,
+    "trackLengthM": 7007
+  },
+  "spielberg": {
+    "lapTimeMs": 64106,
+    "trackLengthM": 4323
+  }
+}

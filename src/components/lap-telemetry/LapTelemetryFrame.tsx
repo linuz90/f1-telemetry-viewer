@@ -65,6 +65,8 @@ export const useLapHeaderSlot = () => useContext(LapHeaderSlotContext);
 interface TrackOption {
   id: string;
   onboard: boolean;
+  /** No lap is recorded here, only the built-in reference. */
+  referenceOnly: boolean;
   to: string;
 }
 
@@ -112,10 +114,10 @@ function LapTrackTitle({
         </MenuTrigger>
       </h1>
       <MenuPopup
-        aria-label="Tracks with recorded laps"
-        className="max-h-[min(34rem,var(--available-height))] w-60"
+        aria-label="Tracks with laps"
+        className="max-h-[min(34rem,var(--available-height))] w-68"
       >
-        {tracks.map(({ id, onboard, to }) => {
+        {tracks.map(({ id, onboard, referenceOnly, to }) => {
           const active = id === current;
           const name = getTrackDisplayName(id);
           return (
@@ -134,6 +136,9 @@ function LapTrackTitle({
             >
               <TrackFlag track={id} className="shrink-0" />
               <span className="flex-1 truncate">{name}</span>
+              {referenceOnly && (
+                <span className="text-2xs text-tone-500">Reference</span>
+              )}
               {onboard && (
                 <PanelTop
                   aria-label="Circuit supports Onboard"

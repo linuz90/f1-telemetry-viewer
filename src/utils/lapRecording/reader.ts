@@ -732,6 +732,7 @@ export function summarizeLapRecording(
     imported: manifest.imported,
     friendIndex: manifest.friendIndex,
     position: manifest.position,
+    reference: manifest.reference,
     completeLapCount,
     drivers,
   };

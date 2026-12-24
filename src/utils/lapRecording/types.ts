@@ -134,6 +134,8 @@ export interface LapRecordingManifest {
   friendIndex?: number;
   /** Its laps recorded where the car was. Absent where the server predates it. */
   position?: boolean;
+  /** A built-in reference lap (`referenceLap.ts`), which nobody drove. */
+  reference?: boolean;
   drivers: RecordedDriver[];
 }
 
@@ -158,6 +160,8 @@ export interface LapRecordingSummary {
   friendIndex?: number;
   /** Its laps recorded where the car was. Absent where the server predates it. */
   position?: boolean;
+  /** A built-in reference lap (`referenceLap.ts`), which nobody drove. */
+  reference?: boolean;
   completeLapCount: number;
   drivers: {
     index: number;

@@ -6,6 +6,11 @@ import {
   summarizeLapRecording,
   type OpenedLapRecording,
 } from "../utils/lapRecording/reader";
+import {
+  openReferenceLap,
+  referenceTrackId,
+  type ReferenceLapData,
+} from "../utils/lapRecording/referenceLap";
 import type { TelemetrySession } from "../types/telemetry";
 import { toSlug } from "../utils/parseFilename";
 import type {
@@ -72,6 +77,21 @@ async function fetchApiManifest(
       laps: laps[driver.index] ?? [],
     })),
   };
+}
+
+const referenceLaps = import.meta.glob<ReferenceLapData>(
+  ["../assets/reference-laps/*.json", "!../assets/reference-laps/index.json"],
+  { import: "default" },
+);
+
+/** A built-in reference lap; undefined for a recording's slug. */
+async function loadReferenceLap(
+  slug: string,
+): Promise<OpenedLapRecording | undefined> {
+  const trackId = referenceTrackId(slug);
+  if (!trackId) return undefined;
+  const load = referenceLaps[`../assets/reference-laps/${trackId}.json`];
+  return load && openReferenceLap(trackId, await load());
 }
 
 const demoLoads = new WeakMap<LapRecordingStore, Promise<void>>();
@@ -145,7 +165,7 @@ export function lapRecordingManifestQueryOptions(
   return queryOptions({
     queryKey: lapRecordingKeys.manifest(mode, slug),
     queryFn: async (): Promise<LapRecordingManifest> => {
-      const held = store.get(slug);
+      const held = store.get(slug) ?? (await loadReferenceLap(slug));
       if (held) return held.manifest;
       if (mode !== "api") throw new Error(`Lap recording not found: ${slug}`);
       const manifest = await fetchApiManifest(slug);
@@ -167,7 +187,7 @@ export function lapTraceQueryOptions(
     queryKey: lapRecordingKeys.lap(mode, slug, driverIndex, lapNumber),
     queryFn: async (): Promise<LapTrace> => {
       let trace: LapTrace | undefined;
-      const held = store.get(slug);
+      const held = store.get(slug) ?? (await loadReferenceLap(slug));
       if (held) {
         trace = await held.readLap(driverIndex, lapNumber);
       } else if (mode === "api") {

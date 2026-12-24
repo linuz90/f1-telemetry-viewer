@@ -75,7 +75,10 @@ function incidentRunUpStart(
   return Math.max(0, incidentM - INCIDENT_MAX_RUNUP_M, turnBefore);
 }
 
-/** The player's quickest lap here with a position, and whether any save has one. */
+/**
+ * The player's quickest lap here with a position, else the reference lap, and
+ * whether any save has one.
+ */
 export interface OnboardOffer {
   lap?: LapCandidate;
   recording: boolean;
@@ -95,7 +98,7 @@ function NoOnboard({
       <VideoOff className="size-3.5 shrink-0 text-tone-500" />
       <p className="min-w-0 flex-1">
         <span className="text-tone-200">No onboard for this lap.</span>{" "}
-        {lap ? (
+        {lap && !lap.recording.reference ? (
           "It was saved without the car's position."
         ) : recording ? (
           "It was saved without the car's position. Your newer saves have it, so your next lap here gets one."
@@ -117,7 +120,8 @@ function NoOnboard({
           )}
         >
           <Video className="size-3.5 text-chart-you" />
-          Watch your {msToLapTime(lap.lapTimeMs)}
+          Watch {lap.recording.reference ? "the reference" : "your"}{" "}
+          {msToLapTime(lap.lapTimeMs)}
           <span className="text-tone-500">
             {recordingLabel(lap.recording, lap.ref.driverIndex)}
           </span>

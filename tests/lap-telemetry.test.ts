@@ -1358,10 +1358,11 @@ test("lap tracks group aliases in calendar order and offer only kinds with an el
       { ...race, id: "duplicate", trackName: "Shanghai" },
     ],
     "f1-26",
+    [],
   );
   assert.deepEqual(tracks, [
-    { id: "shanghai", kinds: ["qualifying", "race"] },
-    { id: "suzuka", kinds: ["race"] },
+    { id: "shanghai", kinds: ["qualifying", "race"], referenceOnly: false },
+    { id: "suzuka", kinds: ["race"], referenceOnly: false },
   ]);
 });
 

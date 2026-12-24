@@ -29,6 +29,7 @@ import {
   parseLapFocus,
   parseLapRefs,
   recordedLapTracks,
+  referenceCandidate,
   resolvePresets,
   sameLapRef,
   serializeLapRefs,
@@ -130,7 +131,7 @@ function trackLinks(
   formulaKey: string,
   currentKind?: TrackSessionKind,
 ) {
-  return tracks.map(({ id, kinds }) => {
+  return tracks.map(({ id, kinds, referenceOnly }) => {
     const kind =
       currentKind && kinds.includes(currentKind)
         ? currentKind
@@ -138,6 +139,7 @@ function trackLinks(
     return {
       id,
       onboard: hasCockpit(id),
+      referenceOnly,
       to: `${trackPath(formulaKey, id, "lap-telemetry")}&${LAP_KIND_QUERY_PARAM}=${kind}`,
     };
   });
@@ -305,9 +307,19 @@ export function LapTelemetrySection({
     [familyRecordings],
   );
 
+  // Built in rather than recorded, so it stays out of the pools above.
+  const reference = useMemo(
+    () => family && referenceCandidate(family),
+    [family?.track, family?.formulaKey],
+  );
+
   const trackSlugs = useMemo(
-    () => new Set(trackRecordings.map((r) => r.id)),
-    [trackRecordings],
+    () =>
+      new Set([
+        ...trackRecordings.map((r) => r.id),
+        ...(reference ? [reference.ref.recordingSlug] : []),
+      ]),
+    [trackRecordings, reference],
   );
   // Only this param: other URL state (the track page's race length) must not
   // rebuild the comparison.
@@ -341,12 +353,13 @@ export function LapTelemetrySection({
       return recording ? manifestCandidates(manifest, recording) : [];
     });
     return new Map(
-      mergeCandidates(familyPool, fromManifests).map((candidate) => [
-        lapRefKey(candidate.ref),
-        candidate,
-      ]),
+      mergeCandidates(
+        familyPool,
+        reference ? [reference] : [],
+        fromManifests,
+      ).map((candidate) => [lapRefKey(candidate.ref), candidate]),
     );
-  }, [familyPool, manifests, recordingsBySlug]);
+  }, [familyPool, reference, manifests, recordingsBySlug]);
 
   const sessionPool = useMemo(() => {
     const slugs = new Set(sessionRecordings.map((recording) => recording.id));
@@ -385,7 +398,10 @@ export function LapTelemetrySection({
               recordingSlug: defaultRecordingSlug,
               driverIndex: focusedDriverIndex,
             })
-          : defaultLapA(familyPool, {});
+          : defaultLapA(familyPool, {
+              // A qualifying lap: no stand-in for a race one.
+              reference: family?.kind === "race" ? undefined : reference,
+            });
     if (!a) return [];
     let comparisons = fromUrl
       .filter((candidate) => lapRefKey(candidate.ref) !== lapRefKey(a.ref))
@@ -407,6 +423,7 @@ export function LapTelemetrySection({
     candidateByKey,
     familyPool,
     family?.kind,
+    reference,
     focusedDriverIndex,
     rivalDriverIndex,
     scope.kind,
@@ -531,15 +548,20 @@ export function LapTelemetrySection({
     [familyPool, sessionPool],
   );
   const presets = useMemo(
-    () => (selected[0] ? resolvePresets(selected[0], presetPool) : []),
-    [selected, presetPool],
+    () =>
+      selected[0]
+        ? resolvePresets(selected[0], presetPool, "A", reference)
+        : [],
+    [selected, presetPool, reference],
   );
   // Picking A anchors on B when there is one, so "My best here" and friends
   // work from either side; alone, A anchors on itself.
   const pickerPresets = useMemo(() => {
     if (pickerSlot !== 0) return presets;
-    return selected[1] ? resolvePresets(selected[1], presetPool, "B") : presets;
-  }, [pickerSlot, presets, selected, presetPool]);
+    return selected[1]
+      ? resolvePresets(selected[1], presetPool, "B", reference)
+      : presets;
+  }, [pickerSlot, presets, selected, presetPool, reference]);
 
   // The quickest of your laps here whose recording has the car's position,
   // from the same kind of session when there is one. Never lap A itself, whose
@@ -556,12 +578,15 @@ export function LapTelemetrySection({
         )
         .sort((a, b) => a.lapTimeMs - b.lapTimeMs)[0];
     return {
-      lap: filmed(familyPool) ?? filmed(bestLapCandidates(trackRecordings)),
+      lap:
+        filmed(familyPool) ??
+        filmed(bestLapCandidates(trackRecordings)) ??
+        reference,
       recording: recordings.some(
         (r) => r.position && r.playerIndex !== undefined,
       ),
     };
-  }, [familyPool, trackRecordings, recordings, selected]);
+  }, [familyPool, trackRecordings, recordings, selected, reference]);
 
   const ownRecordingSlug = ownRecording?.id;
   const slots = useMemo(
@@ -574,7 +599,7 @@ export function LapTelemetrySection({
         candidate,
         detail: [
           // "Session best" says more about a comparison lap than where it is from.
-          index > 0
+          index > 0 && !candidate.recording.reference
             ? (presets.find(
                 (preset) =>
                   preset.candidate &&
@@ -590,7 +615,9 @@ export function LapTelemetrySection({
           candidate.recording.id === ownRecordingSlug
             ? undefined
             : recordingLabel(candidate.recording, candidate.ref.driverIndex),
-          `Lap ${candidate.ref.lapNumber}`,
+          candidate.recording.reference
+            ? undefined
+            : `Lap ${candidate.ref.lapNumber}`,
           candidate.compound,
         ]
           .filter(Boolean)
@@ -677,7 +704,8 @@ export function LapTelemetrySection({
   if (
     scope.kind === "track" &&
     familyPool.length === 0 &&
-    urlRefs.length === 0
+    urlRefs.length === 0 &&
+    selected.length === 0
   ) {
     return (
       <LapTelemetryFrame {...frame}>
@@ -815,7 +843,9 @@ export function LapTelemetrySection({
       )}
       {slots.length === 1 && !canAdd && (
         <p className="text-sm text-tone-500">
-          No other complete lap is recorded here to compare against yet.
+          {selected[0].recording.reference
+            ? "You have no lap here yet. This blends several fast laps: a guide to the line and brake points, not the limit."
+            : "No other complete lap is recorded here to compare against yet."}
         </p>
       )}
     </>
@@ -874,7 +904,12 @@ export function LapTelemetrySection({
           onShowOnboard={(lap) => {
             // B stays, unless it is the lap moving up, which swaps the two.
             const [a, b] = selected;
-            const other = b && sameLapRef(b.ref, lap.ref) ? a : b;
+            // The reference is there to be compared with, so lap A stays.
+            const other =
+              (b && sameLapRef(b.ref, lap.ref)) ||
+              (!b && lap.recording.reference)
+                ? a
+                : b;
             writeSelection(other ? [lap, other] : [lap]);
           }}
         />

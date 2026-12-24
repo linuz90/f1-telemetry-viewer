@@ -263,7 +263,9 @@ function InputCard({
           {/* Which lap this is, where the eye already is. */}
           <span className="text-tone-500">
             {" "}
-            · L{slot.candidate.ref.lapNumber} ·{" "}
+            ·{" "}
+            {!slot.candidate.recording.reference &&
+              `L${slot.candidate.ref.lapNumber} · `}
             <span className="font-mono">
               {msToLapTime(slot.candidate.lapTimeMs)}
             </span>

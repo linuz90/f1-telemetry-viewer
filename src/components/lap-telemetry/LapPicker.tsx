@@ -49,6 +49,7 @@ const PRESET_COLUMNS = [
   "sm:grid-cols-2",
   "sm:grid-cols-3",
   "sm:grid-cols-2",
+  "sm:grid-cols-3",
 ];
 
 interface PickerRow {
@@ -370,7 +371,8 @@ export function LapPicker({
                         className={cn(
                           "ml-auto font-mono text-sm tabular-nums",
                           preset.id === "my-best" ||
-                            preset.id === "my-other-run"
+                            preset.id === "my-other-run" ||
+                            preset.id === "reference"
                             ? "text-tone-100"
                             : "text-best",
                         )}

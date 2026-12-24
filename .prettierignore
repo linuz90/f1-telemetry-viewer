@@ -14,3 +14,6 @@ src/assets/track-maps/
 
 # One compact gate per metre of circuit.
 src/assets/cockpit/
+
+# One compact row of samples per channel.
+src/assets/reference-laps/
