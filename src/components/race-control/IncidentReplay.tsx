@@ -22,7 +22,7 @@ import {
   leaderLapNote,
 } from "../../utils/raceControl";
 import { driverLabel } from "../lap-telemetry/labels";
-import { InputBar, SteeringWheel } from "../lap-telemetry/LapReadout";
+import { SteeringWheel } from "../lap-telemetry/LapInstruments";
 import { PlaybackControls } from "../lap-telemetry/PlaybackControls";
 import { LAP_TELEMETRY_ENTRY } from "../lap-telemetry/LapTelemetryFrame";
 import { carSize } from "../lap-telemetry/RoadMapLayers";
@@ -378,16 +378,12 @@ function ReplayCarCard({
           label="T"
           readout={state ? Math.round(state.throttle) : "–"}
           value={state?.throttle ?? null}
-          ghostValue={null}
-          max={100}
           color={CHART_THEME.ahead}
         />
         <InputBar
           label="B"
           readout={state ? Math.round(state.brake) : "–"}
           value={state?.brake ?? null}
-          ghostValue={null}
-          max={100}
           color={CHART_THEME.behind}
         />
       </div>
@@ -395,6 +391,38 @@ function ReplayCarCard({
         steering={state?.steering ?? null}
         className="shrink-0 text-tone-300"
       />
+    </div>
+  );
+}
+
+function InputBar({
+  label,
+  readout,
+  value,
+  color,
+}: {
+  label: string;
+  /** Value printed above the bar. */
+  readout: string | number;
+  /** Pedal percent. */
+  value: number | null;
+  color: string;
+}) {
+  return (
+    <div className="flex w-5 flex-col items-center gap-0.5">
+      <span className="font-mono text-2xs font-medium leading-none tabular-nums text-tone-400">
+        {readout}
+      </span>
+      <div className="relative w-5 flex-1 overflow-hidden rounded-sm bg-tone-0/[0.06]">
+        <div
+          className="absolute inset-x-0 bottom-0"
+          style={{
+            height: `${Math.min(100, Math.max(0, value ?? 0))}%`,
+            backgroundColor: color,
+          }}
+        />
+      </div>
+      <span className="text-[9px] leading-none text-tone-600">{label}</span>
     </div>
   );
 }

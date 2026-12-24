@@ -29,6 +29,9 @@ export const ERS_MODE_COLORS: Record<number, string> = {
   3: "#ff1744",
 };
 
+/** The steering wheel's shift lights, five of each from the left. */
+export const SHIFT_LIGHT_COLORS = ["#6ded9b", "#ff5960", "#988bff"] as const;
+
 /** F1 team colors, including numeric IDs from newer telemetry exports. */
 export const TEAM_COLORS: Record<string, string> = {
   Ferrari: "#e8002d",

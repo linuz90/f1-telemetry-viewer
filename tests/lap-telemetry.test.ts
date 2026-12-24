@@ -1,5 +1,6 @@
 import {
   buildLapCoach,
+  gearShifts,
   TYRES,
   roadSection,
   coachStops,
@@ -2007,4 +2008,19 @@ test("live checks measure only the current stretch, use the tips’ 20 m average
   ]);
   assert.equal(line.at(TRACK_LENGTH)?.marginS, 0);
   assert.equal(line.at(TRACK_LENGTH)?.met, true);
+});
+
+test("gear changes are numbered once, by the gear the corner is taken in", () => {
+  const grid = Float64Array.from({ length: 30 }, (_, i) => i * 2);
+  // 8th, neutral on the way to 7th, then 6th and 5th within a few metres.
+  const gears = Float32Array.from(grid, (d) =>
+    d < 10 ? 8 : d < 14 ? 0 : d < 40 ? 7 : d < 46 ? 6 : 5,
+  );
+  assert.deepEqual(gearShifts(grid, gears), [
+    { distance: 14, gear: 7 },
+    { distance: 46, gear: 5 },
+  ]);
+  // Neutral and back is no change at all.
+  gears.fill(8).fill(0, 5, 7);
+  assert.deepEqual(gearShifts(grid, gears), []);
 });

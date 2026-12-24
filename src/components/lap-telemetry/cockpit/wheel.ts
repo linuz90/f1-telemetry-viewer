@@ -2,6 +2,7 @@ import * as T from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { addGloves } from "./gloves";
 import type { CoachFrame } from "../../../analysis/lapCoach";
+import { SHIFT_LIGHT_COLORS } from "../../../constants/colors";
 
 function instrumentTexture(width: number, height: number) {
   const canvas = document.createElement("canvas");
@@ -84,11 +85,11 @@ function addDisplay(panel: T.Group) {
     lastRpm = -1,
     lastLights = -1,
     lastCharge: number | null = null;
-  return ({ gear, rpm, battery }: CoachFrame) => {
+  return ({ gear, rpm, battery, lights: lit }: CoachFrame) => {
     // Keep the tiny digits stable between hundreds, but let each shift
     // light switch at its own threshold on the 9–12k tachometer.
     const revs = Math.round(rpm / 100) * 100;
-    const lights = T.MathUtils.clamp(Math.round((rpm - 9000) / 200), 0, 15);
+    const lights = lit ?? 0;
     const charge = battery === null ? null : Math.round(battery * 20);
     if (
       gear === lastGear &&
@@ -105,13 +106,7 @@ function addDisplay(panel: T.Group) {
     ctx.fillRect(0, 0, 288, 224);
     for (let i = 0; i < 15; i++) {
       ctx.fillStyle =
-        i >= lights
-          ? "#2a2b30"
-          : i < 5
-            ? "#6ded9b"
-            : i < 10
-              ? "#ff5960"
-              : "#988bff";
+        i < lights ? SHIFT_LIGHT_COLORS[Math.floor(i / 5)] : "#2a2b30";
       ctx.beginPath();
       ctx.arc(32 + i * 16, 13, 5.3, 0, 2 * Math.PI);
       ctx.fill();

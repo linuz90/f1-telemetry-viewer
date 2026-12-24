@@ -23,7 +23,6 @@ import {
 import {
   buildLapCoach,
   type CoachCheck,
-  type CoachFrame,
   type coachStops,
   tracedLaps,
 } from "../../analysis/lapCoach";
@@ -37,8 +36,8 @@ import type { Circuit } from "./cockpit/circuit";
 import { clock, sessionTime } from "./cockpit/sun";
 import type { createRenderer as rendererFactory } from "./cockpit/renderer";
 import { useHoverDistance, type HoverStore } from "./hoverStore";
+import { LapHud } from "./LapHud";
 import { useLapFullScreen } from "./LapTelemetryFrame";
-import { signed } from "./LapTipsList";
 import { iconButton, PlaybackControls } from "./PlaybackControls";
 import type { LapPlayback } from "./useLapPlayback";
 import "./cockpit/coach.css";
@@ -82,6 +81,7 @@ interface Props {
   series: LapSeriesSet;
   lines: LapLine[];
   batteryMj: number;
+  is2026: boolean;
   name: string;
   store: HoverStore;
   playback: LapPlayback;
@@ -461,6 +461,7 @@ function Cockpit({
   series,
   lines,
   batteryMj,
+  is2026,
   name,
   store,
   playback,
@@ -610,7 +611,7 @@ function Cockpit({
             {stop && (
               <button
                 type="button"
-                className="coach-tip coach-panel pointer-events-auto rounded-xl text-left"
+                className="coach-tip coach-panel pointer-events-auto relative z-20 rounded-xl text-left"
                 onClick={playback.toggle}
               >
                 <span className="flex items-baseline justify-between gap-4 text-zinc-400">
@@ -668,9 +669,16 @@ function Cockpit({
             )}
           </div>
         </div>
-        <Hud frame={frame} name={name} check={stop?.tip.check ? null : check} />
+        <LapHud frame={frame} series={series} at={d} is2026={is2026}>
+          {check && !stop?.tip.check && (
+            <span className="coach-check coach-panel absolute left-1/2 flex -translate-x-1/2 items-center rounded-lg font-medium whitespace-nowrap text-zinc-300">
+              {check.label}
+              <CheckValue check={check} />
+            </span>
+          )}
+        </LapHud>
         {error && (
-          <div className="absolute inset-x-0 top-1/3 bg-zinc-900 p-4 text-center text-xs">
+          <div className="absolute inset-x-0 top-1/3 z-20 bg-zinc-900 p-4 text-center text-xs">
             {error}{" "}
             <button className="underline" onClick={() => setRetry(retry + 1)}>
               Retry
@@ -708,104 +716,5 @@ function CheckValue({ check }: { check: CoachCheck }) {
           ? `${(ms / 1000).toFixed(3)} s spare`
           : "on target"}
     </span>
-  );
-}
-
-function Hud({
-  frame: f,
-  name,
-  check,
-}: {
-  frame: CoachFrame;
-  name: string;
-  check: CoachCheck | null;
-}) {
-  const delta = f.delta;
-  return (
-    <div className="coach-hud coach-panel pointer-events-none absolute left-1/2 flex -translate-x-1/2 items-center rounded-xl font-semibold text-white tabular-nums">
-      {check && (
-        <span className="coach-check coach-panel absolute bottom-full left-1/2 flex -translate-x-1/2 items-center rounded-lg font-medium whitespace-nowrap text-zinc-300">
-          {check.label}
-          <CheckValue check={check} />
-        </span>
-      )}
-      {f.battery !== null && (
-        <div className="relative grid size-[3.2em] place-items-center">
-          <svg
-            viewBox="0 0 40 40"
-            className="absolute inset-0 rotate-[135deg]"
-            fill="none"
-            strokeWidth="2.5"
-            strokeLinecap="round"
-          >
-            <circle
-              cx="20"
-              cy="20"
-              r="18"
-              stroke="#42474f"
-              pathLength="100"
-              strokeDasharray="75 100"
-            />
-            <circle
-              cx="20"
-              cy="20"
-              r="18"
-              className="stroke-chart-you"
-              pathLength="100"
-              strokeDasharray={75 * f.battery + " 100"}
-            />
-          </svg>
-          <span className="text-[.94em]">{Math.round(f.battery * 100)}%</span>
-          <span className="absolute bottom-0 text-[.62em] text-zinc-300">
-            ERS
-          </span>
-        </div>
-      )}
-      <span className="w-[.7em] text-center text-[2.6em] font-bold">
-        {f.gear < 0 ? "R" : f.gear || "N"}
-      </span>
-      <span className="grid w-[2.1em] text-center text-[1.65em]">
-        {Math.round(f.car.speed)}
-        <span className="text-[.48em] text-zinc-400">km/h</span>
-      </span>
-      <div className="grid gap-[.42em]">
-        {(["throttle", "brake"] as const).map((key) => (
-          <div key={key} className="flex items-center gap-[.35em]">
-            <span className="w-[2.3em] text-[.72em] text-zinc-300">
-              {key === "throttle" ? "THR" : "BRK"}
-            </span>
-            <div className="grid w-[5.2em] gap-[.14em]">
-              <div className="h-[.5em] overflow-hidden rounded-sm bg-zinc-700">
-                <div
-                  className="h-full bg-chart-you"
-                  style={{ width: f.pedals[key] * 100 + "%" }}
-                />
-              </div>
-              {f.reference && (
-                <div className="h-[.24em] overflow-hidden rounded-sm bg-zinc-700">
-                  <div
-                    className="h-full bg-chart-compare"
-                    style={{ width: f.reference[key] * 100 + "%" }}
-                  />
-                </div>
-              )}
-            </div>
-          </div>
-        ))}
-      </div>
-      {delta !== null && (
-        <div className="grid min-w-[6.5em] gap-[.14em] text-right">
-          <span className="text-[.78em] text-zinc-400">Δ vs {name}</span>
-          <span
-            className={cn(
-              "text-[1.52em]",
-              delta < 0 ? "text-ahead" : delta > 0 && "text-behind",
-            )}
-          >
-            {signed(delta, " s")}
-          </span>
-        </div>
-      )}
-    </div>
   );
 }

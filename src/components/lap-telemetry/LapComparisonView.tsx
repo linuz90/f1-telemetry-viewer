@@ -726,6 +726,7 @@ export function LapComparisonView({
       series={replay.series}
       lines={replay.lines ?? []}
       batteryMj={ersCapacityJ(laps[0].context) / 1_000_000}
+      is2026={is2026}
       name={
         // Another driver's ghost carries their name; one of the same
         // driver's laps, its lap number.

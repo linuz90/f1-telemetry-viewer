@@ -16,10 +16,12 @@
   color-scheme: dark;
   container-type: inline-size;
 }
-/* One surface for the HUD, the check chip and the pause card. */
+/* One glass for the HUD, the check chip and the pause card. */
 .coach-panel {
-  background: rgb(9 9 11 / 0.95);
-  box-shadow: 0 1px 5px #0005;
+  background: linear-gradient(rgb(21 23 28 / 0.9), rgb(7 8 10 / 0.94));
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 0.13),
+    0 1px 5px #0005;
 }
 .coach-top {
   padding: clamp(6px, 1.3cqw, 20px);
@@ -66,17 +68,41 @@
 }
 .coach-hud {
   font-size: clamp(10px, 1.43cqw, 20px);
-  line-height: 1.04;
-  gap: 0.77em;
-  padding: 0.54em 0.82em;
+  gap: 1em;
+  padding: 0.75em 0.9em;
+  left: 50%;
   bottom: 4%;
+  translate: -50%;
+  cursor: grab;
+  touch-action: none;
+  transition: box-shadow 150ms;
 }
+@media (hover: hover) {
+  .coach-hud:hover {
+    box-shadow:
+      inset 0 0 0 1px rgb(255 255 255 / 0.3),
+      0 1px 5px #0005;
+  }
+}
+.coach-hud:active {
+  cursor: grabbing;
+}
+.coach-hud-trace {
+  width: 17.8em;
+  height: 5em;
+}
+/* The check sits on the HUD's side with more of the view. */
 .coach-check {
   font-size: var(--coach-text);
   line-height: 1.2;
   gap: 0.9em;
-  margin-bottom: 0.45em;
+  bottom: 100%;
+  margin-block: 0.45em;
   padding: 0.45em 0.85em;
+}
+.coach-hud[data-placed="high"] .coach-check {
+  top: 100%;
+  bottom: auto;
 }
 /* The onboard instruments sit on the halo. Small or tall views keep the
    HUD at the foot of the screen, clear of the mirrors and the road. */
@@ -88,20 +114,28 @@
     /* Match the halo as the camera widens to keep the mirrors in view. */
     top: calc(50% + min(10cqw, 18cqh));
     bottom: auto;
-    transform: translateY(-50%);
+    translate: -50% -50%;
     font-size: clamp(11px, min(1.25cqw, 2.45cqh), 20px);
   }
-  .coach-check {
+  .coach-hud:not([data-placed]) .coach-check {
     top: 100%;
     bottom: auto;
-    margin: 0.45em 0 0;
   }
+}
+/* Dragged: `LapHud` gives its place as shares of the room around it. */
+.coach-hud[data-placed] {
+  left: calc(var(--hud-edge) + (100% - 2 * var(--hud-edge)) * var(--hud-x));
+  top: calc(var(--hud-edge) + (100% - 2 * var(--hud-edge)) * var(--hud-y));
+  bottom: auto;
+  translate: calc(-100% * var(--hud-x)) calc(-100% * var(--hud-y));
 }
 /* Wide enough for "✕ 0.000 s short", so swapping words never moves it. */
 .coach-check-value {
   min-width: 7.9em;
 }
 .coach-tip {
+  /* Solid: the HUD may have been dragged under it. */
+  background: linear-gradient(rgb(21 23 28), rgb(7 8 10));
   font-size: var(--coach-text);
   line-height: 1.35;
   padding: 0.85em 1.15em;
@@ -168,17 +202,27 @@
     font-size: min(10px, 3cqw);
   }
 }
-/* The comparison HUD is wider than the gap between mirrors in a phone
-   preview. Give it its own row outside the picture until Drive opens. */
+/* The HUD is wider than the gap between mirrors in a phone preview. Give it
+   its own row outside the picture, where it stays put, until Drive opens. */
 @container (max-width: 450px) {
   .coach-view:not(.lap-coach.fixed *) {
-    --hud-height: 48px;
+    --hud-height: 66px;
     margin-bottom: var(--hud-height);
     .coach-hud {
-      top: calc(100% + var(--hud-height) / 2);
-      bottom: auto;
-      transform: translateY(-50%);
+      inset: 100% 0 auto;
+      height: var(--hud-height);
+      translate: none;
+      background: none;
       box-shadow: none;
+      pointer-events: none;
+    }
+    .coach-hud-trace {
+      flex: 1;
+      height: auto;
+    }
+    .coach-hud .coach-check {
+      top: auto;
+      bottom: 100%;
     }
   }
 }

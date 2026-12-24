@@ -92,6 +92,30 @@ export function buildCoachChecks(
   return { ends: checks.map((check) => check.toM), at };
 }
 
+/** Closer than this, two gear numbers under a pedal trace would touch. */
+const SHIFT_LABEL_M = 12;
+
+/**
+ * Where a lap changed gear, to number a trace of it. Of two shifts too close
+ * to label, the later one stays: the gear the corner is taken in. Worked out
+ * once for the lap, so numbers never come and go as the trace scrolls.
+ */
+export function gearShifts(grid: Float64Array, gears: Float32Array) {
+  const shifts: { distance: number; gear: number }[] = [];
+  let last = gears[0];
+  for (let i = 1; i < grid.length; i++) {
+    const gear = gears[i];
+    // The game passes through neutral on the way to the next gear.
+    if (gear <= 0 || gear === last) continue;
+    last = gear;
+    const distance = grid[i];
+    if (distance - (shifts.at(-1)?.distance ?? -Infinity) < SHIFT_LABEL_M)
+      shifts.pop();
+    shifts.push({ distance, gear });
+  }
+  return shifts;
+}
+
 /** Where each tyre meets the road, in metres right and ahead of the eye. */
 export const TYRES = [
   [-0.795, 2.45],
@@ -258,7 +282,8 @@ export function buildLapCoach(
       !!b &&
       time + lead < valueAt(grid, b.clock, d) - 0.005 &&
       (ahead < -CAR_LENGTH_M / 2 || Math.hypot(dx, dz) > CAR_LENGTH_M);
-    const i = lowerBound(grid, d);
+    const i = Math.min(lowerBound(grid, d), grid.length - 1);
+    const rpm = valueAt(grid, a.channels.rpm, d);
     const pedals = (lap: typeof a) => ({
       throttle: valueAt(grid, lap.channels.throttle, d) / 100,
       brake: valueAt(grid, lap.channels.brake, d) / 100,
@@ -278,11 +303,15 @@ export function buildLapCoach(
               aheadM: gapM - Math.round(gapM / edges.length) * edges.length,
             },
       time,
-      rpm: valueAt(grid, a.channels.rpm, d),
-      gear: a.channels.gear[Math.min(i, grid.length - 1)],
+      rpm,
+      /** Of 15 shift lights, how many are lit; null when revs weren't recorded. */
+      lights: rpm > 0 ? clamp(Math.round((rpm - 9000) / 200), 0, 15) : null,
+      gear: a.channels.gear[i],
       battery: a.ersRecorded.store
         ? clamp(valueAt(grid, a.channels.ersMj, d) / batteryMj, 0, 1)
         : null,
+      /** The game's deploy mode (`ersModeLabel`), null when not recorded. */
+      ersMode: a.ersRecorded.mode ? a.channels.ersMode[i] : null,
       pedals: pedals(a),
       reference: b ? pedals(b) : null,
       delta: gaps[0] ? valueAt(grid, gaps[0].gapS, d) : null,

@@ -1,31 +1,30 @@
 import { wellClass } from "../ui/surfaces";
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import {
   lowerBound,
   valueAt,
   type LapSeries,
   type LapSeriesSet,
 } from "../../analysis/lapTelemetryAnalysis";
-import { CHART_THEME, ERS_MODE_COLORS } from "../../constants/colors";
-import { LAP_INPUT_GHOST_STORAGE_KEY } from "../../constants/storage";
 import { cn } from "../../utils/cn";
 import { msToLapTime } from "../../utils/format";
 import { getTrackCorners } from "../../utils/tracks";
-import { readStoredBoolean, writeStoredBoolean } from "../../utils/storage";
-import { FocusToggle } from "../ui/FocusToggle";
 import { ersModeLabel, isF126 } from "./ers";
 import { useHoverDistance, useIsResting, type HoverStore } from "./hoverStore";
+import {
+  Battery,
+  DeployMode,
+  PedalTrace,
+  SteeringWheel,
+} from "./LapInstruments";
+import { signed, timeClass } from "./LapTipsList";
 import { BATTERY_GAUGE_MJ } from "./panes";
 import type { SlotLap } from "./types";
 
-/** Throttle/brake history drawn behind the cursor, like an onboard input trace. */
-const TRAIL_M = 250;
 /** Battery change over this stretch decides the Deploy/Harvest label. */
 const ERS_TREND_M = 30;
 /** Below this change (MJ over ERS_TREND_M) the battery reads as holding. */
 const ERS_TREND_MIN_MJ = 0.005;
-/** Full steering lock (±100%) drawn as a quarter turn of the wheel. */
-const WHEEL_LOCK_DEG = 90;
 /**
  * The header names a turn within this of its marker. Markers sit up to ~50 m
  * from the game's slowest point (see docs/lap-telemetry.md), and a corner's
@@ -69,9 +68,10 @@ function sectorLabel(
 }
 
 /**
- * Pinned onboard-style readout for the hovered distance: one input card per
- * lap, so skimming the traces shows what each driver was doing with their
- * feet, hands and battery. Keeps its height while idle to avoid layout jumps.
+ * What the onboard's HUD shows, pinned for the hovered distance: both laps'
+ * pedals along the road, then a line of numbers per lap, so skimming the
+ * traces shows what each driver was doing with their feet, hands and battery.
+ * Keeps its height while idle to avoid layout jumps.
  */
 export function LapReadout({
   series,
@@ -100,15 +100,6 @@ export function LapReadout({
     () => (track ? getTrackCorners(track, series.trackLengthM) : []),
     [track, series.trackLengthM],
   );
-  // Opt-in: the overlaid traces below already compare laps, so the cards
-  // stay a clean onboard view unless asked.
-  const [ghosting, setGhosting] = useState(() =>
-    readStoredBoolean(LAP_INPUT_GHOST_STORAGE_KEY),
-  );
-  const toggleGhosting = () => {
-    setGhosting(!ghosting);
-    writeStoredBoolean(LAP_INPUT_GHOST_STORAGE_KEY, !ghosting);
-  };
   // Lap A's clock, the one playback runs on.
   const lapA = series.laps[0];
   const elapsed =
@@ -126,80 +117,58 @@ export function LapReadout({
         ]
           .filter(Boolean)
           .join(" · ");
+  const gap =
+    shown === null || !series.gaps[0]
+      ? null
+      : valueAt(series.grid, series.gaps[0].gapS, shown);
 
   return (
-    // The cards sit side by side only where the readout is wide enough for
-    // two, not whenever the window is: the Track panel is narrow.
-    <div className={cn(wellClass, "@container px-3 py-2")}>
-      <div className="mb-1.5 flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="truncate font-mono text-2xs tabular-nums text-tone-500">
-            {head}
+    <div className={cn(wellClass, "@container px-3 py-2.5")}>
+      <div className="flex items-center justify-between gap-2 font-mono text-2xs tabular-nums">
+        <span className="truncate text-tone-500">{head}</span>
+        {gap !== null && (
+          <span
+            className={cn("shrink-0 font-medium", timeClass(gap))}
+            title="Lap A's gap to lap B here"
+          >
+            {signed(gap, " s")}
           </span>
-        </div>
-        {slots.length > 1 && (
-          <FocusToggle
-            label="Ghost compared lap"
-            value={ghosting}
-            onChange={toggleGhosting}
-          />
         )}
       </div>
-      <div className="grid gap-2 @2xl:grid-cols-2">
-        {slots.map((slot, slotIndex) => {
-          const lap = series.laps.find((entry) => entry.key === slot.key);
-          const gap = series.gaps.find((entry) => entry.key === slot.key);
-          // Each card ghosts the lap it is compared with: A for the
-          // comparisons, B for A, matching the gap and the tips.
-          const ghostKey = slots[slotIndex === 0 ? 1 : 0]?.key;
-          const ghost = ghosting
-            ? series.laps.find((entry) => entry.key === ghostKey)
-            : undefined;
-          return (
-            <InputCard
-              key={slot.key}
-              slot={slot}
-              lap={lap}
-              ghost={ghost}
-              grid={series.grid}
-              distance={shown}
-              // Gap is A's, so it reads "A +0.045" on the comparison's card.
-              gapS={
-                slotIndex > 0 && gap && shown !== null
-                  ? valueAt(series.grid, gap.gapS, shown)
-                  : null
-              }
-              showBattery={showBattery}
-            />
-          );
-        })}
+      <PedalTrace series={series} at={shown} className="my-2 h-22 text-xs" />
+      <div className="grid gap-x-6 gap-y-2 @2xl:grid-cols-2">
+        {slots.map((slot) => (
+          <LapNumbers
+            key={slot.key}
+            slot={slot}
+            lap={series.laps.find((entry) => entry.key === slot.key)}
+            grid={series.grid}
+            distance={shown}
+            showBattery={showBattery}
+          />
+        ))}
       </div>
     </div>
   );
 }
 
-function InputCard({
+function LapNumbers({
   slot,
   lap,
-  ghost,
   grid,
   distance,
-  gapS,
   showBattery,
 }: {
   slot: SlotLap;
   lap: LapSeries | undefined;
-  /** The compared lap, drawn faintly behind this one's inputs. */
-  ghost: LapSeries | undefined;
   grid: Float64Array;
   /** Cursor distance in metres. */
   distance: number | null;
-  gapS: number | null;
   showBattery: boolean;
 }) {
   const at = lap && distance !== null ? distance : null;
   const channels = lap?.channels;
-  // Read between grid points: snapping to the 2 m grid stepped the cards
+  // Read between grid points: snapping to the 2 m grid stepped the numbers
   // only ~12 times a second through slow corners during playback.
   const read = (values: Float32Array | undefined) =>
     at !== null && values ? valueAt(grid, values, at) : null;
@@ -216,20 +185,9 @@ function InputCard({
   // A sensor that was off fills with zeros; show a dash, not an empty store
   // or mode None.
   const battery = lap?.ersRecorded.store ? read(channels?.ersMj) : null;
-  const ersModeValue = lap?.ersRecorded.mode
-    ? readStep(channels?.ersMode)
-    : null;
+  const ersMode = lap?.ersRecorded.mode ? readStep(channels?.ersMode) : null;
   const recording = slot.candidate.recording;
-  const ersMode =
-    ersModeValue === null
-      ? null
-      : ersModeLabel(ersModeValue, isF126(recording));
-  // The gauge takes the deploy mode's colour; recordings without the mode
-  // channel keep the battery's.
-  const ersColor =
-    (ersModeValue !== null && ERS_MODE_COLORS[Math.round(ersModeValue)]) ||
-    CHART_THEME.harvest;
-  const ghostChannels = ghost?.channels;
+  const is2026 = isF126(recording);
 
   let ersTrend: "deploy" | "harvest" | null = null;
   if (showBattery && at !== null && channels && battery !== null) {
@@ -242,356 +200,122 @@ function InputCard({
   // never drains at full throttle in the recordings. So None plus a falling
   // battery is the derate, not a mislabelled mode.
   const derating =
-    ersModeValue !== null &&
-    Math.round(ersModeValue) === 0 &&
-    ersTrend === "deploy";
+    ersMode !== null && Math.round(ersMode) === 0 && ersTrend === "deploy";
 
   return (
-    <div
-      className={cn(wellClass, "flex flex-col gap-1.5 rounded-lg px-2.5 py-2")}
-      style={{
-        boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${slot.color} 28%, transparent)`,
-      }}
-    >
-      <div className="flex items-center justify-between gap-2 text-xs">
-        <span className="min-w-0 truncate text-tone-300">
+    <div className="flex items-center gap-2.5 text-xs">
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-1.5 text-tone-300">
           <span
-            className="mr-1.5 inline-block size-2 rounded-full align-middle"
+            className="size-2 shrink-0 rounded-full"
             style={{ backgroundColor: slot.color }}
           />
-          <span className="text-tone-500">{slot.slot}</span> {slot.label}
-          {/* Which lap this is, where the eye already is. */}
-          <span className="text-tone-500">
-            {" "}
-            ·{" "}
-            {!slot.candidate.recording.reference &&
-              `L${slot.candidate.ref.lapNumber} · `}
-            <span className="font-mono">
-              {msToLapTime(slot.candidate.lapTimeMs)}
-            </span>
-          </span>
-        </span>
-        {gapS !== null && (
-          <span className="shrink-0 font-mono text-2xs tabular-nums">
-            <span className="text-tone-600">A </span>
-            <span
-              className={cn(
-                gapS > 0.0005
-                  ? "text-behind"
-                  : gapS < -0.0005
-                    ? "text-ahead"
-                    : "text-tone-400",
-              )}
-            >
-              {gapS >= 0 ? "+" : "−"}
-              {Math.abs(gapS).toFixed(3)}
-            </span>
-          </span>
-        )}
+          <span className="text-tone-500">{slot.slot}</span>
+          <span className="truncate">{slot.label}</span>
+        </div>
+        {/* Which lap this is, where the eye already is. */}
+        <div className="mt-0.5 truncate font-mono text-2xs text-tone-500 tabular-nums">
+          {!recording.reference && `L${slot.candidate.ref.lapNumber} · `}
+          {msToLapTime(slot.candidate.lapTimeMs)}
+        </div>
       </div>
-
-      <div className="flex h-16 items-stretch gap-2.5">
-        <InputTrail
-          throttle={channels?.throttle}
-          brake={channels?.brake}
-          ghostThrottle={ghostChannels?.throttle}
-          ghostBrake={ghostChannels?.brake}
-          grid={grid}
-          end={at}
-        />
-        <div className="flex shrink-0 gap-1">
-          <InputBar
-            label="T"
-            readout={throttle === null ? "–" : `${Math.round(throttle)}`}
-            value={throttle}
-            ghostValue={read(ghostChannels?.throttle)}
-            max={100}
-            color={CHART_THEME.ahead}
-          />
-          <InputBar
-            label="B"
-            readout={brake === null ? "–" : `${Math.round(brake)}`}
-            value={brake}
-            ghostValue={read(ghostChannels?.brake)}
-            max={100}
-            color={CHART_THEME.behind}
-          />
-          {showBattery && (
-            <InputBar
-              label="ERS"
-              // Battery % is the store's share of BATTERY_GAUGE_MJ, the same as
-              // the recording's own `ers.store_energy` (J / 40,000).
-              readout={
-                battery === null ? (
-                  "–"
-                ) : (
-                  <>
-                    {Math.round((battery / BATTERY_GAUGE_MJ) * 100)}%
-                    {/* Always laid out so the percentage never shifts. */}
-                    <span
-                      className={cn(
-                        "ml-px text-[8px]",
-                        ersTrend === "harvest"
-                          ? "text-ahead"
-                          : ersTrend === "deploy"
-                            ? "text-warning"
-                            : "invisible",
-                      )}
-                      title={
-                        ersTrend === "harvest"
-                          ? "Charging"
-                          : ersTrend === "deploy"
-                            ? "Draining"
-                            : undefined
-                      }
-                    >
-                      {ersTrend === "harvest" ? "▲" : "▼"}
-                    </span>
-                  </>
-                )
-              }
-              wide
-              value={battery}
-              ghostValue={
-                ghost?.ersRecorded.store ? read(ghostChannels?.ersMj) : null
-              }
-              max={BATTERY_GAUGE_MJ}
-              color={ersColor}
-              title={battery === null ? undefined : `${battery.toFixed(2)} MJ`}
-            />
-          )}
-        </div>
-        <div className="relative flex w-10 shrink-0 items-center justify-center">
-          {ghostChannels && at !== null && (
-            <SteeringWheel
-              steering={read(ghostChannels.steering)}
-              className="absolute text-tone-300 opacity-25"
-            />
-          )}
-          <SteeringWheel
-            steering={steering}
-            className={cn(
-              "relative",
-              steering === null ? "text-tone-700" : "text-tone-300",
-            )}
-          />
-        </div>
-        <div className="flex w-14 shrink-0 flex-col items-end justify-center font-mono tabular-nums leading-none">
-          {/* Captioned so the big number never reads as a turn number. Each
-              size keeps the column's tight leading, so the three lines fit
-              the row and sit centred in it. */}
-          <span className="flex items-baseline gap-1">
-            <span className="text-[9px] uppercase text-tone-600">Gear</span>
-            <span className="text-2xl/none font-semibold text-tone-100">
-              {gear === null ? "–" : gear <= 0 ? "N" : Math.round(gear)}
-            </span>
-          </span>
-          <span className="mt-1.5 flex items-baseline gap-1">
-            <span className="text-sm/none text-tone-300">
-              {speed === null ? "–" : Math.round(speed)}
-            </span>
-            <span className="text-[9px] text-tone-600">km/h</span>
-          </span>
-          {showBattery && (
-            // Never empty, so the centred column cannot jump.
+      <Reading unit="gear" className="w-6">
+        <span className="text-xl/none font-semibold text-tone-100">
+          {gear === null ? "–" : gear <= 0 ? "N" : Math.round(gear)}
+        </span>
+      </Reading>
+      <Reading unit="km/h" className="w-7">
+        <span className="text-sm/none font-medium text-tone-200">
+          {speed === null ? "–" : Math.round(speed)}
+        </span>
+      </Reading>
+      <div className="grid shrink-0 grid-cols-[auto_1.5rem] gap-x-1 gap-y-1.5 text-right text-2xs/none text-tone-300 tabular-nums">
+        <span className="text-tone-600">T</span>
+        {throttle === null ? "–" : Math.round(throttle)}
+        <span className="text-tone-600">B</span>
+        {brake === null ? "–" : Math.round(brake)}
+      </div>
+      <SteeringWheel
+        steering={steering}
+        className={cn(
+          "w-8 shrink-0",
+          steering === null ? "text-tone-700" : "text-tone-300",
+        )}
+      />
+      {showBattery && (
+        <Reading
+          className="w-13"
+          unit={
             <span
-              className={cn(
-                "mt-1.5 flex items-center gap-1 text-[9px] font-semibold uppercase tracking-wide",
-                // The dot carries the mode's colour; the word stays ink.
-                derating ? "text-tone-600" : "text-tone-500",
-              )}
               title={
                 derating
                   ? "None selected; electrical power still tapering off"
                   : "ERS deploy mode"
               }
             >
-              {ersMode && !derating && (
-                <span
-                  aria-hidden
-                  className="size-1.5 shrink-0 rounded-full"
-                  style={{ backgroundColor: ersColor }}
-                />
+              {derating ? (
+                "Derating"
+              ) : ersMode !== null && Math.round(ersMode) > 0 ? (
+                <DeployMode mode={ersMode} is2026={is2026} />
+              ) : ersMode === null ? (
+                "–"
+              ) : (
+                ersModeLabel(ersMode, is2026)
               )}
-              {derating ? "Derating" : (ersMode ?? "–")}
             </span>
+          }
+        >
+          {/* Always laid out so the battery never shifts. */}
+          <span
+            aria-hidden
+            className={cn(
+              "mr-1 text-[8px]/none",
+              ersTrend === "harvest"
+                ? "text-ahead"
+                : ersTrend === "deploy"
+                  ? "text-warning"
+                  : "invisible",
+            )}
+            title={ersTrend === "harvest" ? "Charging" : "Draining"}
+          >
+            {ersTrend === "harvest" ? "▲" : "▼"}
+          </span>
+          {battery === null ? (
+            "–"
+          ) : (
+            <Battery
+              charge={battery / BATTERY_GAUGE_MJ}
+              mode={ersMode}
+              className="text-[10px]"
+            />
           )}
-        </div>
-      </div>
+        </Reading>
+      )}
     </div>
   );
 }
 
-/** Last stretch of throttle (green) and brake (red) up to the cursor, over the compared lap's faint ghost. */
-function InputTrail({
-  throttle,
-  brake,
-  ghostThrottle,
-  ghostBrake,
-  grid,
-  end,
+/** A number over its unit; both keep their line, so nothing jumps. */
+function Reading({
+  unit,
+  className,
+  children,
 }: {
-  throttle?: Float32Array;
-  brake?: Float32Array;
-  ghostThrottle?: Float32Array;
-  ghostBrake?: Float32Array;
-  grid: Float64Array;
-  /** Cursor distance in metres, the trail's right edge. */
-  end: number | null;
+  unit: ReactNode;
+  className?: string;
+  children: ReactNode;
 }) {
-  const path = (values?: Float32Array) => {
-    if (!values || end === null) return "";
-    const start = end - TRAIL_M;
-    const parts: string[] = [];
-    const lineTo = (distance: number, value: number) => {
-      const x = ((distance - start) / TRAIL_M) * 100;
-      const y = 100 - Math.min(100, Math.max(0, value));
-      parts.push(
-        `${parts.length === 0 ? "M" : "L"}${x.toFixed(2)} ${y.toFixed(2)}`,
-      );
-    };
-    // From the grid point before the window (clipped by the viewBox) to the
-    // cursor itself, so the trail scrolls smoothly instead of in 2 m steps.
-    for (
-      let i = Math.max(0, lowerBound(grid, start) - 1);
-      i < grid.length && grid[i] < end;
-      i += 1
-    )
-      lineTo(grid[i], values[i]);
-    lineTo(end, valueAt(grid, values, end));
-    return parts.join("");
-  };
-  return (
-    <svg
-      viewBox="0 -4 100 108"
-      preserveAspectRatio="none"
-      className="min-w-0 flex-1 rounded bg-tone-0/[0.015]"
-      aria-hidden
-    >
-      {[
-        { values: ghostBrake, color: CHART_THEME.behind },
-        { values: ghostThrottle, color: CHART_THEME.ahead },
-      ].map(({ values, color }) => (
-        <path
-          key={color}
-          d={path(values)}
-          fill="none"
-          stroke={color}
-          strokeOpacity={0.3}
-          strokeWidth={1.25}
-          vectorEffect="non-scaling-stroke"
-        />
-      ))}
-      <path
-        d={path(brake)}
-        fill="none"
-        stroke={CHART_THEME.behind}
-        strokeWidth={1.5}
-        vectorEffect="non-scaling-stroke"
-      />
-      <path
-        d={path(throttle)}
-        fill="none"
-        stroke={CHART_THEME.ahead}
-        strokeWidth={1.5}
-        vectorEffect="non-scaling-stroke"
-      />
-    </svg>
-  );
-}
-
-export function InputBar({
-  label,
-  readout,
-  wide = false,
-  value,
-  ghostValue,
-  max,
-  color,
-  title,
-}: {
-  label: string;
-  /** Value printed above the bar. */
-  readout: ReactNode;
-  /** Room for a "100%" readout. */
-  wide?: boolean;
-  value: number | null;
-  /** The compared lap's value, a dim bar behind this one: it shows only where it reaches higher. */
-  ghostValue: number | null;
-  max: number;
-  color: string;
-  title?: string;
-}) {
-  const level = (v: number) => Math.min(1, Math.max(0, v / max)) * 100;
-  const fill = value === null ? 0 : level(value);
   return (
     <div
-      className={cn("flex flex-col items-center gap-0.5", wide ? "w-8" : "w-5")}
-      title={title}
+      className={cn(
+        "flex shrink-0 flex-col items-end gap-1 tabular-nums",
+        className,
+      )}
     >
-      <span className="whitespace-nowrap font-mono text-2xs font-medium leading-none tabular-nums text-tone-400">
-        {readout}
+      <span className="flex h-5 items-center">{children}</span>
+      <span className="text-[9px]/none whitespace-nowrap text-tone-500">
+        {unit}
       </span>
-      <div className="relative w-5 flex-1 overflow-hidden rounded-sm bg-tone-0/[0.06]">
-        {ghostValue !== null && (
-          <div
-            className="absolute inset-x-0 bottom-0 opacity-30"
-            style={{ height: `${level(ghostValue)}%`, backgroundColor: color }}
-          />
-        )}
-        <div
-          className="absolute inset-x-0 bottom-0"
-          style={{ height: `${fill}%`, backgroundColor: color }}
-        />
-      </div>
-      <span className="text-[9px] leading-none text-tone-600">{label}</span>
     </div>
-  );
-}
-
-/** Wheel outline turned by the steering input. */
-export function SteeringWheel({
-  steering,
-  className,
-}: {
-  steering: number | null;
-  className?: string;
-}) {
-  const angle =
-    steering === null
-      ? 0
-      : (Math.min(100, Math.max(-100, steering)) / 100) * WHEEL_LOCK_DEG;
-  return (
-    <svg
-      viewBox="-20 -14 40 28"
-      className={cn("w-10", className)}
-      style={{ transform: `rotate(${angle.toFixed(1)}deg)` }}
-      aria-hidden
-    >
-      <path
-        d="M-18 -6 Q-18 -11 -13 -11 L13 -11 Q18 -11 18 -6 L18 6 Q18 11 13 11 L8 11 L5 6 L-5 6 L-8 11 L-13 11 Q-18 11 -18 6 Z"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth={1.6}
-        strokeLinejoin="round"
-      />
-      <rect
-        x={-7}
-        y={-6}
-        width={14}
-        height={8}
-        rx={1.5}
-        fill="currentColor"
-        opacity={0.35}
-      />
-      <line
-        x1={0}
-        y1={-11}
-        x2={0}
-        y2={-8}
-        stroke={CHART_THEME.behind}
-        strokeWidth={1.6}
-      />
-    </svg>
   );
 }
