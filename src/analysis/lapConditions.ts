@@ -6,7 +6,7 @@ import type {
 import { isRaceSessionType } from "../utils/sessionTypes";
 import { isWetCompound } from "./trackStrategyCompounds";
 
-const isRain = (weather: string) => /rain|storm/i.test(weather);
+export const isRain = (weather: string) => /rain|storm/i.test(weather);
 
 /** The last entry at or before a frame, or the first for an earlier frame. */
 function inForce<T extends { frame: number }>(log: T[], frame: number): T {

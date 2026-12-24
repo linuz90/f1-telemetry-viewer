@@ -69,6 +69,8 @@ export async function buildPngt(options: {
   sessionUid?: string;
   /** Session start as exported, local time with its offset. */
   timestamp?: string;
+  /** The car that recorded the file and its track, as 5.0.0-beta.4 and later write them. */
+  recordedBy?: { playerIndex: number; trackLengthM: number };
   /** The session JSON text and where the archive keeps it, deflated unless `stored`. */
   sessionData?: { path: string; text: string; stored?: boolean };
   /** The game's weather codes by frame. Makes the file a version 3 one. */
@@ -106,7 +108,7 @@ export async function buildPngt(options: {
   // Written by hand so the 64-bit UID stays an unquoted integer, as exported.
   zip.file(
     "session.json",
-    `{"session_uid": ${options.sessionUid ?? "6148745969696205249"}, "session_name": "Fixture", "session_type": ${JSON.stringify(options.sessionType ?? "Short Qualifying")}, "app_version": "5.0.0-beta.1", "game_year": 25, "formula": "F1 26", "game_version": "1.0", "timestamp": ${JSON.stringify(options.timestamp ?? "2026-10-05T20:49:14.000000+00:00")}, "track": {"id": 0, "name": ${JSON.stringify(options.track ?? "Melbourne")}}, "laps": {"count": 0, "session_best": null}}`,
+    `{"session_uid": ${options.sessionUid ?? "6148745969696205249"}, "session_name": "Fixture", "session_type": ${JSON.stringify(options.sessionType ?? "Short Qualifying")}, "app_version": "5.0.0-beta.1", "game_year": 25, "formula": "F1 26", "game_version": "1.0", "timestamp": ${JSON.stringify(options.timestamp ?? "2026-10-05T20:49:14.000000+00:00")}, "track": {"id": 0, "name": ${JSON.stringify(options.track ?? "Melbourne")}}, ${options.recordedBy ? `"player_index": ${options.recordedBy.playerIndex}, "track_length_m": ${options.recordedBy.trackLengthM}, ` : ""}"laps": {"count": 0, "session_best": null}}`,
   );
   // Version 3 packs whole numbers and names how; these keep each value as it is.
   const type = options.weather ? "i4" : "f4";

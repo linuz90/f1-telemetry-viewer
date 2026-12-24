@@ -34,7 +34,7 @@
     "test:strategy": "tsx --test tests/track-strategy.test.ts",
     "test:tyre-wear": "tsx --test tests/tyre-wear.test.ts",
     "test:lap-recording": "tsx --test tests/lap-recording.test.ts",
-    "test:lap-telemetry": "tsx --test tests/lap-telemetry.test.ts tests/reference-lap.test.ts",
+    "test:lap-telemetry": "tsx --test tests/lap-telemetry.test.ts tests/reference-lap.test.ts tests/reference-lap-blend.test.ts",
     "test:lap-energy": "tsx --test tests/lap-energy.test.ts",
     "test:track-map": "tsx --test tests/track-map.test.ts",
     "test:stint-compare": "tsx --test tests/stint-compare.test.ts",
@@ -50,6 +50,7 @@
     "generate-demo": "npx tsx scripts/generate-demo-data.ts",
     "generate-track-geometry": "tsx scripts/generate-track-geometry.ts",
     "generate-track-maps": "tsx scripts/generate-track-maps.ts",
+    "build-reference-laps": "tsx scripts/build-reference-laps.ts",
     "find-session": "bash scripts/find-session.sh",
     "start": "tsx server.ts"
   },
