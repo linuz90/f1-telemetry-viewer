@@ -20,21 +20,23 @@ async function fetchOptionalJson<T>(url: string): Promise<T | undefined> {
 }
 
 /**
- * The weather and clock a lap API's session response lacks. Both sources are
- * optional: without them the recording opens unlit by them.
+ * The weather and clock for a lap API whose session response has none, as Pits
+ * n' Giggles' has. Both sources are optional: without them the recording opens
+ * as one that never recorded them.
  */
 export async function fetchApiConditions<
   T extends Omit<LapRecordingManifest, "drivers">,
->(session: T, environmentUrl: string, sessionsUrl: string): Promise<T> {
+>(
+  session: T,
+  environmentUrl: string,
+  loadSession: (slug: string) => Promise<TelemetrySession>,
+): Promise<T> {
+  // The viewer's own server has already sent all the file and its session hold.
+  if (session.weather || session.weatherLog) return session;
   const [environment, paired] = await Promise.all([
-    session.weatherLog
-      ? undefined
-      : fetchOptionalJson<RecordedEnvironment>(environmentUrl),
-    session.sessionSlug &&
-    (session.weather === undefined || session.timeOfDay === undefined)
-      ? fetchOptionalJson<TelemetrySession>(
-          `${sessionsUrl}/${session.sessionSlug}`,
-        )
+    fetchOptionalJson<RecordedEnvironment>(environmentUrl),
+    session.sessionSlug
+      ? loadSession(session.sessionSlug).catch(() => undefined)
       : undefined,
   ]);
   return withRecordingConditions(session, environment, paired);

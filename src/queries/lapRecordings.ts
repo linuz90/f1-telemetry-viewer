@@ -1,4 +1,4 @@
-import { queryOptions } from "@tanstack/react-query";
+import { queryOptions, type QueryClient } from "@tanstack/react-query";
 import {
   buildRecordingPairing,
   openLapRecording,
@@ -20,7 +20,7 @@ import type {
   RecordedLap,
 } from "../utils/lapRecording/types";
 import { fetchApiConditions } from "./apiConditions";
-import type { Mode } from "./telemetry";
+import { sessionDetailQueryOptions, type Mode } from "./telemetry";
 
 /**
  * Opened recordings held in memory, keyed by recording slug: upload mode's
@@ -63,6 +63,7 @@ type ApiDriver = Omit<LapRecordingManifest["drivers"][number], "laps">;
  */
 async function fetchApiManifest(
   slug: string,
+  client: QueryClient,
 ): Promise<LapRecordingManifest | undefined> {
   const id = encodeURIComponent(slug);
   const [session, drivers, laps] = await Promise.all([
@@ -78,7 +79,9 @@ async function fetchApiManifest(
     ...(await fetchApiConditions(
       session,
       `${API_BASE}/sessions/${id}/environment`,
-      `${import.meta.env.BASE_URL}api/sessions`,
+      // The page behind usually holds this session already.
+      (paired) =>
+        client.fetchQuery(sessionDetailQueryOptions("api", paired, new Map())),
     )),
     drivers: drivers.map((driver) => ({
       ...driver,
@@ -172,11 +175,11 @@ export function lapRecordingManifestQueryOptions(
 ) {
   return queryOptions({
     queryKey: lapRecordingKeys.manifest(mode, slug),
-    queryFn: async (): Promise<LapRecordingManifest> => {
+    queryFn: async ({ client }): Promise<LapRecordingManifest> => {
       const held = store.get(slug) ?? (await loadReferenceLap(slug));
       if (held) return held.manifest;
       if (mode !== "api") throw new Error(`Lap recording not found: ${slug}`);
-      const manifest = await fetchApiManifest(slug);
+      const manifest = await fetchApiManifest(slug, client);
       if (!manifest) throw new Error(`Failed to load lap recording: ${slug}`);
       return manifest;
     },

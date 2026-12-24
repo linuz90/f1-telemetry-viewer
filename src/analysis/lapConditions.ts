@@ -15,8 +15,9 @@ function inForce<T extends { frame: number }>(log: T[], frame: number): T {
 
 /**
  * The game's clock when a lap began, and its weather, as far as the recording
- * tells. Without a record through the session, a save holds one clock and one
- * weather, both from the moment it was written, so a race's first lap can be an hour and a shower away from them.
+ * tells. Without a record through the session there is only the save's clock and
+ * weather, both from the moment it was written, so a race's first lap can be an
+ * hour and a shower away from them.
  */
 export function lapConditions(
   manifest: Pick<

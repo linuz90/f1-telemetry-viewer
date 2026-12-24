@@ -49,8 +49,8 @@ export function sessionTime(layout: string, timeOfDay?: number) {
     6, 20.5, 15,
   ];
   return {
-    minutes: timeOfDay || start * 60,
-    recorded: !!timeOfDay,
+    minutes: timeOfDay ?? start * 60,
+    recorded: timeOfDay !== undefined,
     rise,
     set,
     peak,

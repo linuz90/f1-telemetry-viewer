@@ -467,7 +467,7 @@ export async function openLapArchive(
  * the manifest, completeness rules, pairing, or anything else a manifest is
  * computed from changes.
  */
-export const LAP_MANIFEST_CACHE_VERSION = 7;
+export const LAP_MANIFEST_CACHE_VERSION = 8;
 
 /**
  * Open a `.pngt` and build its manifest: session metadata, drivers, and every
@@ -662,16 +662,20 @@ function environmentLogs({
   const times = valueChanges(clock, frames, (minutes) =>
     Number.isFinite(minutes) ? minutes : undefined,
   );
+  // Zero for the first two seconds, before the game describes the session, and
+  // throughout offline events that never set the clock. A race's lap 1 starts
+  // in those seconds, so it takes the first real time.
+  const set = times?.findIndex(([, minutes]) => minutes > 0) ?? -1;
   return {
     weatherLog: valueChanges(
       weather,
       frames,
       (code) => WEATHER_NAMES[code],
     )?.map(([frame, name]) => ({ frame, weather: name })),
-    // Offline events that never set the clock record zero throughout.
-    clockLog: times?.some(([, minutes]) => minutes > 0)
-      ? times.map(([frame, timeOfDay]) => ({ frame, timeOfDay }))
-      : undefined,
+    clockLog:
+      set < 0
+        ? undefined
+        : times?.slice(set).map(([frame, timeOfDay]) => ({ frame, timeOfDay })),
   };
 }
 

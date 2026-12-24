@@ -816,6 +816,13 @@ test("a recorded clock times each lap, unless the event never set it", async () 
   assert.ok(
     recorded.clockMarks![2].distance > recorded.clockMarks![1].distance,
   );
+  // Zero until the game describes the session: the first real time instead.
+  const early = await open_([0, 0, 722]);
+  assert.equal(early.timeOfDay, 722);
+  assert.deepEqual(
+    early.clockMarks?.map((mark) => mark.timeOfDay),
+    [722],
+  );
   // All zero: worked back from the save instead.
   assert.equal((await open_([0, 0, 0])).timeOfDay, 900.5);
 });
@@ -978,7 +985,7 @@ test("the lap API's conditions are requested only where the session lacks them",
     const filled = await fetchApiConditions(
       { sessionSlug: "race", ...session } as LapRecordingManifest,
       "/environment",
-      "/sessions",
+      async (slug) => (await fetch(`/sessions/${slug}`)).json(),
     );
     return [filled.weather, filled.weatherLog?.length, requested] as const;
   };
@@ -994,6 +1001,8 @@ test("the lap API's conditions are requested only where the session lacks them",
     await get({ weather: "Storm", timeOfDay: 60, weatherLog: [] }),
     ["Storm", 0, []],
   );
+  // The viewer's own server, for a recording from before environment sensors.
+  assert.deepEqual(await get({ weather: "Storm" }), ["Storm", undefined, []]);
   // No paired session to ask for.
   assert.deepEqual(await get({ sessionSlug: undefined }), [
     undefined,
