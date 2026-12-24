@@ -28,6 +28,7 @@ export interface Circuit {
     edge?: string;
     crowd?: string;
     palmLeaf?: string;
+    canopy?: [string, string];
     fenceBoards?: boolean;
     darkBoards?: boolean;
     grassBanks?: boolean;
@@ -696,11 +697,14 @@ export function buildCircuit(
   }
   for (const [m, w, h, color, kind] of detail.gantries) {
     const f = gate(m);
-    if (kind === "wing") {
+    if (kind === "wing" || kind === "arch") {
+      const arch = kind === "arch";
+      const frame = arch ? "pearl" : color;
+      const glazing = arch ? color : "carbon";
       // A glazed bridge tapering to a point at each end. Its supports
       // are buildings, placed separately to match the pit complex.
       const point = (t: number, z: number, y: number) =>
-        at(f, (w * t) / 2, h + 7 + y * (1 - t * t)).add(
+        at(f, (w * t) / 2, h + (arch ? 0.55 : 1) * (7 + y * (1 - t * t))).add(
           new T.Vector3(-f.nz * z, 0, f.nx * z),
         );
       for (let i = -16; i < 16; i++) {
@@ -716,27 +720,40 @@ export function buildCircuit(
               point(a, z, high),
               ink,
             );
-          panel(-7, -4, color);
+          panel(-7, -4, frame);
           const section = Math.abs(a + b) / 2;
           panel(
             -4,
             4,
             section < 0.53
-              ? "carbon"
+              ? glazing
               : section > 0.62 && section < 0.82
                 ? "glass"
-                : color,
+                : frame,
           );
-          panel(4, 7, color);
+          panel(4, 7, frame);
           const y = side * 7;
           face(
             point(a, -10, y),
             point(b, -10, y),
             point(b, 10, y),
             point(a, 10, y),
-            color,
+            frame,
           );
         }
+      }
+      if (arch) {
+        const half = Math.min(0.4, (name.aspect * 2.2) / w);
+        words.add(
+          [
+            point(half, -10.04, -2),
+            point(-half, -10.04, -2),
+            point(-half, -10.04, 2),
+            point(half, -10.04, 2),
+          ],
+          wordUv(name),
+          bright,
+        );
       }
       continue;
     }
@@ -838,8 +855,8 @@ export function buildCircuit(
     const put = local(m, s, o);
     // Repeated fabric bays with a raised mast and a scalloped front edge.
     const bays = Math.max(1, Math.round(l / 18));
-    // Warm the fabric as the lamps come up, keeping the folds visible.
-    const fabric = ["#786b59", "#897965"].map(
+    // Tint the fabric as the lamps come up, keeping the folds visible.
+    const fabric = (detail.style?.canopy ?? ["#786b59", "#897965"]).map(
       (ink) =>
         "#" +
         new T.Color(paint.pearl)
@@ -1029,6 +1046,56 @@ export function buildCircuit(
         put(w / 2, h * t, 0, w, 0.55, 0.6, "steel");
         put(w / 2, h * t, 0, 0.6, 0.55, l, "steel");
       }
+      continue;
+    }
+    if (kind === "lattice" || kind === "lantern") {
+      const tower = kind === "lantern";
+      const f = gate(m);
+      const base = roadside(m, s, o + w / 2);
+      const band = rings(f, base, w, l, tower ? 0.46 : 0.76, -5);
+      if (tower) {
+        band(0.46, 0, "concrete");
+        band(0.8, h * 0.62, "glass");
+        band(1, h * 0.84, "carbon");
+        band(1, h * 0.86, "steel");
+        band(0, h, "glass");
+      } else {
+        for (let y = 0; y < h * 0.83; y += 3.5) {
+          band(0.76, y, "glass");
+          band(0.77, y + 1.18, "pearl");
+        }
+        band(0, h * 0.9, "steel");
+      }
+      // Stagger the facets by half a bay on alternate rows. The tower
+      // flares from its foot, the shell curves back over the glass.
+      const bays = tower ? 18 : Math.ceil((Math.PI * (l + w)) / 5);
+      const rows = tower ? 10 : 14;
+      const lights = tower
+        ? ["#742839", "#225748", "#6a7071", "#494c4b", "#727477", "#464b4f"]
+        : ["#b8bdc6", "#97102b", "#570f2c", "#361327", "#13161d", "#1a1e22"];
+      const point = (i: number, j: number) => {
+        const a = (i * Math.PI) / bays;
+        const t = j / rows;
+        const r = tower ? 0.47 + 0.34 * t : 0.79 + 0.21 * Math.sin(Math.PI * t);
+        const x = (w * r * Math.cos(a)) / 2;
+        const z = (l * r * Math.sin(a)) / 2;
+        const y = h * (tower ? t * 0.62 : 0.36 + 0.64 * t);
+        return new T.Vector3(
+          base.x + f.nx * x - f.nz * z,
+          base.y + y,
+          base.z + f.nz * x + f.nx * z,
+        );
+      };
+      for (let j = 1; j < rows; j++)
+        for (let i = j % 2; i < bays * 2; i += 2) {
+          const ink =
+            !tower && random() < 0.6
+              ? "#10161c"
+              : lights[Math.floor(random() * lights.length)];
+          const left = point(i - 1, j),
+            right = point(i + 1, j);
+          face(left, point(i, j + 1), right, point(i, j - 1), ink, KIND.glow);
+        }
       continue;
     }
     if (kind === "tower" || kind === "dome" || kind === "drum") {
