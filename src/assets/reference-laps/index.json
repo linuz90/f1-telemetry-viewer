@@ -1,7 +1,11 @@
 {
-  "miami": {
-    "lapTimeMs": 85728,
-    "trackLengthM": 5410
+  "catalunya": {
+    "lapTimeMs": 72597,
+    "trackLengthM": 4664
+  },
+  "imola": {
+    "lapTimeMs": 74278,
+    "trackLengthM": 4910
   },
   "spa": {
     "lapTimeMs": 103459,

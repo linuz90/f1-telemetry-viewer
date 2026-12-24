@@ -309,8 +309,12 @@ export function LapTelemetrySection({
 
   // Built in rather than recorded, so it stays out of the pools above.
   const reference = useMemo(
-    () => family && referenceCandidate(family),
-    [family?.track, family?.formulaKey],
+    () =>
+      // Until the recordings are listed, it would open in place of real laps.
+      family && !recordingsLoading
+        ? referenceCandidate(family.track, family.formulaKey)
+        : undefined,
+    [family?.track, family?.formulaKey, recordingsLoading],
   );
 
   const trackSlugs = useMemo(
@@ -577,16 +581,27 @@ export function LapTelemetrySection({
             !(selected[0] && sameLapRef(c.ref, selected[0].ref)),
         )
         .sort((a, b) => a.lapTimeMs - b.lapTimeMs)[0];
+    // Pits n' Giggles' server doesn't say which laps have a position, but lap
+    // B's own trace does.
+    const b = selected[1];
     return {
       lap:
         filmed(familyPool) ??
         filmed(bestLapCandidates(trackRecordings)) ??
+        (b?.isPlayer && preparedLaps?.[1]?.position ? b : undefined) ??
         reference,
       recording: recordings.some(
         (r) => r.position && r.playerIndex !== undefined,
       ),
     };
-  }, [familyPool, trackRecordings, recordings, selected, reference]);
+  }, [
+    familyPool,
+    trackRecordings,
+    recordings,
+    selected,
+    preparedLaps,
+    reference,
+  ]);
 
   const ownRecordingSlug = ownRecording?.id;
   const slots = useMemo(

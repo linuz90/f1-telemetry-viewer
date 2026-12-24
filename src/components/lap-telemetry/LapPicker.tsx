@@ -324,7 +324,7 @@ export function LapPicker({
     <Modal
       onClose={onClose}
       title={`Choose lap ${slotName}`}
-      description="Only laps recorded start to finish are listed."
+      description="Recorded laps are listed only when they are whole, start to finish."
       className="max-h-[85vh] max-w-2xl overflow-hidden"
     >
       <div ref={bodyRef} className="flex min-h-0 flex-col gap-3 px-5 pb-5">
@@ -365,7 +365,9 @@ export function LapPicker({
                         }}
                       />
                       <span className="truncate text-sm text-tone-200">
-                        {driverLabel(lap.driverName, lap.isPlayer)}
+                        {lap.recording.reference
+                          ? recordingLabel(lap.recording)
+                          : driverLabel(lap.driverName, lap.isPlayer)}
                       </span>
                       <span
                         className={cn(

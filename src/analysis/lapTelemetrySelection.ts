@@ -67,7 +67,7 @@ export function parseLapRefs(param: string | null): LapRef[] {
     const [recordingSlug, driver, lap] = fields;
     if (
       fields.length !== 3 ||
-      !/^[a-z0-9-]+$/.test(recordingSlug) ||
+      !/^(reference:)?[a-z0-9-]+$/.test(recordingSlug) ||
       !/^\d+$/.test(driver) ||
       !/^\d+$/.test(lap)
     ) {
@@ -248,11 +248,14 @@ export function bestLapCandidates(
 
 /** The built-in reference lap for a circuit and formula, where there is one. */
 export function referenceCandidate(
-  family: Pick<LapFamily, "track" | "formulaKey">,
+  track: string,
+  formulaKey: string,
   references: readonly LapRecordingSummary[] = REFERENCE_LAPS,
 ): LapCandidate | undefined {
   return bestLapCandidates(
-    references.filter((recording) => isInFamily(recording, family)),
+    references.filter((recording) =>
+      isInFamily(recording, { track, formulaKey }),
+    ),
   )[0];
 }
 

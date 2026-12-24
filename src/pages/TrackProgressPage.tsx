@@ -53,6 +53,7 @@ import {
   parseLapRefs,
   recordedLapTracks,
 } from "../analysis/lapTelemetrySelection";
+import { REFERENCE_LAPS } from "../utils/lapRecording/referenceLap";
 import { TrackFlag } from "../components/TrackFlag";
 import { Badge } from "../components/ui/Badge";
 import { Button, buttonVariants } from "../components/ui/Button";
@@ -192,7 +193,7 @@ export function TrackProgressPage() {
   );
   // The URL's kind wins; a lap link that names none means its first lap's.
   const linkedLap = parseLapRefs(searchParams.get(LAPS_QUERY_PARAM))[0];
-  const linkedRecording = lapRecordings.find(
+  const linkedRecording = [...lapRecordings, ...REFERENCE_LAPS].find(
     ({ id }) => id === linkedLap?.recordingSlug,
   );
   const wantedLapKinds = [
@@ -269,8 +270,11 @@ export function TrackProgressPage() {
     .join("|");
 
   const lapTracks = useMemo(
-    () => recordedLapTracks(lapRecordings, activeFormulaKey),
-    [activeFormulaKey, lapRecordings],
+    () =>
+      recordingsLoading
+        ? []
+        : recordedLapTracks(lapRecordings, activeFormulaKey),
+    [activeFormulaKey, lapRecordings, recordingsLoading],
   );
   const recordedLapTabs =
     lapTracks.find(({ id }) => id === canonicalTrackId)?.kinds ?? [];

@@ -29,7 +29,8 @@ export interface ReferenceLapData {
   gear: number[];
 }
 
-const SLUG_PREFIX = "reference-lap-";
+/** Recording slugs come from file names, which never hold a colon. */
+const SLUG_PREFIX = "reference:";
 /** The one driver and lap a reference recording holds. */
 const DRIVER_INDEX = 0;
 const LAP_NUMBER = 1;

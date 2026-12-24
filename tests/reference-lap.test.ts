@@ -130,31 +130,29 @@ for (const file of readdirSync(new URL("reference-laps/", ASSETS))) {
 test("a reference lap opens like a recording and serves only its one lap", async () => {
   const data = read<ReferenceLapData>("reference-laps/spielberg.json");
   const opened = openReferenceLap("spielberg", data);
-  const { ref } = referenceCandidate({ track: "Austria", formulaKey: KEY })!;
+  const { ref } = referenceCandidate("Austria", KEY)!;
   assert.equal(opened.manifest.id, ref.recordingSlug);
   assert.equal(referenceTrackId(ref.recordingSlug), "spielberg");
-  assert.equal(referenceTrackId("short-qualifying-austria-1"), undefined);
+  // A file somebody named after it stays a recording.
+  assert.equal(referenceTrackId("reference-lap-spielberg"), undefined);
   assert.deepEqual(parseLapRefs(serializeLapRefs([ref])), [ref]);
   assert.ok(await opened.readLap(ref.driverIndex, ref.lapNumber));
   assert.equal(await opened.readLap(1, 1), undefined);
 });
 
 test("the reference stands in only where the player has no lap", () => {
-  const reference = referenceCandidate({ track: "Austria", formulaKey: KEY })!;
+  const reference = referenceCandidate("Austria", KEY)!;
   const mine = bestLapCandidates([recording()]);
   assert.equal(defaultLapA(mine, { reference })?.isPlayer, true);
   // Someone else's lap is not yours, however quick.
   const theirs = bestLapCandidates([recording({ playerIndex: undefined })]);
   assert.equal(defaultLapA(theirs, { reference }), reference);
   assert.equal(defaultLapA([], { reference }), reference);
-  assert.equal(
-    referenceCandidate({ track: "Austria", formulaKey: "f1-25" }),
-    undefined,
-  );
+  assert.equal(referenceCandidate("Austria", "f1-25"), undefined);
 });
 
 test("the reference is offered last and never as the fastest driven lap", () => {
-  const reference = referenceCandidate({ track: "Austria", formulaKey: KEY })!;
+  const reference = referenceCandidate("Austria", KEY)!;
   const pool = bestLapCandidates([recording()]);
   const me = pool.find((lap) => lap.isPlayer)!;
   const presets = resolvePresets(me, pool, "A", reference);
