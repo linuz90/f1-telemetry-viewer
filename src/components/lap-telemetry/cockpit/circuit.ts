@@ -69,7 +69,12 @@ export interface Circuit {
   poles: [...Span, number, number, number, number?][];
   cableways?: [...Span, setback: number, height: number][];
   palms?: [...Span, spacing: number, setback: number, height: number][];
-  tunnels?: [from: number, to: number, height: number, solidSide: Side][];
+  tunnels?: [
+    from: number,
+    to: number,
+    height: number,
+    solidSide: Side | "both",
+  ][];
   decks?: [from: number, to: number, shoulder: number, fascia: string][];
   viaducts?: [
     x1: number,
@@ -704,8 +709,10 @@ export function buildCircuit(
     at(end, -end.width / 2, 0.016),
     "white",
   );
-  // Follow the crossfall and curve, with the gallery open between piers.
+  // Only the open gallery gets daylight between piers and a luminous ceiling.
   for (const [from, to, h, solid] of detail.tunnels ?? []) {
+    const enclosed = solid === "both";
+    const rib = enclosed ? 0.4 : 0.09;
     const edge = (m: number, s: Side, y: number) => roadside(m, s, 1, y);
     for (let m = from; m < to; m += 4) {
       const end = Math.min(m + 4, to);
@@ -714,15 +721,15 @@ export function buildCircuit(
         edge(end, "L", h),
         edge(end, "R", h),
         edge(m, "R", h),
-        "#85837f",
-        KIND.fixture,
+        enclosed ? "#765c50" : "#85837f",
+        enclosed ? KIND.plain : KIND.fixture,
       );
       face(
         edge(m, "L", h - 0.04),
         edge(m, "R", h - 0.04),
-        edge(m + 0.09, "R", h - 0.04),
-        edge(m + 0.09, "L", h - 0.04),
-        "pearl",
+        edge(m + rib, "R", h - 0.04),
+        edge(m + rib, "L", h - 0.04),
+        enclosed ? "#59453e" : "pearl",
       );
       for (const s of ["L", "R"] as const) {
         const put = local(m, s, 1);
@@ -730,7 +737,9 @@ export function buildCircuit(
           const point = (at: number, y: number) => roadside(at, s, off, y);
           face(point(m, a), point(end, a), point(end, b), point(m, b), color);
         };
-        if (s === solid) {
+        if (enclosed) {
+          panel(-1, h, "#806961");
+        } else if (s === solid) {
           panel(-1, h, "#e8d9bf");
           for (let k = m; k < end; k++)
             local(k, s, 1)(0, h / 2, 0, 0.06, h, 0.018, "stone");
@@ -739,8 +748,9 @@ export function buildCircuit(
         } else if ((m - from) % 8 === 0) {
           put(0, h / 2 - 1, 0, 0.58, h + 2, 0.72, "pearl");
         }
-        put(-0.65, h - 0.25, 0, 0.38, 0.25, 1.15, "glow", "fixture");
-        panel(s === solid ? h : h - 0.45, h + 0.75, "pearl");
+        if (!enclosed || (m - from) % 8 === 0)
+          put(-0.65, h - 0.25, 0, 0.38, 0.25, 1.15, "glow", "fixture");
+        panel(enclosed || s === solid ? h : h - 0.45, h + 0.75, "pearl");
       }
     }
   }

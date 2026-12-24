@@ -28,7 +28,7 @@ const SUN: Record<
   spa: [6.0, 21.6, 15],
   zandvoort: [6.6, 21.0, 15],
   monza: [7.0, 19.7, 15],
-  madring: [7.4, 20.6, 15],
+  madring: [7.4, 20.6, 15, 62],
   baku: [6.6, 18.9, 15],
   "marina-bay": [7.0, 19.1, 20],
   // The main canopy shades the outer apron at 16:18.
@@ -90,6 +90,7 @@ const AZIMUTH: Record<string, number> = {
   montreal: 1.97,
   spa: 1.43,
   monza: 1.32,
+  madring: 1.5,
   zandvoort: 2.83,
   baku: 2.82,
   "mexico-city": 0.89,
