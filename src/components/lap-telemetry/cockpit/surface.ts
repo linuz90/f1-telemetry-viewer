@@ -13,6 +13,7 @@ export function asphalt(
   light: Lighting,
   shade: CarShade,
   color = "#72716e",
+  tunnels: Circuit["tunnels"] = [],
 ) {
   const positions: number[] = [],
     wear: number[] = [],
@@ -32,6 +33,16 @@ export function asphalt(
   geometry.setAttribute("position", new T.Float32BufferAttribute(positions, 3));
   geometry.setAttribute("wear", new T.Float32BufferAttribute(wear, 4));
   geometry.setIndex(indices);
+  // Fade rain and open-air lighting over the first and last 12 m under a roof.
+  const cover = new Float32Array(2 * (gates.length + 1));
+  for (const [a, b] of tunnels)
+    for (let m = Math.ceil(a); m < b; m++)
+      cover[m * 2] = cover[m * 2 + 1] = T.MathUtils.smoothstep(
+        Math.min(m - a, b - m),
+        0,
+        12,
+      );
+  geometry.setAttribute("cover", new T.BufferAttribute(cover, 1));
   const mat = new T.MeshLambertMaterial({
     color,
     side: T.DoubleSide,
@@ -48,18 +59,19 @@ export function asphalt(
       // A sunlit road's direct light, to tell how much of it a point gets.
       full: { value: (sunColor.g * sunIntensity * key.y) / Math.PI },
       skyline: { value: light.sky.horizon },
-      wet: { value: light.wet },
+      rain: { value: light.wet },
+      lamps: { value: light.lamps },
     });
     shader.vertexShader =
-      "attribute vec4 wear; varying vec4 vRoad; varying vec3 vWorld;\n" +
+      "attribute vec4 wear; attribute float cover; varying float roof; varying vec4 vRoad; varying vec3 vWorld;\n" +
       shader.vertexShader.replace(
         "#include <begin_vertex>",
-        "#include <begin_vertex>\nvRoad=wear; vWorld=position;",
+        "#include <begin_vertex>\nroof=cover; vRoad=wear; vWorld=position;",
       );
     shader.fragmentShader =
       `
  varying vec4 vRoad; varying vec3 vWorld;
- uniform vec2 toSun; uniform vec3 sheen,skyline; uniform float full,wet;
+ uniform vec2 toSun; uniform vec3 sheen,skyline; uniform float full,rain,lamps; varying float roof;
  ${NOISE}
  ${CAR_SHADE}
  ` +
@@ -67,6 +79,7 @@ export function asphalt(
         .replace(
           "#include <color_fragment>",
           `
+ float wet=rain*(1.-roof);
  float d=vRoad.x, x=vRoad.y, amount=vRoad.z;
  float noise=noise2d(vec2(d*.066,x*1.6));
  float dry=noise2d(vec2(d*.18,x*9.));
@@ -94,7 +107,7 @@ export function asphalt(
  // Stones in the surface, some of them bright.
  float stone=close>0.?noise2d(vRoad.xy*75.):.5;
  diffuseColor.rgb*=1.+(stone-.5)*.3*close*close+.5*smoothstep(.93,.99,stone)*close*close;
- diffuseColor.rgb*=1.-.38*wet;
+ diffuseColor.rgb*=(1.-.38*wet)*(1.-.66*roof*lamps);
  `,
         )
         .replace("#include <aomap_fragment>", underCar)
@@ -107,7 +120,7 @@ export function asphalt(
  float graze=pow(1.-abs(look.y),10.);
  float facing=pow(max(0.,dot(normalize(look.xz),toSun)),4.);
  float lit=clamp(reflectedLight.directDiffuse.g/max(.001,diffuseColor.g*full),0.,1.);
- outgoingLight+=sheen*facing*graze*lit*(.75+.5*noise);
+ outgoingLight+=sheen*(1.-roof)*facing*graze*lit*(.75+.5*noise);
  float puddles=smoothstep(.35,.75,noise2d(vec2(d*.05,across*.5)));
  outgoingLight=mix(outgoingLight,skyline*.9,wet*pow(1.-abs(look.y),4.)*(.3+.45*puddles));
  #include <opaque_fragment>`,
@@ -245,6 +258,9 @@ export function landscape(
   const samples = gates.filter(
     (_, i) => i % 9 === 0 && !detail.decks?.some(([a, b]) => i >= a && i <= b),
   );
+  const cuts = (detail.terrain.cuts ?? []).flatMap(([a, b]) =>
+    gates.slice(a, b).filter((_, i) => i % 5 === 0),
+  );
   const xs = samples.map((p) => p.x),
     zs = samples.map((p) => p.z);
   const step = 14,
@@ -343,6 +359,14 @@ export function landscape(
           (Math.min(0, across) * height) / o;
         h = T.MathUtils.lerp(h, Math.min(h, roof), influence);
       }
+      // A triangle can span both streets at a steep hairpin. Lower the
+      // whole cell under the cut even when the upper street is nearer.
+      for (const f of cuts)
+        if (
+          (x - f.x) ** 2 + (z - f.z) ** 2 <
+          (step * Math.SQRT2 + f.width / 2) ** 2
+        )
+          h = Math.min(h, f.y - 1);
       positions.push(x, h, z);
       if (i && j) indices.push(k - nx - 1, k - nx, k, k - nx - 1, k, k - 1);
     }
@@ -352,8 +376,12 @@ export function landscape(
   const n = positions.length / 3;
   const { trees } = detail.style ?? {};
   // Away from the track the land is woods, seen as a darker green.
-  const ground = new T.Color(trees ? "#646f3d" : "#8d8674"),
-    woods = new T.Color(trees ? "#48553a" : "#8d8674");
+  const ground = new T.Color(
+      detail.terrain.ground ?? (trees ? "#646f3d" : "#8d8674"),
+    ),
+    woods = new T.Color(
+      detail.terrain.ground ?? (trees ? "#48553a" : "#8d8674"),
+    );
   g.setAttribute(
     "color",
     new T.Float32BufferAttribute(

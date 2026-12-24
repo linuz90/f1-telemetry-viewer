@@ -38,6 +38,7 @@ export const KIND = {
   paint: 4,
   glow: 5,
   glass: 6,
+  fixture: 7,
 } as const;
 export type Kind = keyof typeof KIND;
 
@@ -122,7 +123,7 @@ export function worldMaterial(
         .replace("#include <aomap_fragment>", underCar)
         .replace(
           "#include <opaque_fragment>",
-          `if(vKind>5.5){
+          `if(vKind>5.5&&vKind<6.5){
  vec3 look=normalize(vWorld-cameraPosition), off=reflect(look,facet);
  float glance=pow(1.-abs(dot(look,facet)),4.);
  outgoingLight=mix(outgoingLight,mix(skyline,overhead,smoothstep(0.,.35,off.y))*.8,.16+.6*glance);
@@ -131,7 +132,7 @@ export function worldMaterial(
         )
         .replace(
           "#include <emissivemap_fragment>",
-          "#include <emissivemap_fragment>\nif(vKind>4.5&&vKind<5.5) totalEmissiveRadiance+=vColor.rgb*lamps*1.9;",
+          "#include <emissivemap_fragment>\nif(vKind>4.5&&vKind<5.5) totalEmissiveRadiance+=vColor.rgb*lamps*1.9;\nif(vKind>6.5) totalEmissiveRadiance+=vColor.rgb*1.9;",
         );
   };
   return mat;

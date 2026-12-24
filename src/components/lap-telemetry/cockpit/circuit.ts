@@ -40,7 +40,7 @@ export interface Circuit {
   kerbs: [...Span, string?][];
   /** Public road markings, inset from the edge. Omit dash length for a solid line. */
   lanes?: [...Span, inset: number, dash?: number, gap?: number][];
-  walls: Record<Side, [number, number, string, number?][]>;
+  walls: Record<Side, [number, number, string, number?, number?][]>;
   bankedRunoff?: Span[];
   vergeLimit?: [...Span, width: number][];
   runoff: [...Span, number, number, string][];
@@ -69,6 +69,7 @@ export interface Circuit {
   poles: [...Span, number, number, number, number?][];
   cableways?: [...Span, setback: number, height: number][];
   palms?: [...Span, spacing: number, setback: number, height: number][];
+  tunnels?: [from: number, to: number, height: number, solidSide: Side][];
   decks?: [from: number, to: number, shoulder: number, fascia: string][];
   viaducts?: [
     x1: number,
@@ -85,6 +86,8 @@ export interface Circuit {
   fenceBanners?: [...Span, string, top?: number][];
   terrain: {
     flat?: boolean;
+    cuts?: [from: number, to: number][];
+    ground?: string;
     axis: [number, number];
     hills: [number, Side, number, number, number][];
     ridge: number[][];
@@ -107,6 +110,7 @@ const paint: Record<string, string> = {
   navy: "#23407f",
   indigo: "#3d2f86",
   rail: "#949a9e",
+  whiteRail: "#dedbd1",
   stone: "#8b877e",
   gravel: "#aba08e",
   wine: "#6b2540",
@@ -126,6 +130,7 @@ const paint: Record<string, string> = {
   tile: "#96503a",
   glass: "#3a444e",
   glow: "#fff0cf",
+  litWindow: "#554f46",
   edge: "#d2cfc6",
 };
 
@@ -151,6 +156,7 @@ const texture: Record<string, Kind> = {
   grass: "grass",
   gravel: "gravel",
   glow: "glow",
+  litWindow: "glow",
   glass: "glass",
 };
 
@@ -464,7 +470,9 @@ export function buildCircuit(
   const dark = new T.Color("#22252b"),
     bright = new T.Color("#e9e8e3");
   const len = gates.length;
-  scene.add(asphalt(gates, coach, light, shade, detail.style?.road));
+  scene.add(
+    asphalt(gates, coach, light, shade, detail.style?.road, detail.tunnels),
+  );
   const terrainHeight = landscape(
     scene,
     detail,
@@ -551,7 +559,7 @@ export function buildCircuit(
     grass(11, 26, -0.09);
     const wall = detail.walls[s];
     for (let i = 1; i < wall.length; i++) {
-      const [a, u, style, height] = wall[i - 1],
+      const [a, u, style, height, base] = wall[i - 1],
         [b, v] = wall[i];
       const n = Math.ceil((b - a) / 4.3);
       const pos = (t: number, y: number, dx = 0) =>
@@ -559,7 +567,7 @@ export function buildCircuit(
       for (let j = 0; j < n; j++) {
         const t = j / n,
           r = (j + 1) / n,
-          rail = style === "rail",
+          rail = style === "rail" || style === "whiteRail",
           h = height ?? (rail ? 0.83 : 1.16);
         const panel = (low: number, high: number, ink: string, dx = 0) =>
           face(
@@ -572,10 +580,12 @@ export function buildCircuit(
         const alternating = style === "tyres" || style === "blocks";
         const stripe = style === "blocks" ? "red" : "indigo";
         const ink = alternating ? (j % 2 ? "ice" : stripe) : style;
+        if (base !== undefined) panel(base, -2, "stone");
         panel(onDeck(a + (b - a) * t) ? -0.75 : -2, h, ink);
         panel(h - 0.05, h, rail ? "steel" : "concrete", -0.015);
         if (rail)
-          for (const y of [0.22, 0.5]) panel(y, y + 0.065, "pearl", -0.02);
+          for (const y of [0.22, 0.5])
+            panel(y, y + 0.065, style === "rail" ? "pearl" : "stone", -0.02);
         else if (!alternating && (b - a) / n > 2.4) {
           // Words read left to right from the road, whichever side it is.
           const word = spans[(Math.floor(a) + j) % spans.length];
@@ -694,6 +704,46 @@ export function buildCircuit(
     at(end, -end.width / 2, 0.016),
     "white",
   );
+  // Follow the crossfall and curve, with the gallery open between piers.
+  for (const [from, to, h, solid] of detail.tunnels ?? []) {
+    const edge = (m: number, s: Side, y: number) => roadside(m, s, 1, y);
+    for (let m = from; m < to; m += 4) {
+      const end = Math.min(m + 4, to);
+      face(
+        edge(m, "L", h),
+        edge(end, "L", h),
+        edge(end, "R", h),
+        edge(m, "R", h),
+        "#85837f",
+        KIND.fixture,
+      );
+      face(
+        edge(m, "L", h - 0.04),
+        edge(m, "R", h - 0.04),
+        edge(m + 0.09, "R", h - 0.04),
+        edge(m + 0.09, "L", h - 0.04),
+        "pearl",
+      );
+      for (const s of ["L", "R"] as const) {
+        const put = local(m, s, 1);
+        const panel = (a: number, b: number, color: string, off = 1) => {
+          const point = (at: number, y: number) => roadside(at, s, off, y);
+          face(point(m, a), point(end, a), point(end, b), point(m, b), color);
+        };
+        if (s === solid) {
+          panel(-1, h, "#e8d9bf");
+          for (let k = m; k < end; k++)
+            local(k, s, 1)(0, h / 2, 0, 0.06, h, 0.018, "stone");
+          for (let y = 1.5; y < h; y += 0.65)
+            panel(y, y + 0.017, "stone", 0.98);
+        } else if ((m - from) % 8 === 0) {
+          put(0, h / 2 - 1, 0, 0.58, h + 2, 0.72, "pearl");
+        }
+        put(-0.65, h - 0.25, 0, 0.38, 0.25, 1.15, "glow", "fixture");
+        panel(s === solid ? h : h - 0.45, h + 0.75, "pearl");
+      }
+    }
+  }
   // Carry the actual road across the underpass, following grade and bank.
   for (const [a, b, shoulder, fascia] of decks) {
     const bottom = (i: number, s: Side) => roadside(i, s, shoulder + 0.15, -1);
@@ -1217,6 +1267,29 @@ export function buildCircuit(
   }
   for (const [m, s, o, l, w, h, kind, tint] of detail.buildings) {
     const put = local(m, s, o);
+    if (kind === "yacht") {
+      // The quay hides the hull. Each glazed deck steps back from the bow.
+      put(w / 2, -1.5, l * 0.08, w, 5, l * 0.84, "pearl");
+      const along = new T.Vector3(-gate(m).nz, 0, gate(m).nx);
+      const hull = (x: number, y: number, z: number) =>
+        roadside(m, s, o + x, y).addScaledVector(along, z * l);
+      const tip = hull(w / 2, 1, -0.5),
+        keel = hull(w / 2, -3, -0.36);
+      for (const x of [0, w])
+        face(hull(x, 1, -0.34), tip, keel, hull(x, -3, -0.34), "pearl");
+      const deck = (h - 1) / 3;
+      for (let i = 0; i < 3; i++) {
+        const length = l * (0.82 - 0.22 * i);
+        const z = i * l * 0.09;
+        const beam = w * (1 - 0.13 * i);
+        const top = 1 + (i + 1) * deck;
+        put(w / 2, top - deck / 2, z, beam * 0.78, deck, length - 2, "glass");
+        put(w / 2, top, z, beam, 0.65, length, "pearl");
+      }
+      put(w / 2, h + 1.8, 0, 0.24, 4, 0.25, "white");
+      put(w / 2, h + 2.4, 0, 1.6, 0.26, 0.45, "ice");
+      continue;
+    }
     if (kind === "office") {
       put(w / 2, h / 2 - 2, 0, w, h + 4, l, tint ?? "glass");
       // A few occupied offices break up the silhouette at night. Batch
@@ -1282,10 +1355,19 @@ export function buildCircuit(
     }
     if (kind === "limestone") {
       // A street corner exposes the ends of the building as well as its front.
-      const stone = h > 22 ? "#beb6a5" : "#aca69b";
+      const stone = tint ?? (h > 22 ? "#beb6a5" : "#aca69b");
       const bays = Math.ceil(l / 3.6),
         ends = Math.ceil(w / 3.6);
-      put(w / 2, h / 2 - 3, 0, w - 0.8, h + 6, l - 0.8, "#53575b");
+      put(
+        w / 2,
+        h / 2 - 3,
+        0,
+        w - 0.8,
+        h + 6,
+        l - 0.8,
+        tint ? "#766551" : "#53575b",
+        tint ? "glow" : "plain",
+      );
       for (let y = h; y > -2; y -= 4) {
         put(w / 2, y - 0.6, 0, w - 0.3, 1.25, l - 0.3, stone);
         put(w / 2, y, 0, w, 0.28, l, "pearl");
@@ -1634,8 +1716,13 @@ export function buildCircuit(
       for (let z = 1 - l / 2; z < l / 2; z += 5)
         for (const x of [0, w]) put(x, h / 2 - 2, z, 0.3, h + 4, 0.3, "white");
       put(w / 2, h / 2 - 2, 0, w, h + 4, l, "glass");
-      for (let y = h; y > 0; y -= 3.7)
-        put(w / 2, y, 0, w + 3, 0.36, l + 2, "pearl");
+      for (let y = h; y > 0; y -= 3.7) {
+        put(w / 2, y, 0, w + 3, tint ? 1.15 : 0.36, l + 2, tint ?? "pearl");
+        if (tint && light.lamps)
+          for (let z = 3.5 - l / 2; z < l / 2 - 1.5; z += 5)
+            if (Math.sin(m + z * 23 + y * 31) > 0.6)
+              put(-0.02, y - 1.85, z, 0.09, 1.9, 2.8, "litWindow");
+      }
       continue;
     }
     if (kind === "pavilion") canopy(m, s, o, l, w, h + 1);
