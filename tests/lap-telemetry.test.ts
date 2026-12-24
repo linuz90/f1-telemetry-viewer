@@ -8,7 +8,9 @@ import {
 import { curveThrough, eased } from "../src/analysis/carMotion";
 import type { LapLine } from "../src/analysis/trackMap";
 import austria from "../src/assets/track-maps/spielberg.json";
+import spa from "../src/assets/cockpit/spa.json";
 import cockpit from "../src/assets/cockpit/spielberg.json";
+import { readdirSync, readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -1580,6 +1582,44 @@ test("the cockpit meets the white lines at official gate distances, including th
       );
     }
   }
+});
+
+test("every circuit's white lines pass through the game's own points", () => {
+  // The maps round to 10 cm, and to a hundred-thousandth of a lap.
+  const maps = new URL("../src/assets/track-maps/", import.meta.url);
+  const circuits = new URL("../src/assets/cockpit/", import.meta.url);
+  for (const file of readdirSync(circuits)) {
+    const { edges } = JSON.parse(readFileSync(new URL(file, circuits), "utf8"));
+    const map = JSON.parse(readFileSync(new URL(file, maps), "utf8"));
+    for (const [i, f] of map.frac.entries()) {
+      const r = roadSection(edges, f * edges.length);
+      for (const [side, line] of [
+        [1, map.left],
+        [-1, map.right],
+      ])
+        assert.ok(
+          Math.hypot(
+            r.x + (r.nx * side * r.width) / 2 - line[i * 2],
+            r.z + (r.nz * side * r.width) / 2 - line[i * 2 + 1],
+          ) < 0.15,
+          `${file} at ${Math.round(f * edges.length)} m`,
+        );
+    }
+  }
+});
+
+test("the inside of a hairpin bends one way, without a kink", () => {
+  // La Source, whose kerb once doubled back on itself.
+  const inside = spa.edges.slice(360, 414).map((edge) => [edge[3], edge[5]]);
+  const headings = inside
+    .slice(1)
+    .map(([x, z], i) => Math.atan2(z - inside[i][1], x - inside[i][0]));
+  const turns = headings.slice(1).map((heading, i) => {
+    const turn = heading - headings[i];
+    return (Math.atan2(Math.sin(turn), Math.cos(turn)) * 180) / Math.PI;
+  });
+  assert.ok(Math.min(...turns) > -1);
+  assert.ok(Math.max(...turns) < 8);
 });
 
 /** A lap driven along the middle of the drawn road. */

@@ -16,6 +16,8 @@ import type { CarShade } from "./shade";
 type Side = "L" | "R";
 type Span = [Side, number, number];
 type Placement = [number, Side, number, number, number, number];
+/** A name from `kerbPaint`, or the colours to alternate. */
+type KerbPaint = keyof typeof kerbPaint | string[];
 export interface Circuit {
   circuit: number;
   length: number;
@@ -23,7 +25,7 @@ export interface Circuit {
   /** The circuit's kerb paint, its trees (none leaves the land bare) and,
    * where it is unlike the others, the colour of its asphalt. */
   style?: {
-    kerbs?: keyof typeof kerbPaint;
+    kerbs?: KerbPaint;
     trees?: "conifer" | "broadleaf";
     road?: string;
     edge?: string;
@@ -42,14 +44,26 @@ export interface Circuit {
     fencePost?: string;
     lightRail?: boolean;
     grassBanks?: boolean;
-    /** How far the kerbs reach from the line, and the length of a stripe. */
-    kerbSize?: [width: number, stripe: number];
+    /** How far the kerbs reach from the line, the length of a stripe, and how
+     * much bare asphalt lies between line and kerb. */
+    kerbSize?: [width: number, stripe: number, gap?: number];
   };
-  /** The last value paints a strip behind the kerb. */
-  kerbs: [...Span, string?][];
+  /** `behind` paints a strip behind the kerb. The rest set one kerb apart from
+   * the circuit's own: how far it reaches (a pair tapers from start to end, a
+   * negative width lies on the road), its paint, its stripe length and, for
+   * one that leaves the line, how far out it starts. */
+  kerbs: [
+    ...Span,
+    behind?: string | null,
+    width?: number | [start: number, end: number] | null,
+    paint?: KerbPaint | null,
+    stripe?: number | null,
+    from?: number | [start: number, end: number] | null,
+  ][];
   /** Public road markings, inset from the edge. Omit dash length for a solid line. */
   lanes?: [...Span, inset: number, dash?: number, gap?: number][];
-  /** `bare` leaves a wall without lettering, as plain concrete always is. */
+  /** `bare` leaves a wall without lettering, as plain concrete always is. The
+   * style `none` leaves a gap up to the next row. */
   walls: Record<
     Side,
     [
@@ -63,7 +77,28 @@ export interface Circuit {
   >;
   bankedRunoff?: Span[];
   vergeLimit?: [...Span, width: number][];
-  runoff: [...Span, number, number, string][];
+  /** Paint between two distances from the line, which may differ at its far
+   * end. `rise` makes it a raised kerb, that high along its middle. */
+  runoff: [
+    ...Span,
+    inner: number,
+    outer: number,
+    paint: string,
+    innerEnd?: number | null,
+    outerEnd?: number | null,
+    rise?: number,
+  ][];
+  /** Painted triangles, one every `spacing` metres: straight across from
+   * `inner` to `outer`, then `length` metres on along the outer edge, or back
+   * along it where that is negative. */
+  teeth?: [
+    ...Span,
+    inner: number,
+    outer: number,
+    spacing: number,
+    length?: number | null,
+    paint?: string,
+  ][];
   gantries: [
     metre: number,
     span: number,
@@ -242,6 +277,48 @@ const texture: Record<string, Kind> = {
 };
 
 type Gate = ReturnType<typeof roadSection>;
+
+/** One white line as a curve of its own. The game's gates cross the road at up
+ * to 50 degrees, so neither the way straight off it nor a length along it can
+ * be read off a gate. */
+function whiteLine(gates: Gate[], side: Side) {
+  const n = gates.length;
+  const points = gates.map((g) => {
+    const reach = (sign(side) * g.width) / 2;
+    return [g.x + g.nx * reach, g.z + g.nz * reach];
+  });
+  const lengths = [0];
+  const outward = points.map(([x, z], m) => {
+    const [ax, az] = points[(m + n - 1) % n],
+      [bx, bz] = points[(m + 1) % n];
+    lengths.push(lengths[m] + Math.hypot(bx - x, bz - z));
+    const long = sign(side) * Math.hypot(bx - ax, bz - az);
+    return [(bz - az) / long, (ax - bx) / long];
+  });
+  const total = lengths[n];
+  return {
+    outward: (m: number) => {
+      const i = Math.floor(m);
+      const a = outward[((i % n) + n) % n],
+        b = outward[(((i + 1) % n) + n) % n];
+      return [a[0] + (b[0] - a[0]) * (m - i), a[1] + (b[1] - a[1]) * (m - i)];
+    },
+    /** Metres of line from the start of the lap to a lap metre, and back. */
+    length: (m: number) => {
+      const lap = Math.floor(m / n),
+        i = Math.floor(m) - lap * n;
+      const step = lengths[i + 1] - lengths[i];
+      return lap * total + lengths[i] + step * (m - Math.floor(m));
+    },
+    metre: (length: number) => {
+      const lap = Math.floor(length / total),
+        rest = length - lap * total;
+      const i = lengths.findIndex((end) => end > rest) - 1;
+      const step = lengths[i + 1] - lengths[i];
+      return lap * n + i + (rest - lengths[i]) / step;
+    },
+  };
+}
 const sign = (side: Side) => (side === "L" ? 1 : -1);
 /** The one or two shirt colours of a crowd, as a single key. */
 const shirts = (colors: string | [string, string] = "#000000") =>
@@ -488,6 +565,19 @@ export function buildCircuit(
             Math.min(1, (m - a) / 20, (b - m) / 20);
     return at(f, sign(side) * (f.width / 2 + off), y);
   };
+  const lines = { L: whiteLine(gates, "L"), R: whiteLine(gates, "R") };
+  /** Like `roadside`, but straight off the white line, for whatever runs along
+   * it. Further out it joins the gates, which don't cross inside a hairpin. */
+  const beside = (m: number, side: Side, off: number, y = 0) => {
+    const p = roadside(m, side, off, y);
+    const far = T.MathUtils.smoothstep(off, 2.5, 9);
+    if (far === 1) return p;
+    const f = gate(m);
+    const [x, z] = lines[side].outward(m);
+    p.x += (1 - far) * off * (x - sign(side) * f.nx);
+    p.z += (1 - far) * off * (z - sign(side) * f.nz);
+    return p;
+  };
   function local(m: number, side: Side | null, off: number) {
     const f = gate(m);
     const base = side ? roadside(m, side, off) : at(f, 0);
@@ -526,18 +616,79 @@ export function buildCircuit(
     v: number,
     y: number,
     ink: string,
+    uEnd = u,
+    vEnd = v,
+    rise = 0,
   ) => {
-    for (let i = a; i < b; i++) {
-      const j = Math.min(i + 1, b);
-      face(
-        roadside(i, side, u, y),
-        roadside(j, side, u, y),
-        roadside(j, side, v, y),
-        roadside(i, side, v, y),
-        ink,
-        // Whatever lies on the ground is worn, unless it is loose.
-        KIND[texture[ink] ?? "paint"],
+    // Whatever lies on the ground is worn, unless it is loose.
+    const kind = KIND[texture[ink] ?? "paint"];
+    const along = (from: number, to: number, m: number) =>
+      from + ((to - from) * (m - a)) / (b - a);
+    // Where a slanted edge crosses the 2 m at which the ground can change slope.
+    const crossings = [
+      [u, uEnd],
+      [v, vEnd],
+    ]
+      .filter(([from, to]) => (from - 2) * (to - 2) < 0)
+      .map(([from, to]) => a + ((b - a) * (2 - from)) / (to - from));
+    // Bend where the asphalt's own edge does, at whole metres.
+    for (let i = a, j; i < b; i = j) {
+      j = Math.min(
+        Math.floor(i) + 1,
+        b,
+        ...crossings.filter((m) => m > i + 1e-6),
       );
+      const band = (
+        [near, far]: number[],
+        [nearEnd, farEnd]: number[],
+        low = y,
+        high = y,
+      ) =>
+        face(
+          beside(i, side, near, low),
+          beside(j, side, nearEnd, low),
+          beside(j, side, farEnd, high),
+          beside(i, side, far, high),
+          ink,
+          kind,
+        );
+      const here = [along(u, uEnd, i), along(v, vEnd, i)],
+        there = [along(u, uEnd, j), along(v, vEnd, j)];
+      if (rise) {
+        const cut = ([near, far]: number[], from: number, to: number) => [
+          near + (far - near) * from,
+          near + (far - near) * to,
+        ];
+        const top = y + rise;
+        band(cut(here, 0, 0.3), cut(there, 0, 0.3), y, top);
+        band(cut(here, 0.3, 0.7), cut(there, 0.3, 0.7), top, top);
+        band(cut(here, 0.7, 1), cut(there, 0.7, 1), top, y);
+        for (const [m, ends] of [
+          [i, here],
+          [j, there],
+        ] as const)
+          if (m === a || m === b) {
+            const [near, far] = cut([...ends], 0.3, 0.7);
+            face(
+              beside(m, side, ends[0], y),
+              beside(m, side, near, top),
+              beside(m, side, far, top),
+              beside(m, side, ends[1], y),
+              ink,
+              kind,
+            );
+          }
+        continue;
+      }
+      for (const [low, high] of [
+        [-Infinity, 2],
+        [2, Infinity],
+      ]) {
+        const [p, q] = [here, there].map((ends) =>
+          ends.map((off) => T.MathUtils.clamp(off, low, high)),
+        );
+        if (p[0] !== p[1] || q[0] !== q[1]) band(p, q);
+      }
     }
   };
   const {
@@ -594,7 +745,7 @@ export function buildCircuit(
     for (const [side, from, to, width] of detail.vergeLimit ?? []) {
       if (s !== side) continue;
       const slope = (m: number, drop: number) =>
-        roadside(m, s, width + drop, -0.01 - drop);
+        beside(m, s, width + drop, -0.01 - drop);
       for (let m = from; m < to; m++) {
         const drop = Math.min(
           9,
@@ -623,7 +774,7 @@ export function buildCircuit(
       ]) {
         const verge = (d: number, drop: number) => {
           const m = (end + dir * d + len) % len;
-          return roadside(m, s, reach[m] + drop, -drop);
+          return beside(m, s, reach[m] + drop, -drop);
         };
         for (let d = 1; d <= 35; d++) {
           const m = (end + dir * d + len) % len;
@@ -639,7 +790,7 @@ export function buildCircuit(
         face(
           verge(0, 0),
           verge(0, 9),
-          roadside(end, s, shoulder, -9),
+          beside(end, s, shoulder, -9),
           verge(0, 0),
           "carbon",
         );
@@ -651,10 +802,10 @@ export function buildCircuit(
           b = Math.min(v, reach[(i + 1) % len]);
         if (Math.max(a, b) <= u) continue;
         face(
-          roadside(i, s, u, y),
-          roadside(i + 1, s, u, y),
-          roadside(i + 1, s, Math.max(u, b), y),
-          roadside(i, s, Math.max(u, a), y),
+          beside(i, s, u, y),
+          beside(i + 1, s, u, y),
+          beside(i + 1, s, Math.max(u, b), y),
+          beside(i, s, Math.max(u, a), y),
           "grass",
         );
       }
@@ -666,9 +817,10 @@ export function buildCircuit(
     for (let i = 1; i < wall.length; i++) {
       const [a, u, style, height, base, bare] = wall[i - 1],
         [b, v] = wall[i];
+      if (style === "none") continue;
       const n = Math.ceil((b - a) / 4.3);
       const pos = (t: number, y: number, dx = 0) =>
-        roadside(a + (b - a) * t, s, u + (v - u) * t + dx, y);
+        beside(a + (b - a) * t, s, u + (v - u) * t + dx, y);
       for (let j = 0; j < n; j++) {
         const t = j / n,
           r = (j + 1) / n,
@@ -869,10 +1021,13 @@ export function buildCircuit(
       letters(ink),
     );
   }
-  for (const [s, a, b, u, v, ink] of detail.runoff) {
-    // Split where the ground can change slope.
-    if (u < 2) strip(s, a, b, u, Math.min(v, 2), 0.006, ink);
-    if (v > 2) strip(s, a, b, Math.max(u, 2), v, 0.006, ink);
+  // Each paint has its own height, up to a millimetre apart, so two that touch
+  // along a slant never flicker.
+  const paints = [...new Set(detail.runoff.map((row) => row[5]))];
+  const layer = Math.min(0.001, 0.01 / paints.length);
+  for (const [s, a, b, u, v, ink, uEnd, vEnd, rise] of detail.runoff) {
+    const y = 0.003 + paints.indexOf(ink) * layer;
+    strip(s, a, b, u, v, y, ink, uEnd ?? u, vEnd ?? v, rise);
   }
   for (const [side, from, to, inset, dash, gap] of detail.lanes ?? []) {
     const run = dash && dash > 0 ? dash : to - from;
@@ -882,30 +1037,99 @@ export function buildCircuit(
       strip(side, m, end, -inset, 0.13 - inset, 0.012, "edge");
     }
   }
-  const inks = kerbPaint[detail.style?.kerbs ?? "red"];
-  const [kerbTo, pitch] = detail.style?.kerbSize ?? [KERB_TO, KERB_STRIPE];
-  for (const [s, a, b, behind] of detail.kerbs) {
-    if (behind) strip(s, a, b, kerbTo, kerbTo + 0.95, 0.014, behind);
-    if (inks === kerbPaint.italy) {
-      const wide = (kerbTo - KERB_FROM) / 3;
-      inks.forEach((ink, i) => {
-        const from = KERB_FROM + i * wide;
-        strip(s, a, b, from, from + wide, KERB_HEIGHT + i * 0.002, ink);
-      });
-      continue;
-    }
-    const n = Math.max(1, Math.round((b - a) / pitch));
-    for (let i = 0; i < n; i++)
+  const [reach, pitch, gap = KERB_FROM] = detail.style?.kerbSize ?? [
+    KERB_TO,
+    KERB_STRIPE,
+  ];
+  for (const [s, a, b, behind, width, own, stripe, away] of detail.kerbs) {
+    const kind = own ?? detail.style?.kerbs ?? "red";
+    const inks = Array.isArray(kind) ? kind : kerbPaint[kind];
+    const [first, last = first] = [width ?? reach].flat();
+    const [near, nearEnd = near] = [away ?? []].flat();
+    /** How far a share of the kerb's width reaches at a lap metre. */
+    const out = (m: number, share: number) => {
+      const t = (m - a) / (b - a);
+      const wide = first + (last - first) * t;
+      const from =
+        near !== undefined && nearEnd !== undefined
+          ? near + (nearEnd - near) * t
+          : wide > 0
+            ? Math.min(gap, wide)
+            : KERB_FROM;
+      return from + (wide - from) * share;
+    };
+    const lay = (
+      from: number,
+      to: number,
+      u: number,
+      v: number,
+      y: number,
+      ink: string,
+    ) =>
       strip(
         s,
-        a + ((b - a) * i) / n,
-        a + ((b - a) * (i + 1)) / n,
+        from,
+        to,
+        out(from, u),
+        out(from, v),
+        y,
+        ink,
+        out(to, u),
+        out(to, v),
+      );
+    if (gap > KERB_FROM && !away)
+      strip(
+        s,
+        a,
+        b,
         KERB_FROM,
-        kerbTo,
+        out(a, 0),
+        0.014,
+        "#5b5a57",
+        KERB_FROM,
+        out(b, 0),
+      );
+    if (behind) {
+      const [from, to] = [a, b].map((m) => Math.max(KERB_FROM, out(m, 1)));
+      strip(s, a, b, from, from + 0.95, 0.014, behind, to, to + 0.95);
+    }
+    if (inks === kerbPaint.italy) {
+      inks.forEach((ink, i) =>
+        lay(a, b, i / 3, (i + 1) / 3, KERB_HEIGHT + i * 0.002, ink),
+      );
+      continue;
+    }
+    // Stripes are even along the kerb, not along the lap: a metre of lap is
+    // 40 cm of kerb at the inside of a hairpin.
+    const { length, metre } = lines[s];
+    const start = length(a),
+      long = length(b) - start;
+    const n = Math.max(1, Math.round(long / (stripe ?? pitch)));
+    for (let i = 0; i < n; i++)
+      lay(
+        i ? metre(start + (long * i) / n) : a,
+        i < n - 1 ? metre(start + (long * (i + 1)) / n) : b,
+        0,
+        1,
         KERB_HEIGHT,
         inks[i % inks.length],
       );
   }
+  for (const [s, a, b, inner, outer, spacing, long, ink] of detail.teeth ?? [])
+    for (let m = a; m < b - 0.05; m += spacing) {
+      const tip = Math.min(m + (long ?? spacing), b);
+      const [from, to] = tip > m ? [inner, outer] : [outer, inner];
+      strip(
+        s,
+        Math.min(m, tip),
+        Math.max(m, tip),
+        from,
+        outer,
+        KERB_HEIGHT + 0.002,
+        ink ?? "white",
+        to,
+      );
+    }
   const line = gate(detail.finish),
     end = gate(detail.finish + 0.38);
   face(
