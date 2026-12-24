@@ -31,12 +31,14 @@ export interface Circuit {
     canopy?: [string, string];
     fenceBoards?: boolean;
     darkBoards?: boolean;
+    boardColors?: Record<number, string>;
+    fencePost?: string;
     grassBanks?: boolean;
   };
   /** The last value paints a strip behind the kerb. */
   kerbs: [...Span, string?][];
   /** Public road markings, inset from the edge. Omit dash length for a solid line. */
-  lanes?: [...Span, inset: number, dash?: number][];
+  lanes?: [...Span, inset: number, dash?: number, gap?: number][];
   walls: Record<Side, [number, number, string, number?][]>;
   bankedRunoff?: Span[];
   runoff: [...Span, number, number, string][];
@@ -554,7 +556,23 @@ export function buildCircuit(
             ([side, start, end]) => side === s && m >= start && m < end,
           )
         ) {
-          block(pos(t, 2.45), 0, 0.075, 3.3, 0.075, "steel");
+          const post = detail.style?.fencePost;
+          const thick = post ? 0.13 : 0.075;
+          block(
+            pos(t, post ? 2.6 : 2.45),
+            0,
+            thick,
+            post ? 2.92 : 3.3,
+            thick,
+            post ?? "steel",
+          );
+          if (post) {
+            const a = pos(t, 4),
+              b = pos(t, 4.65, -0.46);
+            const end = t + 0.03 / n;
+            face(a, b, pos(end, 4.65, -0.46), pos(end, 4), post);
+            face(a, b, pos(t, 4.65, -0.35), pos(t, 4, 0.11), post);
+          }
           panel(3.98, 4.03, "steel");
           const banner = detail.fenceBanners?.find(
             ([side, start, end]) => side === s && m >= start && m < end,
@@ -580,9 +598,10 @@ export function buildCircuit(
     if (u < 2) strip(s, a, b, u, Math.min(v, 2), 0.006, ink);
     if (v > 2) strip(s, a, b, Math.max(u, 2), v, 0.006, ink);
   }
-  for (const [side, from, to, inset, dash] of detail.lanes ?? []) {
+  for (const [side, from, to, inset, dash, gap] of detail.lanes ?? []) {
     const run = dash && dash > 0 ? dash : to - from;
-    for (let m = from; m < to; m += 3 * run) {
+    const spacing = gap !== undefined && gap >= 0 ? run + gap : 3 * run;
+    for (let m = from; m < to; m += spacing) {
       const end = Math.min(m + run, to);
       strip(side, m, end, -inset, 0.13 - inset, 0.012, "edge");
     }
@@ -1009,6 +1028,86 @@ export function buildCircuit(
   }
   for (const [m, s, o, l, w, h, kind] of detail.buildings) {
     const put = local(m, s, o);
+    if (kind === "limestone") {
+      // A street corner exposes the ends of the building as well as its front.
+      const stone = h > 22 ? "#beb6a5" : "#aca69b";
+      const bays = Math.ceil(l / 3.6),
+        ends = Math.ceil(w / 3.6);
+      put(w / 2, h / 2 - 3, 0, w - 0.8, h + 6, l - 0.8, "#53575b");
+      for (let y = h; y > -2; y -= 4) {
+        put(w / 2, y - 0.6, 0, w - 0.3, 1.25, l - 0.3, stone);
+        put(w / 2, y, 0, w, 0.28, l, "pearl");
+      }
+      put(w / 2, h + 0.6, 0, w - 3, 1, l - 3, stone);
+      const mid = h / 2 - 2;
+      for (const side of [-1, 1]) {
+        const x = w / 2 + side * (w / 2 - 0.33),
+          z = side * (l / 2 - 0.33);
+        for (let j = 0; j <= bays; j++) {
+          const pier = j % 4 === 0;
+          put(
+            x,
+            mid,
+            (l - 1.6) * (j / bays - 0.5),
+            pier ? 0.62 : 0.44,
+            h + 4,
+            pier ? 1.6 : 1.35,
+            stone,
+          );
+        }
+        for (let j = 1; j < ends; j++)
+          put((w * j) / ends, mid, z, 1.28, h + 4, 0.55, stone);
+      }
+      continue;
+    }
+    if (kind === "bastion" || kind === "turret") {
+      const stone = ["#99856e", "#a58f77", "#8d7a64", "#9e886e"];
+      const round = kind === "turret";
+      if (round) {
+        const base = roadside(m, s, o + w / 2);
+        const band = rings(gate(m), base, w, l, 0.98, -5);
+        band(0.98, h - 1.1, stone[0]);
+        band(1, h - 0.8, stone[2]);
+        band(0, h - 0.8, stone[0]);
+      } else {
+        put(w / 2, h / 2 - 3.5, 0, w - 0.1, h + 5.4, l, "#75604d");
+        // Break up the joints without changing the seed for the surrounding trees.
+        for (let row = 0; row * 0.36 < h + 2; row++) {
+          const y = h - 1 - row * 0.36;
+          for (let z = -l / 2, i = row; z < l / 2; i++) {
+            const k = (i * 13 + row * 7) % 17;
+            const size = Math.min(l / 2 - z, 0.43 + k * 0.03);
+            const tint = stone[(k + i) % stone.length];
+            if (size > 0.03)
+              put(0.06, y, z + size / 2, 0.12, 0.34, size - 0.02, tint);
+            z += size;
+          }
+        }
+      }
+      const bays = Math.ceil(((round ? Math.PI : 1) * l) / 1.4);
+      for (let i = 0; i < bays; i++) {
+        const a = (i * 2 * Math.PI) / bays;
+        const x = round ? w / 2 + (w / 2 - 0.65) * Math.cos(a) : 0.46;
+        const z = round
+          ? (l / 2 - 0.65) * Math.sin(a)
+          : l * ((i + 0.5) / bays - 0.5);
+        put(x, h - 0.41, z, 0.84, 0.84, 0.8, stone[i % 4]);
+      }
+      continue;
+    }
+    if (kind === "spire" || kind === "flame") {
+      const base = roadside(m, s, o + w / 2);
+      const band = rings(gate(m), base, w, l, 0.78, -5);
+      const pointed = kind === "flame";
+      for (let i = 0; i <= 20; i++) {
+        const t = i / 20;
+        const radius =
+          Math.sqrt(1 - t ** (pointed ? 2 : 6)) *
+          (0.78 + 0.22 * Math.sin(t * Math.PI));
+        band(radius, h * t, pointed ? "#adb8c0" : "#547591", "glass");
+      }
+      continue;
+    }
     if (kind === "pylon") {
       // Cross braces on two planes keep the lattice open from either approach.
       const base = roadside(m, s, o + w / 2);
@@ -1330,8 +1429,9 @@ export function buildCircuit(
       canvas.width = mounted ? 192 : 512;
       canvas.height = mounted ? 480 : 320;
       const ctx = canvas.getContext("2d")!;
-      const dark = detail.style?.darkBoards;
-      ctx.fillStyle = dark ? "#15171a" : "#e6e5df";
+      const board = detail.style?.boardColors?.[distanceM];
+      const dark = board || detail.style?.darkBoards;
+      ctx.fillStyle = board ?? (dark ? "#15171a" : "#e6e5df");
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       ctx.strokeStyle = ctx.fillStyle = dark ? "#e6e5df" : "#15171a";
       ctx.lineWidth = 12;

@@ -88,6 +88,7 @@ const AZIMUTH: Record<string, number> = {
   montreal: 1.97,
   spa: 1.43,
   zandvoort: 2.83,
+  baku: 2.82,
 };
 
 /** The sun's angle on the map, in radians from +x towards +y. */
