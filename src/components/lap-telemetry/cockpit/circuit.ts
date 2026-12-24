@@ -33,6 +33,7 @@ export interface Circuit {
     darkBoards?: boolean;
     boardColors?: Record<number, string>;
     fencePost?: string;
+    lightRail?: boolean;
     grassBanks?: boolean;
   };
   /** The last value paints a strip behind the kerb. */
@@ -63,6 +64,7 @@ export interface Circuit {
     angle?: number,
     accent?: string,
     cabins?: number,
+    spokes?: string,
   ][];
   poles: [...Span, number, number, number, number?][];
   cableways?: [...Span, setback: number, height: number][];
@@ -75,6 +77,8 @@ export interface Circuit {
     z2: number,
     width: number,
     deckY: number,
+    paint?: string,
+    forked?: boolean,
   ][];
   flags?: [...Span, number, number, number, string[]][];
   fences: Span[];
@@ -749,25 +753,112 @@ export function buildCircuit(
       );
   }
   // Elevated roads can cross several bends at an angle unrelated to a gate.
-  for (const [x, z, endX, endZ, width, y] of detail.viaducts ?? []) {
+  for (const [
+    x,
+    z,
+    endX,
+    endZ,
+    width,
+    y,
+    ink = "#317e79",
+    forked,
+  ] of detail.viaducts ?? []) {
     const dx = endX - x,
       dz = endZ - z,
       length = Math.hypot(dx, dz),
       yaw = Math.atan2(dx, dz);
     const point = (d: number, h: number) =>
       new T.Vector3(x + (dx * d) / length, h, z + (dz * d) / length);
-    block(point(length / 2, y), yaw, width, 1.6, length, "#317e79");
+    block(point(length / 2, y), yaw, width, 1.6, length, ink);
     block(point(length / 2, y + 1.05), yaw, width + 0.4, 0.6, length, "pearl");
     for (let d = 12; d < length; d += 33) {
-      const p = point(d, y / 2 - 2);
+      const p = point(d, y);
       if (nearRoad(p.x, p.z, 5)) continue;
-      block(p, yaw, 2.1, y + 4, 2.1, "concrete");
+      // Some circuits sit entirely below map zero.
+      const foot = Math.min(-4, (terrainHeight(p.x, p.z) ?? 0) - 2);
+      if (forked) {
+        const across = new T.Vector3(dz / length, 0, -dx / length);
+        const corner = (offset: number, up: number, along: number) =>
+          point(d + along, up).addScaledVector(across, offset);
+        for (const side of [-1, 1]) {
+          const tip = side * width * 0.21;
+          const base = side * 0.9;
+          for (const edge of [-1, 1]) {
+            const x = edge * 1.15;
+            face(
+              corner(base - x, foot, x),
+              corner(base + x, foot, x),
+              corner(tip + x, y, x),
+              corner(tip - x, y, x),
+              "pearl",
+            );
+            face(
+              corner(base + x, foot, -x),
+              corner(base + x, foot, x),
+              corner(tip + x, y, x),
+              corner(tip + x, y, -x),
+              "pearl",
+            );
+          }
+        }
+      } else block(p.setY((y + foot) / 2), yaw, 2.1, y - foot, 2.1, "concrete");
       block(point(d, y - 1.3), yaw, width * 0.84, 1.3, 2.6, "concrete");
     }
   }
   for (const gantry of detail.gantries) {
     const [m, w, h, color, kind, pier, depth = 4] = gantry;
     const f = gate(m);
+    if (kind === "bow") {
+      // Through truss. Follow the road grade between the two portals.
+      const bays = Math.ceil(depth / 6);
+      for (let i = 0; i <= bays; i++) {
+        const a = m + (depth * i) / bays;
+        const b = m + (depth * (i + 1)) / bays;
+        const top = h + 1.5 * Math.sin((i * Math.PI) / bays);
+        const put = local(a, null, 0);
+        // The arch is highest over the centre of the carriageway.
+        const rib = (x: number, y: number) =>
+          at(gate(a), x, top + y + 0.65 - 2.6 * (x / w) ** 2);
+        for (let j = -5; j < 5; j++) {
+          const u = (w * j) / 10,
+            v = (w * (j + 1)) / 10;
+          face(rib(u, 0), rib(v, 0), rib(v, 0.35), rib(u, 0.35), color);
+        }
+        for (const side of [-1, 1]) {
+          const x = (side * w) / 2;
+          put(x, top / 2, 0, 0.48, top, 0.48, color);
+          if (i === 0 || i === bays) {
+            put(x + side * 0.75, top / 2, 0, 1.9, top + 2, 2, color);
+            put(x + side * 0.75, top + 1, 0, 2.4, 0.5, 2.4, color);
+          }
+          const joint = (atM: number, y: number) => at(gate(atM), x, y);
+          const knee = side * (w / 2 - 3);
+          face(
+            joint(a, top - 2.8),
+            joint(a, top - 2.1),
+            rib(knee, 0.22),
+            rib(knee, -0.08),
+            color,
+          );
+          if (i === bays) continue;
+          const next = h + 1.5 * Math.sin(((i + 1) * Math.PI) / bays);
+          for (const [from, to] of [
+            [top, next],
+            [top, 1],
+            [1, next],
+          ]) {
+            face(
+              joint(a, from),
+              joint(b, to),
+              joint(b, to - 0.42),
+              joint(a, from - 0.42),
+              color,
+            );
+          }
+        }
+      }
+      continue;
+    }
     if (kind === "wing" || kind === "arch") {
       const arch = kind === "arch";
       const frame = arch ? "pearl" : color;
@@ -1126,6 +1217,48 @@ export function buildCircuit(
   }
   for (const [m, s, o, l, w, h, kind, tint] of detail.buildings) {
     const put = local(m, s, o);
+    if (kind === "office") {
+      put(w / 2, h / 2 - 2, 0, w, h + 4, l, "glass");
+      // A few occupied offices break up the silhouette at night. Batch
+      // just the window faces, including those on the far side of the block.
+      if (light.lamps) {
+        const pane = (x: number, y: number, z: number) =>
+          roadside(m, s, o + x, y).addScaledVector(along, z);
+        const along = new T.Vector3(-gate(m).nz, 0, gate(m).nx);
+        for (let y = 3; y < h - 2; y += 3.8) {
+          for (const side of [-1, 1]) {
+            const x = w / 2 + side * (w / 2 + 0.08);
+            const z = side * (l / 2 + 0.08);
+            for (let a = 1; a < Math.max(l, w) - 2; a += 3) {
+              const room = Math.sin(m + side * a * 17 + y * 31) * 43758;
+              const lit = room - Math.floor(room);
+              if (lit > 0.19) continue;
+              const ink = lit < 0.12 ? "#879ca2" : "#ada584";
+              const t = a - l / 2;
+              if (a < l - 2)
+                face(
+                  pane(x, y, t),
+                  pane(x, y, t + 1.9),
+                  pane(x, y + 1.45, t + 1.9),
+                  pane(x, y + 1.45, t),
+                  ink,
+                  KIND.glow,
+                );
+              if (a < w - 2)
+                face(
+                  pane(a, y, z),
+                  pane(a + 1.9, y, z),
+                  pane(a + 1.9, y + 1.45, z),
+                  pane(a, y + 1.45, z),
+                  ink,
+                  KIND.glow,
+                );
+            }
+          }
+        }
+      }
+      continue;
+    }
     if (kind === "bleachers") {
       // From behind the seats, the stepped deck and exposed steel frame
       // silhouette the stadium entrance. Leave daylight under the deck.
@@ -1333,7 +1466,7 @@ export function buildCircuit(
           const ink =
             !tower && random() < 0.6
               ? "#10161c"
-              : lights[Math.floor(random() * lights.length)];
+              : (tint ?? lights[Math.floor(random() * lights.length)]);
           const left = point(i - 1, j),
             right = point(i + 1, j);
           face(left, point(i, j + 1), right, point(i, j - 1), ink, KIND.glow);
@@ -1521,6 +1654,7 @@ export function buildCircuit(
     angle,
     accent,
     cabins = 24,
+    spokes,
   ] of detail.ferrisWheels ?? []) {
     const f = gate(m);
     const hub = roadside(m, side, setback, radius + 4);
@@ -1550,7 +1684,7 @@ export function buildCircuit(
         rim(i - 0.03, radius),
         rim(i + 0.03, radius),
         hub,
-        accent ? "pearl" : "rail",
+        spokes ?? (accent ? "pearl" : "rail"),
       );
       block(p, 0, 1.8, 2.2, 1.8, accent ?? "glass");
     }
@@ -1588,8 +1722,20 @@ export function buildCircuit(
       put(1.05, h - 0.67, 0, 2.1, 1.3, 0.04, colors[i % colors.length]);
     }
   for (const [s, a, b, step, o, h, width = 3.5] of detail.poles)
-    for (let m = a; m <= b; m += step) {
+    for (let m = a, i = 0; m <= b; m += step, i++) {
       const put = local(m, s, o);
+      if (detail.style?.lightRail) {
+        const rail = (atM: number, y: number) =>
+          roadside(atM, s, o - 1.7, h + y);
+        const end = Math.min(m + step, b);
+        face(rail(m, 0), rail(end, 0), rail(end, 0.22), rail(m, 0.22), "steel");
+        if (i % 3 === 0) {
+          put(0, h / 2 - 2, 0, 0.16, h + 4, 0.16, "pearl");
+          put(-0.88, h, 0, 1.92, 0.17, 0.16, "steel");
+        }
+        put(-1.7, h - 0.15, 0, width, 0.23, 0.65, "glow");
+        continue;
+      }
       put(0, h / 2 - 3, 0, 0.22, h + 6, 0.22, "steel");
       put(0, h, 0, width, (width * 0.95) / 3.5, (width * 1.62) / 3.5, "glow");
     }

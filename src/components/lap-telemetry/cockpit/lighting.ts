@@ -67,6 +67,8 @@ export function lightingFor(
   const dusk = (1 - day) * (1 - night);
   const warm = smooth(e, -2, 5) * (1 - smooth(e, 9, 22)) * (1 - cloud);
   const lamps = 1 - smooth(e, -1, 9);
+  // Marina Bay has continuous floodlights just above the catch fences.
+  const streetLights = layout === "marina-bay" ? night : 0;
 
   const azimuth = sunAzimuth(layout, hour);
   const sun = direction(azimuth, Math.max(e, 2));
@@ -123,7 +125,11 @@ export function lightingFor(
     fogDensity: lerp(0.0009, 0.0004, day) + 0.0009 * cloud,
     hemi: [
       mix(
-        mix(color("#cfd6ee"), color("#a9b8ea"), 1 - night),
+        mix(
+          color(streetLights ? "#e5e6e3" : "#cfd6ee"),
+          color("#a9b8ea"),
+          1 - night,
+        ),
         mix(color("#d3def0"), color("#e8ecf0"), cloud),
         day,
       ),
@@ -132,9 +138,10 @@ export function lightingFor(
       mix(color("#4b4a50"), color("#7d7663"), day).multiplyScalar(
         1 + 1.7 * day * (1 - 0.8 * cloud),
       ),
-      lerp(2.3, lerp(1.6, 1.5, day), 1 - night) + 1.35 * cloud * (1 - night),
+      lerp(2.3 + 1.25 * streetLights, lerp(1.6, 1.5, day), 1 - night) +
+        1.35 * cloud * (1 - night),
     ],
     bloom: [lerp(0.55, 0.12, day), lerp(0.8, 1.1, day)],
-    exposure: lerp(1.2, 1.1, day),
+    exposure: lerp(1.2 + 0.36 * streetLights, 1.1, day),
   };
 }
