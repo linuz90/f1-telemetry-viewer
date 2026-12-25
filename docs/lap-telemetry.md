@@ -153,7 +153,7 @@ Two other sources were looked at and aren't used:
 ## Battery
 
 - `src/analysis/lapEnergy.ts` owns where the battery went: `deployStretches()` for the trace lanes, `buildEnergyLedger()` for energy per corner unit. Ledger rows are the tips' own units, so they add up to the lap and sit beside the time each stretch moved.
-- Sensors are optional per recording, and a missing channel fills with zeros: read `ersRecorded` before treating the store as empty or the mode as None. An F2 car has no ERS yet records both channels, flat at zero, so ask `hasBattery()` and `hasDeploy()` before drawing either.
+- Sensors are optional per recording, and a missing channel fills with zeros: read `ersRecorded` before treating the store as empty or the mode as None. An F2 car has no ERS yet records both channels, flat at zero, so ask `hasErs()` before drawing either.
 - Deployed and recovered energy are every drop and every rise of the store added up, not the net change, since a stretch both spends and harvests. Deployment continues after a mode ends (the derate), so a lap deploys more than its Boost blocks show.
 - Tips and the ledger show energy as a share of lap A's battery, "18% more battery" ([telemetry-data.md](telemetry-data.md#ers)); the analysis itself stays in joules.
 

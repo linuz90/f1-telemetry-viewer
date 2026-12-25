@@ -10,6 +10,7 @@ import type {
 import { sessionBestLapMs, sessionPaceMs } from "../../analysis/sessionLog";
 import { sessionRowLabel, summaryKind } from "../../analysis/sessionKind";
 import type { SessionSummary } from "../../types/telemetry";
+import { compoundInitial } from "../../constants/compounds";
 import { getCompoundColor, getCompoundTextColor } from "../../utils/colors";
 import { getTrackDisplayName } from "../../utils/tracks";
 import { msToLapTime } from "../../utils/format";
@@ -53,7 +54,7 @@ function CompoundDots({ compounds }: { compounds: string[] }) {
             color: getCompoundTextColor(compound),
           }}
         >
-          {compound.charAt(0)}
+          {compoundInitial(compound)}
         </span>
       ))}
     </span>

@@ -6,9 +6,8 @@ import {
   type LapSeriesSet,
   type LapComparison,
 } from "./lapTelemetryAnalysis";
-import { getFormulaKey } from "../utils/sessionTypes";
+import { getFormulaKey, hasErs } from "../utils/sessionTypes";
 import { curveThrough, eased } from "./carMotion";
-import { hasBattery, hasDeploy } from "./lapEnergy";
 import { unwrapAngles, type LapLine } from "./trackMap";
 
 /** Which laps drove the line they have. */
@@ -269,8 +268,11 @@ export function buildLapCoach(
       steer: motion.steer(t),
     };
   }
-  const battery = hasBattery(a);
-  const ers = battery || hasDeploy(a);
+  // F2 records both ERS channels too, as zeros.
+  const ers = hasErs(a.formula);
+  // A car without ERS records a flat zero store.
+  const hasBattery =
+    a.ersRecorded.store && a.channels.ersMj.some((mj) => mj > 0);
   const shiftLights = shiftLightRevs(a.formula);
   // What the battery has taken back and given up since the line.
   const recovered = new Float32Array(grid.length),
@@ -349,11 +351,12 @@ export function buildLapCoach(
           : null,
       gear: a.channels.gear[i],
       /** Null for a car without one. */
-      battery: battery
-        ? clamp(valueAt(grid, a.channels.ersMj, d) / batteryMj, 0, 1)
-        : null,
+      battery:
+        ers && a.ersRecorded.store
+          ? clamp(valueAt(grid, a.channels.ersMj, d) / batteryMj, 0, 1)
+          : null,
       /** Shares of a lap's energy: taken back so far, and left to spend. */
-      energy: battery
+      energy: hasBattery
         ? {
             recovered: clamp(valueAt(grid, recovered, d) / energyMj, 0, 1),
             left: clamp(1 - valueAt(grid, spent, d) / energyMj, 0, 1),

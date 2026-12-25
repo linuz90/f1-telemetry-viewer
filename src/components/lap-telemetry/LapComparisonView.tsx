@@ -5,12 +5,7 @@ import {
   tipDistance,
   buildCoachChecks,
 } from "../../analysis/lapCoach";
-import {
-  BOOST_MODE,
-  buildEnergyLedger,
-  hasBattery,
-  hasDeploy,
-} from "../../analysis/lapEnergy";
+import { BOOST_MODE, buildEnergyLedger } from "../../analysis/lapEnergy";
 import {
   buildLapSeries,
   ersCapacityJ,
@@ -38,6 +33,7 @@ import { SegmentedControl } from "../ui/SegmentedControl";
 import { Skeleton } from "../ui/Skeleton";
 import { wellClass } from "../ui/surfaces";
 import { EnergyLedger } from "./EnergyLedger";
+import { hasErs } from "../../utils/sessionTypes";
 import { isF126 } from "./ers";
 import { createHoverStore } from "./hoverStore";
 import { LapPanels, PanelToggle } from "./LapPanels";
@@ -256,8 +252,22 @@ export function LapComparisonView({
     () => (hideGap ? { ...fullSeries, gaps: [] } : fullSeries),
     [fullSeries, hideGap],
   );
-  const showBattery = useMemo(() => series.laps.some(hasBattery), [series]);
-  const showDeploy = useMemo(() => series.laps.some(hasDeploy), [series]);
+  // Cars without ERS record a flat or missing battery trace.
+  const hasBattery = useMemo(
+    () =>
+      series.laps.some(
+        (lap) => lap.ersRecorded.store && lap.channels.ersMj.some((v) => v > 0),
+      ),
+    [series],
+  );
+  const hasDeploy = useMemo(
+    () =>
+      series.laps.some(
+        (lap) =>
+          lap.ersRecorded.mode && lap.channels.ersMode.some((v) => v >= 1),
+      ),
+    [series],
+  );
 
   const [mapLayer, setMapLayer] = useMapLayer();
   // The road and its furniture; absent while loading and for layouts the
@@ -353,11 +363,11 @@ export function LapComparisonView({
       case "gap":
         return series.gaps.length > 0;
       case "ers":
-        return showBattery;
+        return hasBattery;
       case "track":
         return !!markers;
       case "deploy":
-        return showDeploy;
+        return hasDeploy;
       case "line":
         return hasLine;
       default:
@@ -571,11 +581,10 @@ export function LapComparisonView({
   // The time layer is A against B; alone, a lap whose saved layer is Time
   // shows its line instead, and the picker says so.
   const timeLayer = !!comparison && !hideGap;
-  // The time layer is A against B, so one lap has nothing to show there, and
-  // cars that never deployed have nothing on the deploy layer.
   const mapLayers = MAP_LAYERS.filter(
     ({ value }) =>
-      (timeLayer || value !== "time") && (showDeploy || value !== "deploy"),
+      (value !== "time" || timeLayer) &&
+      (value !== "deploy" || hasErs(slots[0].candidate.recording.formula)),
   );
   const shownLayer: MapLayer = mapLayers.some(({ value }) => value === mapLayer)
     ? mapLayer
@@ -897,7 +906,7 @@ export function LapComparisonView({
             hoverStore={hoverStore}
             sectorStarts={sectorStarts}
             track={track}
-            showBattery={showBattery}
+            showBattery={hasBattery}
             overtake={overtake}
             restLabel={restOnIncident ? "Incident" : restTip?.title}
           />

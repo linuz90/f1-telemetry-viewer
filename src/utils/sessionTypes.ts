@@ -172,6 +172,11 @@ export function getFormulaLabel(
   return formula?.trim() || "Unknown";
 }
 
+/** Whether the car has a battery to deploy: every formula but F2. */
+export function hasErs(formula: SessionInfo["formula"] | undefined): boolean {
+  return getFormulaKey(formula) !== "f2";
+}
+
 export function isPrimaryFormula(
   formula: SessionInfo["formula"] | undefined,
 ): boolean {

@@ -1,6 +1,7 @@
 import { X } from "lucide-react";
 import type { DriverRace, FieldStint } from "../analysis/fieldStrategy";
 import type { LapChartBand } from "../analysis/lapChartModel";
+import { compoundInitial } from "../constants/compounds";
 import { getCompoundColor } from "../utils/colors";
 import { msToLapTime } from "../utils/format";
 import { cn } from "../utils/cn";
@@ -118,7 +119,7 @@ export function StrategyStrip({
                       {pitLap}
                     </span>
                   )}
-                  {stint.compound?.[0]}
+                  {stint.compound && compoundInitial(stint.compound)}
                 </span>
               ) : (
                 <span />

@@ -1840,16 +1840,9 @@ test("a comparison lap without position is a distance along the road, never a ca
 test("the onboard of an F2 lap has no battery, and shift lights at F2 revs", () => {
   const frameAt = (rpm: number, formula: string, ers: boolean) => {
     const series = buildLapSeries([
-      lap("a", {}, { formula }, (channels) => {
+      // F2 recordings carry the ERS channels too, as zeros.
+      lap("a", ers ? {} : { battery: () => 0 }, { formula }, (channels) => {
         channels.engine_rpm = channels.lap_distance.map(() => rpm);
-        // Pits n' Giggles records both channels for F2 too, as zeros.
-        if (!ers)
-          for (const name of [
-            "ers.store_energy",
-            "ers.store_energy_j",
-            "ers.deploy_mode",
-          ] as const)
-            channels[name] = channels.lap_distance.map(() => 0);
       }),
     ]);
     const lines = [middleLine(series.grid)];

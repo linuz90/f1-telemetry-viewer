@@ -45,7 +45,8 @@ function buildPitWindow(stintEndLap: number, totalLaps: number) {
 //   1. Rank dry compounds by softness (softer = faster on fresh rubber).
 //   2. Pair compounds on adjacent rungs of what the player has run: Soft+Medium
 //      and Medium+Hard, never Soft+Hard across a Medium (0/35 observations in
-//      user telemetry). Without a Medium, as in F2, Soft+Hard is adjacent.
+//      user telemetry). Without a Medium, as at some F2 rounds,
+//      Soft+Hard is adjacent.
 //   3. For each pair, the pit lap is set so BOTH stints hit roughly the same
 //      fraction of their aggregate wear life:
 //          balanced = round(totalLaps * wearRate(second)

@@ -1,4 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react";
+import { compoundInitial } from "../../constants/compounds";
 import { getCompoundColor, getCompoundTextColor } from "../../utils/colors";
 import { msToLapTime } from "../../utils/format";
 import { cn } from "../../utils/cn";
@@ -1122,7 +1123,7 @@ function StintStrip({
               {plotW * ((stint.to - stint.from + 1) / span) > 70
                 ? (stint.label ??
                   `${stint.compound} · ${stint.to - stint.from + 1}`)
-                : stint.compound.charAt(0)}
+                : compoundInitial(stint.compound)}
             </span>
           )}
         </div>

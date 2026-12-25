@@ -92,7 +92,7 @@ export interface SessionSummary {
 }
 
 export interface PlayerStintSummary {
-  /** Visual compound name (Soft, Medium, Hard, Intermediate, Wet). */
+  /** Visual compound name (Super Soft, Soft, Medium, Hard, Inters, Wet). */
   compound: string;
   laps: number;
   /** Worst-wheel tyre wear percentage at stint end. Field name is historical. */

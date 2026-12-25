@@ -15,6 +15,7 @@ import { buildPositionTrace } from "../../analysis/raceStory";
 import { buildDriverHistory } from "../../analysis/driverHistory";
 import type { LapChartBand } from "../../analysis/lapChartModel";
 import { useScopedSessions } from "../../hooks/useSessionLog";
+import { compoundInitial } from "../../constants/compounds";
 import { getCompoundColor } from "../../utils/colors";
 import { msToLapTime } from "../../utils/format";
 import { formatOwnPenalty } from "../../utils/raceControl";
@@ -218,7 +219,8 @@ export function DriverPanel({
                               : "var(--color-tone-600)",
                           }}
                         />
-                        {stint.compound?.[0] ?? "?"} L{stint.from}–{stint.to}
+                        {stint.compound ? compoundInitial(stint.compound) : "?"}{" "}
+                        L{stint.from}–{stint.to}
                       </span>
                     </td>
                     <td className="py-1.5 text-right align-top font-mono text-tone-100">

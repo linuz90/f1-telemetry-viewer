@@ -25,6 +25,8 @@ import type {
   RaceControlEvent,
   TelemetrySession,
 } from "../types/telemetry";
+import { compoundInitial } from "../constants/compounds";
+import { hasErs } from "../utils/sessionTypes";
 import { getCompoundColor, getTeamColor, getTeamName } from "../utils/colors";
 import { msToLapTime } from "../utils/format";
 import {
@@ -226,7 +228,7 @@ export function RaceResultsTable({
     ...raceCompounds.map((value) => ({
       value,
       label: value,
-      mobileLabel: value.slice(0, 1),
+      mobileLabel: compoundInitial(value),
       swatch: getCompoundColor(value),
     })),
   ];
@@ -357,7 +359,7 @@ export function RaceResultsTable({
   const thClass = (align: "left" | "right" = "left") =>
     tableHeadCellClass({ align, sortable: true });
   const highlights = buildRaceResultHighlights(driverStats);
-  const hasErs = highlights.bestErs > 0;
+  const carHasErs = hasErs(session["session-info"].formula);
   const sortable = !!stintHistory?.length;
   // On a phone the strategy view keeps Pos, Driver and the strips on screen;
   // grid and gap are one switch away in Pace.
@@ -416,7 +418,7 @@ export function RaceResultsTable({
             )}
             <SegmentedControl
               ariaLabel="Columns"
-              options={hasErs ? VIEW_OPTIONS : VIEW_OPTIONS_NO_ERS}
+              options={carHasErs ? VIEW_OPTIONS : VIEW_OPTIONS_NO_ERS}
               value={view}
               onChange={changeView}
               size="sm"
@@ -512,7 +514,7 @@ export function RaceResultsTable({
                       "Best speed recorded at the circuit's fixed speed-trap point.",
                     )}
                   {sortable &&
-                    hasErs &&
+                    carHasErs &&
                     sortHeader(
                       "ers",
                       "ERS Dep",
@@ -739,7 +741,7 @@ export function RaceResultsTable({
                             : "–"}
                         </td>
                       )}
-                      {sortable && hasErs && (
+                      {sortable && carHasErs && (
                         <td
                           className={cn(
                             tableCellClass({ align: "right", mono: true }),
