@@ -15,14 +15,15 @@ import {
 import { cockpitQueryOptions } from "../lap-telemetry/LapStage";
 
 /** The hero's circuit: its reference lap ships with the app and has a line. */
-export const LANDING_TRACK = "spielberg";
-/** Climbing to Remus, past the gantry: where the still was taken and the
- *  lap starts. */
-export const LANDING_START_M = 1172;
-/** Lights the lap at dusk. */
+export const LANDING_TRACK = "imola";
+/** Climbing out of Acque Minerali: where the still was taken and the lap
+ *  starts. */
+export const LANDING_START_M = 3090;
+/** Just after sunrise, when that climb and the straight after it face the sun
+ *  and it shines off the asphalt. */
 export const LANDING_SESSION = {
   layout: LANDING_TRACK,
-  timeOfDay: 20.4 * 60,
+  timeOfDay: 7.1 * 60,
   weather: "Clear",
   compound: "Soft",
 };
