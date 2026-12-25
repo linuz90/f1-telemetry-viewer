@@ -123,6 +123,13 @@ export const TYRES = [
   [-0.76, -1.1],
   [0.76, -1.1],
 ] as const;
+/**
+ * What a lap may take back into the battery, and spend from it, MJ: the full
+ * length of the two bars on the wheel's screen. The 2026 limit is the
+ * regulations' and fits the bars in onboard footage of the game; before it, a
+ * lap could spend one battery.
+ */
+export const lapEnergyMj = (is2026: boolean) => (is2026 ? 8.5 : 4);
 const CAR_LENGTH_M = 5.4;
 const CAR_WIDTH_M = 1.9;
 /** The ghost starts to fade this share of a car away from yours. */
@@ -140,6 +147,7 @@ export function buildLapCoach(
   lines: LapLine[],
   edges: RoadEdges,
   batteryMj: number,
+  energyMj = lapEnergyMj(true),
 ) {
   const { grid, laps, trackLengthM, gaps } = series;
   const [a, b] = laps;
@@ -250,6 +258,14 @@ export function buildLapCoach(
       steer: motion.steer(t),
     };
   }
+  // What the battery has taken back and given up since the line.
+  const recovered = new Float32Array(grid.length),
+    spent = new Float32Array(grid.length);
+  for (let i = 1; i < grid.length; i++) {
+    const change = a.channels.ersMj[i] - a.channels.ersMj[i - 1];
+    recovered[i] = recovered[i - 1] + Math.max(0, change);
+    spent[i] = spent[i - 1] + Math.max(0, -change);
+  }
   function sample(d: number, lead: number) {
     const car = pose(0, d);
     const time = valueAt(grid, a.clock, d);
@@ -309,6 +325,13 @@ export function buildLapCoach(
       gear: a.channels.gear[i],
       battery: a.ersRecorded.store
         ? clamp(valueAt(grid, a.channels.ersMj, d) / batteryMj, 0, 1)
+        : null,
+      /** Shares of a lap's energy: taken back so far, and left to spend. */
+      energy: a.ersRecorded.store
+        ? {
+            recovered: clamp(valueAt(grid, recovered, d) / energyMj, 0, 1),
+            left: clamp(1 - valueAt(grid, spent, d) / energyMj, 0, 1),
+          }
         : null,
       /** The game's deploy mode (`ersModeLabel`), null when not recorded. */
       ersMode: a.ersRecorded.mode ? a.channels.ersMode[i] : null,

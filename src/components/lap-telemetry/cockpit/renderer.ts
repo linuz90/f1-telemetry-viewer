@@ -29,6 +29,9 @@ export function createRenderer(
     timeOfDay?: number;
     weather?: string;
     compound?: string;
+    lapNumber?: number;
+    /** Decides what the wheel calls the manual burst; the 2026 car if unsaid. */
+    is2026?: boolean;
   },
 ) {
   const light = lightingFor(session.layout, session.timeOfDay, session.weather);
@@ -49,9 +52,14 @@ export function createRenderer(
   // Reserve the lap colours for the traces, HUD and comparison ghost.
   const brand = css("var(--color-brand)");
   const compound = COMPOUND_COLORS[session.compound ?? ""];
-  const car = makeCar(false, brand, compound && css(compound));
+  const band = compound && css(compound);
+  const car = makeCar(false, brand, band);
   const mirrors = addMirrors(car.root);
-  const updateWheel = addWheel(car.root, brand);
+  const updateWheel = addWheel(car.root, brand, {
+    number: session.lapNumber,
+    tyre: band ? { initial: session.compound![0], color: band } : undefined,
+    is2026: session.is2026 ?? true,
+  });
   weld(car.root);
   bakeOpenness(renderer, car.root);
   const shade = carShade(renderer, car.root, light);

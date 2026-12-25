@@ -1,255 +1,542 @@
 import * as T from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { addGloves } from "./gloves";
+import { addScreen, type ScreenLap } from "./wheelScreen";
 import type { CoachFrame } from "../../../analysis/lapCoach";
-import { SHIFT_LIGHT_COLORS } from "../../../constants/colors";
 
-function instrumentTexture(width: number, height: number) {
+// Everything here is in wheel millimetres: x to the right, y up the wheel, z
+// towards the driver. The layout follows the wheel the game shows in its
+// garage, without the sponsors.
+type Point = [x: number, y: number];
+
+const DARK = "#14161a",
+  WHITE = "#f3f4f4",
+  YELLOW = "#e9c62f",
+  BLUE = "#1c3fc0",
+  CAP = "#191a1d",
+  POD = "#232528";
+
+/** Push buttons: place, radius, paint, label and its ink. */
+const BUTTONS: [
+  x: number,
+  y: number,
+  r: number,
+  paint: string,
+  label: string,
+  ink: string,
+][] = [
+  [-124, 54, 6.8, YELLOW, "SLM", DARK],
+  [-102, 49, 6.6, BLUE, "+10", WHITE],
+  [-84, 36, 6.6, "#a2e0b8", "NR", DARK],
+  [-77, -14, 6.4, BLUE, "M", WHITE],
+  [-78, -38, 6.4, "#dc3227", "×", WHITE],
+  [-82, -61, 7, CAP, "BB-", WHITE],
+  [124, 54, 6.8, "#ee8526", "PC", DARK],
+  [102, 49, 6.6, BLUE, "+1", WHITE],
+  [84, 36, 6.6, YELLOW, "PL", DARK],
+  [77, -14, 6.4, CAP, "MARK", WHITE],
+  [78, -38, 6.4, "#35b84a", "RAD", WHITE],
+  [82, -61, 7, CAP, "BB+", WHITE],
+];
+/** Knurled wheels set into the plate: place, tilt, width, radius, paint. */
+const THUMBWHEELS: [
+  x: number,
+  y: number,
+  tilt: number,
+  width: number,
+  r: number,
+  paint: string,
+  digits: string,
+][] = [
+  [-134, 34, Math.PI / 2 - 0.42, 13, 11, "#b3161c", "345"],
+  [134, 34, Math.PI / 2 + 0.42, 13, 11, "#1d5cb4", "212"],
+  [-85, 11, 0, 10, 10, "#e08a1c", ""],
+  [85, 11, 0, 10, 10, "#e08a1c", ""],
+  [-97, -24, 0, 8, 9.5, "#c9cbc8", ""],
+  [97, -24, 0, 8, 9.5, "#1f8f3d", ""],
+];
+/** Teeth round a thumbwheel, one facing the driver. */
+const TEETH = 16;
+/** The three rotaries: place, knob, where it points, and its ring's paints. */
+const ROTARIES: [x: number, paint: string, turn: number, ring: string[]][] = [
+  [-43, YELLOW, 1.75, ["#d9812b", BLUE, "#2f7fc4", YELLOW, "#8fd3a8"]],
+  [0, BLUE, 0.5, [CAP, CAP, CAP, CAP, CAP]],
+  [
+    43,
+    "#7fd8d0",
+    0.65,
+    ["#7fd8d0", "#7fd8d0", "#7fd8d0", "#7fd8d0", "#d5342c"],
+  ],
+];
+const ROTARY_Y = -54;
+/** What the middle rotary picks, down its left side, then its right. */
+const MENU = [
+  ["SYS", "DISP", "BITE", "VOL"],
+  ["DIFF", "EXIT", "TRQ", "CTRL"],
+];
+
+/** The right half of an outline that is the same on both sides. */
+const mirrored = (half: Point[]) => [
+  ...half,
+  ...half
+    .slice(1, -1)
+    .reverse()
+    .map(([x, y]): Point => [-x, y]),
+];
+const PLATE = mirrored([
+  [0, 74],
+  [64, 74.5],
+  [84, 78],
+  [106, 80],
+  [124, 75],
+  [138, 64],
+  [147, 50],
+  [147, 29],
+  [139, 21],
+  [122, 25],
+  [112, 31],
+  [101, 27],
+  [94, 19],
+  [93, -3],
+  [104, -8],
+  [130, -7],
+  [133, -36],
+  [107, -42],
+  [100, -48],
+  [97, -63],
+  [89, -73],
+  [72, -78],
+  [0, -78],
+]);
+const BEZEL = mirrored([
+  [0, 66],
+  [57, 66],
+  [65, 58],
+  [65, -17],
+  [55, -28],
+  [0, -28],
+]);
+/** Raised panels the right-hand buttons sit on, above and below the grip. */
+const PODS: Point[][] = [
+  [
+    [73, 26],
+    [73, 48],
+    [82, 57],
+    [104, 61],
+    [118, 65],
+    [130, 63],
+    [134, 55],
+    [128, 45],
+    [112, 39],
+    [100, 33],
+    [93, 26],
+  ],
+  [
+    [68, -5],
+    [86, -5],
+    [88, -40],
+    [92, -54],
+    [92, -66],
+    [84, -71],
+    [74, -69],
+    [71, -58],
+    [68, -44],
+  ],
+];
+const flip = (points: Point[]) =>
+  points.map(([x, y]): Point => [-x, y]).reverse();
+const outline = (points: Point[]) =>
+  new T.Shape(points.map((p) => new T.Vector2(...p)));
+
+/** The print covers this much of the wheel, at `PX` pixels a millimetre. */
+const PRINT = { left: -152, bottom: -86, width: 304, height: 172 };
+const PX = 5;
+
+/**
+ * The whole face as one picture: carbon, panels, caps, labels. Every part is
+ * wrapped in it straight from the front (`onto`), so a button's sides take the
+ * colour of its edge and the face is a single draw.
+ */
+function print() {
   const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
+  canvas.width = PRINT.width * PX;
+  canvas.height = PRINT.height * PX;
   const ctx = canvas.getContext("2d")!;
+  const X = (x: number) => (x - PRINT.left) * PX,
+    Y = (y: number) => canvas.height - (y - PRINT.bottom) * PX;
+  const trace = (points: Point[]) => {
+    ctx.beginPath();
+    for (const [x, y] of points) ctx.lineTo(X(x), Y(y));
+    ctx.closePath();
+  };
+  const dot = (x: number, y: number, r: number, paint: string) => {
+    ctx.fillStyle = paint;
+    ctx.beginPath();
+    ctx.arc(X(x), Y(y), r * PX, 0, 2 * Math.PI);
+    ctx.fill();
+  };
+  const words = (
+    text: string,
+    x: number,
+    y: number,
+    size: number,
+    ink: string,
+    turn = 0,
+    room = Infinity,
+  ) => {
+    ctx.save();
+    ctx.translate(X(x), Y(y));
+    ctx.rotate(turn);
+    ctx.fillStyle = ink;
+    ctx.font = `700 ${size * PX}px "Helvetica Neue", Arial, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, 0, size * PX * 0.06, room * PX);
+    ctx.restore();
+  };
+  const tape = (
+    text: string,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    paint: string,
+    ink: string,
+    turn = 0,
+  ) => {
+    ctx.save();
+    ctx.translate(X(x), Y(y));
+    ctx.rotate(turn);
+    ctx.fillStyle = paint;
+    ctx.fillRect((-w / 2) * PX, (-h / 2) * PX, w * PX, h * PX);
+    ctx.restore();
+    words(text, x, y, h * 0.84, ink, turn, w * 0.86);
+  };
+
+  // A 2×2 twill, as on the plate the game shows.
+  const tow = 9;
+  ctx.fillStyle = "#1d1f22";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = "#303338";
+  for (let i = 0; i * tow < canvas.width; i++)
+    for (let j = 0; j * tow < canvas.height; j++)
+      if ((i + j) % 4 < 2) ctx.fillRect(i * tow, j * tow, tow, tow);
+
+  ctx.lineJoin = "round";
+  for (const pod of PODS)
+    for (const points of [pod, flip(pod)]) {
+      trace(points);
+      ctx.fillStyle = POD;
+      ctx.fill();
+      ctx.strokeStyle = POD;
+      ctx.lineWidth = 3 * PX;
+      ctx.stroke();
+    }
+
+  words("LAP TELEMETRY", 6, 70.6, 4.6, WHITE);
+  for (const s of [-1, 1]) {
+    for (const [x, y] of [
+      [89, 53.5],
+      [81.5, 48.5],
+    ]) {
+      dot(s * x, y, 2.6, "#0c0d0f");
+      dot(s * x, y, 1.9, "#1b1d20");
+    }
+    dot(s * 100, 71, 3.4, "#9ba0a4");
+    dot(s * 68, -72, 3.4, "#9ba0a4");
+    for (const [x, y] of [
+      [s * 100, 71],
+      [s * 68, -72],
+    ]) {
+      tape("", x, y, 4.2, 0.9, "#1b1d20", DARK, 0.6);
+      tape("", x, y, 4.2, 0.9, "#1b1d20", DARK, 0.6 + Math.PI / 2);
+    }
+  }
+  words("BBAL", -72.4, 11, 4, WHITE, 0, 10.5);
+  words("BMIG", 72.4, 11, 4, WHITE, 0, 10.5);
+  words("MID", -77, -26, 4, WHITE);
+  words("ENTRY", -128, 21.5, 4.2, WHITE, 0.4);
+  words("HI SPEED", 128, 21.5, 4.2, WHITE, -0.4, 17);
+
+  for (const [x, y, tilt, width, r, paint, digits] of THUMBWHEELS) {
+    ctx.save();
+    ctx.translate(X(x), Y(y));
+    ctx.rotate(-tilt);
+    // A dark slot, the part of the wheel standing out of it, and its grooves,
+    // which bunch up as they turn away.
+    const reach = r * 0.95;
+    ctx.fillStyle = "#08090a";
+    ctx.fillRect(
+      (-width / 2 - 1.2) * PX,
+      (-reach - 1.4) * PX,
+      (width + 2.4) * PX,
+      (reach + 1.4) * 2 * PX,
+    );
+    ctx.fillStyle = paint;
+    ctx.fillRect((-width / 2) * PX, -reach * PX, width * PX, reach * 2 * PX);
+    ctx.fillStyle = "#00000073";
+    for (let i = -3; i <= 3; i++) {
+      const a = ((i + 0.5) / TEETH) * 2 * Math.PI;
+      ctx.fillRect(
+        (-width / 2) * PX,
+        (Math.sin(a) * r - 0.65 * Math.cos(a)) * PX,
+        width * PX,
+        1.3 * Math.cos(a) * PX,
+      );
+    }
+    ctx.restore();
+    // The digits run round the wheel, so along the plate for these two.
+    const along = -(tilt - Math.PI / 2);
+    [...digits].forEach((digit, i) => {
+      const at = (i - 1) * 6.2;
+      words(
+        digit,
+        x + Math.cos(along) * at,
+        y - Math.sin(along) * at,
+        5.4,
+        WHITE,
+        along,
+      );
+    });
+  }
+
+  for (const [x, paint, turn, ring] of ROTARIES) {
+    dot(x, ROTARY_Y, 15.6, "#0e0f11");
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * 2 * Math.PI;
+      ctx.fillStyle = ring[Math.floor((i / 16) * ring.length)];
+      ctx.beginPath();
+      ctx.arc(
+        X(x),
+        Y(ROTARY_Y),
+        15 * PX,
+        a - 0.5 * Math.PI - 0.19,
+        a - 0.5 * Math.PI + 0.19,
+      );
+      ctx.lineTo(X(x), Y(ROTARY_Y));
+      ctx.fill();
+      const lit = ring[0] !== CAP && ring[Math.floor((i / 16) * ring.length)];
+      words(
+        String(i + 1),
+        x + Math.sin(a) * 12.5,
+        ROTARY_Y + Math.cos(a) * 12.5,
+        3.5,
+        lit && lit !== BLUE ? DARK : WHITE,
+        a,
+      );
+    }
+    dot(x, ROTARY_Y, 10.4, paint);
+    // The pointer, a white drop on the knob.
+    ctx.save();
+    ctx.translate(X(x), Y(ROTARY_Y));
+    ctx.rotate(turn);
+    ctx.fillStyle = paint === BLUE ? WHITE : DARK;
+    ctx.beginPath();
+    ctx.moveTo(0, -8.4 * PX);
+    ctx.quadraticCurveTo(3 * PX, -2 * PX, 0, -1.4 * PX);
+    ctx.quadraticCurveTo(-3 * PX, -2 * PX, 0, -8.4 * PX);
+    ctx.fill();
+    ctx.restore();
+  }
+  MENU.forEach((names, side) =>
+    names.forEach((name, i) =>
+      tape(
+        name,
+        (side ? 1 : -1) * 21.4,
+        ROTARY_Y + 11 - i * 7.2,
+        9.6,
+        4.4,
+        ["#1c3fc0", "#1c3fc0", side ? "#c8a21c" : "#1c3fc0", "#1c3fc0"][i],
+        side && i === 2 ? DARK : WHITE,
+      ),
+    ),
+  );
+  tape("STRAT", -57.5, -36, 17, 5.4, YELLOW, DARK, -0.7);
+  tape("PU", 57.5, -36, 13, 5.4, "#7fd8d0", DARK, 0.7);
+
+  for (const [x, y, r, paint, label, ink] of BUTTONS) {
+    dot(x, y, r + 1.6, "#0b0c0e");
+    dot(x, y, r + 0.4, paint);
+    words(
+      label,
+      x,
+      y,
+      label === "×" ? 12 : label.length > 3 ? 3.9 : label.length > 2 ? 5 : 7.4,
+      ink,
+      0,
+      r * 1.75,
+    );
+  }
   const map = new T.CanvasTexture(canvas);
   map.colorSpace = T.SRGBColorSpace;
-  return { ctx, map };
+  map.anisotropy = 8;
+  return map;
 }
 
-// The upper shoulders carry the switches. Recesses below them leave room
-// for the thumbs between the grips and the carbon faceplate.
-function faceplate() {
-  const outline = [
-    [0, 80],
-    [74, 80],
-    [124, 73],
-    [139, 68],
-    [147, 56],
-    [145, 47],
-    [112, 41],
-    [104, 31],
-    [100, 4],
-    [101, -31],
-    [126, -51],
-    [123, -66],
-    [76, -76],
-    [0, -76],
-  ];
-  const points = [
-    ...outline.map(([x, y]) => new T.Vector2(x, y)),
-    ...outline
-      .slice(1, -1)
-      .reverse()
-      .map(([x, y]) => new T.Vector2(-x, y)),
-  ];
-  const body = new T.ExtrudeGeometry(new T.Shape(points), {
-    depth: 32,
-    bevelSegments: 4,
-    bevelThickness: 5,
-    bevelSize: 4,
-  });
-  const { ctx, map } = instrumentTexture(32, 32);
-  ctx.fillStyle = "#26282c";
-  ctx.fillRect(0, 0, 32, 32);
-  ctx.fillStyle = "#35383e";
-  for (let i = 0; i < 4; i++)
-    for (let j = 0; j < 4; j++) {
-      if ((i + j) % 4 < 2) ctx.fillRect(i * 8, j * 8, 8, 8);
-    }
-  map.wrapS = map.wrapT = T.RepeatWrapping;
-  map.repeat.setScalar(1 / 7);
-  return new T.Mesh(body, new T.MeshStandardMaterial({ map, roughness: 0.4 }));
-}
-
-function rotaryScale() {
-  const { ctx, map } = instrumentTexture(128, 128);
-  ctx.fillStyle = "#0d0e10";
-  ctx.fillRect(0, 0, 128, 128);
-  ctx.translate(64, 64);
-  for (let i = 0; i < 24; i++) {
-    ctx.fillStyle = i % 3 === 0 ? "#f5f5f6" : "#949497";
-    ctx.fillRect(-2, -62, 4, i % 3 === 0 ? 13 : 7);
-    ctx.rotate(Math.PI / 12);
+/** Wraps a part, already in its place on the wheel, in the print. */
+function onto(g: T.BufferGeometry) {
+  const { position } = g.attributes;
+  const uv = new Float32Array(position.count * 2);
+  for (let i = 0; i < position.count; i++) {
+    uv[i * 2] = (position.getX(i) - PRINT.left) / PRINT.width;
+    uv[i * 2 + 1] = (position.getY(i) - PRINT.bottom) / PRINT.height;
   }
-  return new T.MeshBasicMaterial({ map });
+  g.setAttribute("uv", new T.BufferAttribute(uv, 2));
+  return g;
 }
 
-// Keep the instruments on one small texture. Pausing does not repaint it.
-function addDisplay(panel: T.Group) {
-  const { ctx, map } = instrumentTexture(288, 224);
-  const display = new T.Mesh(
-    new T.PlaneGeometry(144, 112),
-    new T.MeshBasicMaterial({ map }),
-  );
-  display.position.set(0, 9, 24);
-  panel.add(display);
-  let lastGear = -2,
-    lastRpm = -1,
-    lastLights = -1,
-    lastCharge: number | null = null;
-  return ({ gear, rpm, battery, lights: lit }: CoachFrame) => {
-    // Keep the tiny digits stable between hundreds, but let each shift
-    // light switch at its own threshold on the 9–12k tachometer.
-    const revs = Math.round(rpm / 100) * 100;
-    const lights = lit ?? 0;
-    const charge = battery === null ? null : Math.round(battery * 20);
-    if (
-      gear === lastGear &&
-      revs === lastRpm &&
-      charge === lastCharge &&
-      lights === lastLights
-    )
-      return;
-    lastGear = gear;
-    lastRpm = revs;
-    lastCharge = charge;
-    lastLights = lights;
-    ctx.fillStyle = "#090a0d";
-    ctx.fillRect(0, 0, 288, 224);
-    for (let i = 0; i < 15; i++) {
-      ctx.fillStyle =
-        i < lights ? SHIFT_LIGHT_COLORS[Math.floor(i / 5)] : "#2a2b30";
-      ctx.beginPath();
-      ctx.arc(32 + i * 16, 13, 5.3, 0, 2 * Math.PI);
-      ctx.fill();
-    }
-    ctx.fillStyle = "#171c1f";
-    ctx.fillRect(5, 32, 278, 186);
-    ctx.textAlign = "center";
-    ctx.fillStyle = "#f1f2eb";
-    ctx.font = "bold 80px system-ui";
-    ctx.fillText(gear < 0 ? "R" : String(gear || "N"), 144, 134);
-    if (revs > 0) {
-      ctx.fillStyle = "#b6c8c0";
-      ctx.font = "bold 23px monospace";
-      ctx.fillText(String(revs), 124, 64);
-      ctx.fillStyle = "#859692";
-      ctx.font = "bold 16px system-ui";
-      ctx.fillText("RPM", 185, 63);
-    }
-    if (charge !== null) {
-      ctx.fillStyle = "#a1aaa8";
-      ctx.font = "bold 16px system-ui";
-      ctx.fillText("ERS", 36, 184);
-      for (let i = 0; i < 20; i++) {
-        ctx.fillStyle = i < charge ? "#82d9af" : "#394246";
-        ctx.fillRect(61 + i * 10.5, 174, 8.5, 10);
-      }
-    }
-    map.needsUpdate = true;
-  };
+/** A wheel with `teeth` round its edge, facing the driver. */
+function knurled(r: number, depth: number, teeth: number, cut: number) {
+  const points = Array.from({ length: teeth * 6 }, (_, i) => {
+    const a = (i / (teeth * 6)) * 2 * Math.PI;
+    const tooth = T.MathUtils.smoothstep(Math.cos(a * teeth), -0.6, 0.2);
+    const reach = r - cut * (1 - tooth);
+    return new T.Vector2(Math.cos(a) * reach, Math.sin(a) * reach);
+  });
+  return new T.ExtrudeGeometry(new T.Shape(points), {
+    depth: depth - 1.6,
+    bevelSegments: 2,
+    bevelThickness: 0.8,
+    bevelSize: 0.7,
+    bevelOffset: -0.7,
+  });
 }
 
-export function addWheel(car: T.Group, brand: string) {
+export function addWheel(car: T.Group, brand: string, lap: ScreenLap) {
   const rim = new T.Group();
   rim.userData.moves = true;
-  rim.position.set(0, 0.738, -0.872);
+  // High enough that a 16:9 onboard shows the whole screen.
+  rim.position.set(0, 0.756, -0.876);
   rim.rotation.x = -0.32;
   car.add(rim);
-  // Fabrication dimensions below are in millimetres. Rotate everything about
-  // the steering column, including the driver's contact points on each grip.
+  // Rotate everything about the steering column, including the driver's
+  // contact points on each grip.
   const panel = new T.Group();
   panel.scale.setScalar(0.001);
   rim.add(panel);
-  const plate = faceplate();
-  plate.position.z = -19;
-  panel.add(plate);
+  const map = print();
+  const face = new T.MeshStandardMaterial({
+    map,
+    roughness: 0.42,
+    // The caps are fluorescent, and stay bright in the shade of the cockpit.
+    emissive: "#fff",
+    emissiveMap: map,
+    emissiveIntensity: 0.12,
+  });
   const rubber = new T.MeshStandardMaterial({
-    color: "#16171a",
-    roughness: 0.78,
+    color: "#17181c",
+    roughness: 0.72,
   });
-  const black = new T.MeshStandardMaterial({
+  const gloss = new T.MeshStandardMaterial({
     color: "#0a0b0d",
-    roughness: 0.45,
+    roughness: 0.28,
   });
-  const metal = new T.MeshStandardMaterial({
-    color: "#b8bdc2",
-    metalness: 0.9,
-    roughness: 0.32,
-  });
-  const red = new T.MeshStandardMaterial({
-    color: brand,
-    emissive: 0x260000,
-    roughness: 0.35,
-  });
-  const gold = new T.MeshStandardMaterial({
-    color: "#e6b645",
-    emissive: 0x331c03,
-    roughness: 0.35,
-  });
-  const dial = rotaryScale();
-  function part(
-    geometry: T.BufferGeometry,
-    mat: T.Material,
-    x: number,
-    y: number,
-    z: number,
-  ) {
-    const mesh = new T.Mesh(geometry, mat);
-    mesh.position.set(x, y, z);
-    panel.add(mesh);
-    return mesh;
+  const add = (g: T.BufferGeometry, material: T.Material) =>
+    panel.add(new T.Mesh(g, material));
+  const slab = (points: Point[], from: number, to: number, bevel: number) =>
+    new T.ExtrudeGeometry(outline(points), {
+      depth: to - from - bevel * 2,
+      bevelSegments: 3,
+      bevelThickness: bevel,
+      bevelSize: bevel,
+      bevelOffset: -bevel,
+    }).translate(0, 0, from + bevel);
+
+  add(onto(slab(PLATE, -22, 18, 4)), face);
+  for (const pod of PODS)
+    for (const points of [pod, flip(pod)])
+      add(onto(slab(points, 16, 20.4, 1.2)), face);
+  add(slab(BEZEL, 12, 23, 2), gloss);
+  // A visor keeps the sky off the shift lights.
+  add(
+    new RoundedBoxGeometry(128, 3, 9, 2, 1.4).translate(0, 64.6, 22.5),
+    gloss,
+  );
+  const updateScreen = addScreen(panel, 23.4, lap);
+
+  const disc = (x: number, y: number, r: number, from: number, to: number) =>
+    onto(
+      new T.LatheGeometry(
+        [
+          new T.Vector2(r, from),
+          new T.Vector2(r, to - 1),
+          new T.Vector2(r - 0.9, to),
+          new T.Vector2(0, to),
+        ],
+        28,
+      )
+        .rotateX(Math.PI / 2)
+        .translate(x, y, 0),
+    );
+  for (const [x, y, r] of BUTTONS) {
+    add(disc(x, y, r + 1.3, 19, 22), face);
+    add(disc(x, y, r, 20, 25.6), face);
   }
-  function disc(
-    x: number,
-    y: number,
-    z: number,
-    r: number,
-    h: number,
-    ink: T.Material,
-  ) {
-    const cap = new T.CylinderGeometry(r, r + 0.6, h, 24);
-    part(cap, ink, x, y, z).rotation.x = Math.PI / 2;
-  }
-  part(new RoundedBoxGeometry(154, 123, 12, 3, 6), black, 0, 9, 17);
+  for (const [x, y, tilt, width, r] of THUMBWHEELS)
+    add(
+      onto(
+        knurled(r, width, TEETH, 1.6)
+          .translate(0, 0, -width / 2)
+          .rotateY(Math.PI / 2)
+          .rotateZ(tilt)
+          .translate(x, y, 16),
+      ),
+      face,
+    );
+  for (const [x] of ROTARIES)
+    add(onto(knurled(9.8, 13, 9, 1.7).translate(x, ROTARY_Y, 17)), face);
+  const lamp = new T.MeshStandardMaterial({
+    color: "#7d8186",
+    roughness: 0.25,
+  });
   for (const s of [-1, 1]) {
+    // Marshalling lights, dark: a recording carries no flags.
+    for (const y of [30, 36.5, 43])
+      add(new T.SphereGeometry(1.8, 12, 8).translate(s * 69, y, 18.6), lamp);
+    for (const [x, y] of [
+      [100, 71],
+      [68, -72],
+    ])
+      add(disc(s * x, y, 3.3, 17, 19), face);
     // The shift paddle sits behind the fingers and the thumb opening.
-    part(
-      new RoundedBoxGeometry(53, 92, 7, 3, 3),
+    add(
+      new RoundedBoxGeometry(53, 92, 7, 3, 3)
+        .rotateZ(-s * 0.08)
+        .translate(s * 122, 0, -38),
       rubber,
-      s * 122,
-      0,
-      -38,
-    ).rotation.z = -s * 0.08;
-    const grip = new T.CatmullRomCurve3([
-      new T.Vector3(s * 103, -58, 0),
-      new T.Vector3(s * 145, -48, 0),
-      new T.Vector3(s * 149, 8, 0),
-      new T.Vector3(s * 140, 53, 0),
-      new T.Vector3(s * 122, 57, 0),
-    ]);
-    part(new T.TubeGeometry(grip, 32, 15, 12), rubber, 0, 0, 0);
-    for (const [x, y, mat] of [
-      [92, 48, metal],
-      [124, 57, s === 1 ? red : gold],
-      [90, 21, s === 1 ? gold : red],
-    ] as const) {
-      disc(s * x, y, 20, 10, 5, black);
-      disc(s * x, y, 24, 6.6, 5, mat);
-      if (mat !== metal) continue;
-      part(new RoundedBoxGeometry(7, 1.5, 1, 1, 0.4), black, s * x, y, 26.5);
-      if (s > 0)
-        part(new RoundedBoxGeometry(1.5, 7, 1, 1, 0.4), black, s * x, y, 26.5);
-    }
-    for (const y of [65, -51]) {
-      disc(s * 81, y, 18, 3.3, 1.5, metal);
-      disc(s * 81, y, 19, 1.6, 1, black);
-    }
-    part(new T.CircleGeometry(18, 36), dial, s * 86, -13, 19);
-    disc(s * 86, -13, 24, 12, 10, rubber);
-    part(
-      new RoundedBoxGeometry(5, 14, 3, 2, 1.5),
-      metal,
-      s * 86,
-      -10,
-      30,
-    ).rotation.z = s * 0.45;
+    );
+    // Each grip is a horn: it leaves the shoulder and ends below the hand.
+    const grip = new T.CatmullRomCurve3(
+      [
+        [118, 62, -2],
+        [140, 50, -1],
+        [149, 12, 0],
+        [148, -28, 0],
+        [143, -60, 1],
+        [134, -88, 3],
+      ].map(([x, y, z]) => new T.Vector3(s * x, y, z)),
+    );
+    add(new T.TubeGeometry(grip, 40, 15, 16), rubber);
+    add(
+      new T.SphereGeometry(15, 16, 10)
+        .scale(1, 0.6, 1)
+        .translate(s * 134, -88, 3),
+      rubber,
+    );
   }
+  // The quick release and the column behind it.
+  add(
+    new T.CylinderGeometry(27, 32, 90, 24)
+      .rotateX(Math.PI / 2)
+      .translate(0, 4, -66),
+    rubber,
+  );
   const updateGloves = addGloves(car, rim, brand);
   // In place from the start: the car's shading is baked before any frame.
   updateGloves(0);
-  const updateDisplay = addDisplay(panel);
   return (frame: CoachFrame) => {
     rim.rotation.z = -frame.car.steer * Math.PI;
     updateGloves(frame.car.steer);
-    updateDisplay(frame);
+    updateScreen(frame);
   };
 }

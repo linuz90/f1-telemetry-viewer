@@ -5,10 +5,12 @@ type Section = [offset: number, height: number, paint: string][];
 
 // Sweep a painted cross-section along a curve. Extra samples across the
 // section give the pinstripes a crisp edge without overlapping paint meshes.
+// `lacquer` is how the bare carbon is finished.
 function panel(
   spans: number,
   profile: Section,
   sectionAt: (i: number) => (offset: number, height: number) => T.Vector3,
+  lacquer: Finish = [0.34, 1],
 ) {
   const pos: number[] = [],
     colors: number[] = [],
@@ -34,7 +36,7 @@ function panel(
   // Lacquered carbon shows its weave; paint is smooth and glossier.
   const finishes = profile.map(
     ([, , ink]): Finish =>
-      ink === carbon || ink === graphite ? [0.34, 1] : [0.2, 0],
+      ink === carbon || ink === graphite ? lacquer : [0.2, 0],
   );
   return painted(
     geometry,
@@ -47,9 +49,11 @@ const silver = "#a1a1aa",
   carbon = "#101013",
   graphite = "#34343a";
 
-// Broad painted crown, recessed carbon underside and the small raised lip on
-// its leading edge. Keep the cross-section vertical as the legs fall away.
-export function halo(accent: string) {
+/** Deep gloss, with the weave only just showing through. */
+const GLOSS: Finish = [0.17, 0.3];
+
+/** The centre line of the halo, from leg to leg over the nose. */
+function haloPath() {
   const side = [
     new T.Vector3(0.141, 0.873, -1.09),
     new T.Vector3(0.248, 0.833, -1.02),
@@ -58,11 +62,29 @@ export function halo(accent: string) {
     new T.Vector3(0.355, 0.677, -0.42),
     new T.Vector3(0.363, 0.665, -0.18),
   ];
-  const path = new T.CatmullRomCurve3([
+  return new T.CatmullRomCurve3([
     ...side.map(({ x, y, z }) => new T.Vector3(-x, y, z)).reverse(),
     new T.Vector3(0, 0.885, -1.118),
     ...side,
   ]);
+}
+
+/** Places a section on the halo at `t`, upright as the legs fall away. */
+function acrossHalo(path: T.CatmullRomCurve3, t: number) {
+  const center = path.getPoint(t),
+    tangent = path.getTangent(t);
+  const out = new T.Vector3(tangent.z, 0, -tangent.x).normalize();
+  return (offset: number, h: number) => {
+    const p = center.clone().addScaledVector(out, offset * 0.84);
+    p.y += h * 0.81;
+    return p;
+  };
+}
+
+// Broad painted crown, recessed carbon underside and the small raised lip on
+// its leading edge.
+export function halo(accent: string) {
+  const path = haloPath();
   const spans = 112;
   return panel(
     spans,
@@ -87,17 +109,139 @@ export function halo(accent: string) {
       [0.043, 0.014, carbon],
       [0.026, -0.032, carbon],
     ],
+    (i) => acrossHalo(path, i / spans),
+    GLOSS,
+  );
+}
+
+/**
+ * The fairing along the halo's outer edge: a thin wing standing clear of it,
+ * cut off square just before the mirrors.
+ */
+export function haloFairing(accent: string) {
+  const path = haloPath();
+  const spans = 72,
+    from = 0.262;
+  const ring: Section = [
+    [0.046, 0.033, carbon],
+    [0.036, 0.043, carbon],
+    [0.037, 0.05, graphite],
+    [0.043, 0.053, accent],
+    [0.05, 0.053, accent],
+    [0.052, 0.053, carbon],
+    [0.066, 0.046, graphite],
+    [0.074, 0.036, carbon],
+    [0.071, 0.031, carbon],
+    [0.046, 0.033, carbon],
+  ];
+  return panel(
+    spans,
+    ring,
+    (i) => {
+      // The first and last sections close to a point where the one next to
+      // them stands, which leaves a flat cut end.
+      const k = T.MathUtils.clamp(i, 1, spans - 1);
+      const place = acrossHalo(
+        path,
+        T.MathUtils.lerp(from, 1 - from, (k - 1) / (spans - 2)),
+      );
+      return i === k ? place : () => place(0.054, 0.042);
+    },
+    GLOSS,
+  );
+}
+
+/** A teardrop, blunt towards the driver, in half widths and half lengths. */
+const TEARDROP: Section = Array.from({ length: 21 }, (_, i) => {
+  const a = (i / 20) * 2 * Math.PI;
+  const z = Math.cos(a);
+  return [
+    -Math.sin(a) * (z > 0 ? 1 : 1 + 0.55 * z),
+    z,
+    Math.abs(a - Math.PI) > 2.5 ? graphite : carbon,
+  ];
+});
+
+/** The halo's central foot: a thin blade that flares onto the chassis. */
+export function pillar() {
+  // Height, then how far ahead its middle is, half its width and length.
+  const stations = [
+    [0.888, -1.121, 0.018, 0.034],
+    [0.866, -1.118, 0.0125, 0.034],
+    [0.83, -1.114, 0.0105, 0.037],
+    [0.795, -1.112, 0.0115, 0.044],
+    [0.77, -1.112, 0.0145, 0.053],
+    [0.753, -1.113, 0.0195, 0.062],
+    [0.744, -1.114, 0.025, 0.069],
+    [0.736, -1.114, 0.028, 0.072],
+  ];
+  const curve = stations.map(([y, z, w, l]) => new T.Vector4(w, y, l, z));
+  const spans = 28;
+  return panel(
+    spans,
+    TEARDROP,
+    (i) => {
+      const at = (i / spans) * (curve.length - 1);
+      const k = Math.min(Math.floor(at), curve.length - 2);
+      const {
+        x: w,
+        y,
+        z: l,
+        w: z,
+      } = curve[k].clone().lerp(curve[k + 1], at - k);
+      return (offset, along) => new T.Vector3(offset * w, y, z + along * l);
+    },
+    GLOSS,
+  );
+}
+
+/**
+ * The right-hand winglet beside the cockpit: it leaves the chassis upright,
+ * bends over and runs out to carry the mirror.
+ */
+export function winglet(accent: string) {
+  const path = new T.CatmullRomCurve3([
+    new T.Vector3(0.249, 0.6, -1.19),
+    new T.Vector3(0.254, 0.65, -1.194),
+    new T.Vector3(0.276, 0.679, -1.206),
+    new T.Vector3(0.33, 0.688, -1.226),
+    new T.Vector3(0.43, 0.683, -1.27),
+    new T.Vector3(0.54, 0.667, -1.32),
+  ]);
+  const spans = 36;
+  const back = new T.Vector3(0.2, 0, 1).normalize();
+  // Chord towards the driver, then thickness.
+  return panel(
+    spans,
+    [
+      [-1, 0, carbon],
+      [-0.7, 0.8, graphite],
+      [0.2, 1, carbon],
+      [0.84, 0.55, carbon],
+      [0.85, 0.54, accent],
+      [0.97, 0.3, accent],
+      [1, 0, carbon],
+      [0.2, -0.7, carbon],
+      [-0.7, -0.6, carbon],
+      [-1, 0, carbon],
+    ],
     (i) => {
       const t = i / spans;
-      const center = path.getPoint(t),
-        tangent = path.getTangent(t);
-      const out = new T.Vector3(tangent.z, 0, -tangent.x).normalize();
-      return (offset, h) => {
-        const p = center.clone().addScaledVector(out, offset * 0.84);
-        p.y += h * 0.81;
-        return p;
-      };
+      const centre = path.getPointAt(t);
+      const up = new T.Vector3().crossVectors(back, path.getTangentAt(t));
+      const chord = T.MathUtils.lerp(
+        0.066,
+        0.034,
+        T.MathUtils.smoothstep(t, 0.55, 1),
+      );
+      return (offset, h) =>
+        centre
+          .clone()
+          .addScaledVector(back, offset * chord)
+          .addScaledVector(up, h * 0.0065);
     },
+    // Satin, or a blade this flat shows nothing but sky.
+    [0.42, 0.9],
   );
 }
 
@@ -135,32 +279,42 @@ export function stripes(
   mesh.material = new T.MeshStandardMaterial({ map, roughness: 0.22 });
 }
 
-// One continuous skin from the nose tip to the driver's shoulder. Each
-// station specifies depth, top, half width and half the cockpit opening.
+/** Along the chassis: depth, top, half width and half the cockpit opening. */
+const STATIONS = [
+  [-3.29, 0.235, 0.092, 0],
+  [-3.23, 0.293, 0.1, 0],
+  [-2.75, 0.416, 0.125, 0],
+  [-2.08, 0.548, 0.158, 0],
+  [-1.57, 0.666, 0.202, 0],
+  [-1.28, 0.717, 0.241, 0],
+  [-1.1, 0.742, 0.266, 0],
+  [-1.04, 0.748, 0.277, 0],
+  [-1.034, 0.747, 0.279, 0.063],
+  [-1.019, 0.744, 0.284, 0.101],
+  [-0.995, 0.74, 0.291, 0.13],
+  [-0.962, 0.734, 0.3, 0.155],
+  [-0.925, 0.728, 0.307, 0.175],
+  [-0.871, 0.72, 0.318, 0.196],
+  [-0.72, 0.713, 0.338, 0.216],
+  [-0.43, 0.702, 0.365, 0.235],
+  [0.18, 0.648, 0.39, 0.261],
+];
+/** The section at a depth in metres, or `at` steps along the stations. */
+function chassisAt(at: number) {
+  const k = Math.min(Math.floor(at), STATIONS.length - 2);
+  const [z, y, width, opening] = STATIONS[k].map((v, j) =>
+    T.MathUtils.lerp(v, STATIONS[k + 1][j], at - k),
+  );
+  return (f: number, h: number) =>
+    new T.Vector3(opening + f * (width - opening), y + h, z);
+}
+
+/** One continuous skin from the nose tip to the driver's shoulder. */
 export function monocoque(accent: string) {
-  const stations = [
-    [-3.29, 0.235, 0.092, 0],
-    [-3.23, 0.293, 0.1, 0],
-    [-2.75, 0.416, 0.125, 0],
-    [-2.08, 0.548, 0.158, 0],
-    [-1.57, 0.666, 0.202, 0],
-    [-1.28, 0.717, 0.241, 0],
-    [-1.1, 0.742, 0.266, 0],
-    [-1.04, 0.748, 0.277, 0],
-    [-1.034, 0.747, 0.279, 0.063],
-    [-1.019, 0.744, 0.284, 0.101],
-    [-0.995, 0.74, 0.291, 0.13],
-    [-0.962, 0.734, 0.3, 0.155],
-    [-0.925, 0.728, 0.307, 0.175],
-    [-0.871, 0.72, 0.318, 0.196],
-    [-0.72, 0.713, 0.338, 0.216],
-    [-0.43, 0.702, 0.365, 0.235],
-    [0.18, 0.648, 0.39, 0.261],
-  ];
   // Finer than the stations, so light and shadow have vertices to fall on.
   const steps = 5;
   return panel(
-    (stations.length - 1) * steps,
+    (STATIONS.length - 1) * steps,
     [
       [0, -0.38, carbon],
       [0, -0.026, carbon],
@@ -182,12 +336,63 @@ export function monocoque(accent: string) {
       [1, -0.09, graphite],
       [1, -0.36, carbon],
     ],
-    (i) => {
-      const k = Math.min(Math.floor(i / steps), stations.length - 2);
-      const [z, y, width, opening] = stations[k].map((v, j) =>
-        T.MathUtils.lerp(v, stations[k + 1][j], i / steps - k),
-      );
-      return (f, h) => new T.Vector3(opening + f * (width - opening), y + h, z);
-    },
+    (i) => chassisAt(i / steps),
   );
+}
+
+/**
+ * Panel lines of the hatch behind the front suspension and their fasteners:
+ * dark threads half sunk into the painted skin.
+ */
+export function panelLines() {
+  /** On the skin, `f` of the way from the centre to its edge. */
+  const on = (z: number, f: number) => {
+    const next = STATIONS.findIndex((s) => s[0] > z);
+    const [from, to] = [STATIONS[next - 1][0], STATIONS[next][0]];
+    const p = chassisAt(next - 1 + (z - from) / (to - from))(
+      Math.abs(f),
+      -0.004 * T.MathUtils.smoothstep(Math.abs(f), 0.19, 0.5),
+    );
+    p.x *= Math.sign(f) || 1;
+    return p;
+  };
+  const line = (points: T.Vector3[], width: number) =>
+    new T.TubeGeometry(
+      new T.CatmullRomCurve3(points, false, "centripetal"),
+      points.length * 4,
+      width,
+      5,
+    );
+  const parts: T.BufferGeometry[] = [];
+  const front = -2.02,
+    rear = -1.19,
+    f = 0.43;
+  for (const s of [-1, 1]) {
+    parts.push(
+      line(
+        Array.from({ length: 15 }, (_, i) =>
+          on(T.MathUtils.lerp(rear, front, i / 14), s * f),
+        ),
+        0.0011,
+      ),
+    );
+    for (let i = 0; i < 6; i++) {
+      const p = on(T.MathUtils.lerp(rear - 0.03, front + 0.03, i / 5), s * 0.5);
+      parts.push(
+        new T.CylinderGeometry(0.0042, 0.0042, 0.002, 12).translate(
+          p.x,
+          p.y + 0.0004,
+          p.z,
+        ),
+      );
+    }
+  }
+  for (const z of [front, rear])
+    parts.push(
+      line(
+        Array.from({ length: 9 }, (_, i) => on(z, f * (i / 4 - 1))),
+        0.0011,
+      ),
+    );
+  return parts;
 }
