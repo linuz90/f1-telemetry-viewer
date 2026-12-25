@@ -99,7 +99,7 @@ function LiveLap(props: LiveProps) {
 }
 
 function Lap({ lap, paused, onLive }: LiveProps & { lap: LandingLap }) {
-  const { series, coach, interval, createView } = lap;
+  const { series, sample, interval, createView } = lap;
   const root = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [store] = useState(() => {
@@ -123,7 +123,7 @@ function Lap({ lap, paused, onLive }: LiveProps & { lap: LandingLap }) {
     const el = canvas.current!;
     let view: ReturnType<typeof createView> | undefined;
     let settling = 0;
-    const frame = () => coach.sample(store.get() ?? 0, 0);
+    const frame = () => sample(store.get() ?? 0);
     const draw = () => view?.draw(frame(), true, store.isPlaying());
     const resize = () => {
       if (!view || !el.clientWidth || !el.clientHeight) return;
@@ -164,7 +164,7 @@ function Lap({ lap, paused, onLive }: LiveProps & { lap: LandingLap }) {
       el.removeEventListener("webglcontextlost", stop);
       stop();
     };
-  }, [coach, createView, interval, store]);
+  }, [sample, createView, interval, store]);
 
   const range = useMemo(
     (): [number, number] => [0, series.trackLengthM],
@@ -209,7 +209,7 @@ function Hud({ lap, store }: { lap: LandingLap; store: HoverStore }) {
   const at = useHoverDistance(store) ?? 0;
   return (
     <LapHud
-      frame={lap.coach.sample(at, 0)}
+      frame={lap.sample(at)}
       series={lap.series}
       at={at}
       is2026

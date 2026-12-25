@@ -19,6 +19,9 @@ export const LANDING_TRACK = "imola";
 /** Climbing out of Acque Minerali: where the still was taken and the lap
  *  starts. */
 export const LANDING_START_M = 3090;
+/** How far ahead the ghost runs, in seconds: close enough to fill the view on
+ *  the straights, and still a gap in the slowest corner. */
+const GHOST_LEAD_S = 0.35;
 /** Just after sunrise, when that climb and the straight after it face the sun
  *  and it shines off the asphalt. */
 export const LANDING_SESSION = {
@@ -62,14 +65,26 @@ export function useLandingLap() {
         manifest.trackLengthM,
       ),
     ]);
-    const lines = series.laps.map(({ position, yaw }) =>
-      buildLapLine(trackMap, series.grid, series.trackLengthM, position, yaw),
+    const [you] = series.laps;
+    const line = buildLapLine(
+      trackMap,
+      series.grid,
+      series.trackLengthM,
+      you.position,
+      you.yaw,
     );
     const { track, createRenderer, interval } = cockpit;
-    const coach = buildLapCoach(series, lines, track.edges, BATTERY_MJ);
+    // The ghost is this same lap, driven a moment earlier. Only the road needs
+    // it: `series` keeps the one lap, so the HUD compares it with nothing.
+    const coach = buildLapCoach(
+      { ...series, laps: [you, you] },
+      [line, line],
+      track.edges,
+      BATTERY_MJ,
+    );
     return {
       series,
-      coach,
+      sample: (d: number) => coach.sample(d, GHOST_LEAD_S),
       interval,
       createView: (canvas: HTMLCanvasElement) =>
         createRenderer(canvas, track, coach, LANDING_SESSION),

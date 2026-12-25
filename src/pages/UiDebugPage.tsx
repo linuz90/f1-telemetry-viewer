@@ -751,7 +751,7 @@ function LandingStill() {
     // Its best level, so the still has every detail the live view can.
     view.use(3);
     view.resize(el.clientWidth, el.clientHeight, STILL_HALF_WIDTH);
-    view.draw(lap.coach.sample(LANDING_START_M, 0), true);
+    view.draw(lap.sample(LANDING_START_M), true);
     el.toBlob((blob) => {
       view.dispose();
       if (!blob) return;
