@@ -199,15 +199,13 @@ export function buildLapCoach(
       heading ??
         unwrapAngles(Float64Array.from(grid, (d) => direction(index, d))),
     );
+    // The road goes on past the timing line, so the slope there does too.
+    const heightAt = (d: number) =>
+      valueAt(grid, heights, (d + trackLengthM) % trackLengthM);
     const pitch = calm(
-      Array.from(grid, (d) => {
-        const lo = Math.max(0, d - 10),
-          hi = Math.min(trackLengthM, d + 10);
-        return Math.atan2(
-          valueAt(grid, heights, hi) - valueAt(grid, heights, lo),
-          hi - lo,
-        );
-      }),
+      Array.from(grid, (d) =>
+        Math.atan2(heightAt(d + 10) - heightAt(d - 10), 20),
+      ),
     );
     // The car rests on the drawn road by whichever tyre meets it first, so
     // none sinks into a dip. The recorded height can't place it: the game's
