@@ -31,26 +31,29 @@
     <title>F1 Telemetry Viewer</title>
     <meta
       name="description"
-      content="Visualize your F1 game telemetry data — lap times, tyre wear, sector splits, and more."
+      content="Race debriefs, lap comparisons and cockpit replays for your F1 game sessions."
     />
 
-    <!-- Open Graph -->
+    <!-- Link previews. The image needs its full URL: not every app resolves a
+         relative one. X reads these too, and prints the title on the image. -->
     <meta property="og:type" content="website" />
-    <meta property="og:title" content="F1 Telemetry Viewer" />
+    <meta property="og:site_name" content="F1 Telemetry Viewer" />
+    <meta property="og:title" content="See where the lap time went" />
     <meta
       property="og:description"
-      content="Visualize your F1 game telemetry data — lap times, tyre wear, sector splits, and more."
+      content="Race debriefs, lap comparisons and cockpit replays for your F1 game sessions."
     />
-    <meta property="og:image" content="/og-image.png" />
-
-    <!-- Twitter -->
-    <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="F1 Telemetry Viewer" />
     <meta
-      name="twitter:description"
-      content="Visualize your F1 game telemetry data — lap times, tyre wear, sector splits, and more."
+      property="og:image"
+      content="https://telemetry.fabrizio.so/link-preview.jpg"
     />
-    <meta name="twitter:image" content="/og-image.png" />
+    <meta property="og:image:width" content="2400" />
+    <meta property="og:image:height" content="1260" />
+    <meta
+      property="og:image:alt"
+      content="Two qualifying laps compared: the view from the cockpit with a rival's ghost car, the circuit map, and the gap and speed traces"
+    />
+    <meta name="twitter:card" content="summary_large_image" />
   </head>
   <body class="bg-tone-950 text-tone-100 antialiased">
     <div id="root"></div>
