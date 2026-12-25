@@ -323,6 +323,8 @@ export function photograph(
   renderer: T.WebGLRenderer,
   wood: Wood,
   palms: boolean,
+  /** Only a circuit with a skyline has a use for the hillside. */
+  hilly: boolean,
 ) {
   const random = seeded(wood === "conifer" ? 31 : 17);
   const common = wood === "conifer" ? conifer : broadleaf;
@@ -364,7 +366,7 @@ export function photograph(
     new T.ShaderMaterial({
       uniforms: {
         film: { value: film.texture },
-        deep: { value: deep.texture },
+        deep: { value: null as T.Texture | null },
         shot: { value: 0 },
         texel: { value: new T.Vector2(1 / film.width, 1 / film.height) },
       },
@@ -376,11 +378,11 @@ export function photograph(
  if(shot>0) c.rgb=c.a>.02?c.rgb/c.a:shot==1?vec3(.7,.6,1.):vec3(.5,.6,1.);
  if(shot==1&&c.a>.02){
  // What stands in front, and above, keeps the light off the gaps behind.
- float here=texture2D(deep,vUv).r, shut=0., all=0.;
+ float here=textureLod(deep,vUv,0.).r, shut=0., all=0.;
  for(int i=0;i<40;i++){
  float k=(float(i)+.5)/40., a=float(i)*2.4;
  vec2 o=vec2(cos(a),sin(a)+.35)*k*${(px * 0.075).toFixed(1)}*texel;
- vec4 s=texture2D(deep,vUv+o);
+ vec4 s=textureLod(deep,vUv+o,0.);
  float over=(s.r-here)*s.a;
  shut+=smoothstep(.008,.09,over)*(1.-.4*k)*(1.-smoothstep(.25,.5,over)); all+=1.-.4*k;
  }
@@ -405,6 +407,8 @@ export function photograph(
             anisotropy: 4,
           });
     material.uniforms.shot.value = printer.uniforms.shot.value = shot;
+    // Not while it is the one being printed: that draws nothing at all.
+    printer.uniforms.deep.value = shot ? deep.texture : null;
     renderer.setRenderTarget(film);
     renderer.render(mesh, camera);
     renderer.setRenderTarget(target);
@@ -412,7 +416,9 @@ export function photograph(
     return target;
   });
   const [, paint, normals] = shots;
-  const hillside = photographHillside(renderer, paint, normals, wood);
+  const hillside = hilly
+    ? photographHillside(renderer, paint, normals, wood)
+    : null;
   renderer.setRenderTarget(previous);
   renderer.setClearColor(clearColor, clearAlpha);
   film.dispose();
@@ -425,9 +431,9 @@ export function photograph(
   return {
     paint: paint.texture,
     normals: normals.texture,
-    hillside: hillside.texture,
+    hillside: hillside?.texture ?? null,
     dispose() {
-      for (const target of [paint, normals, hillside]) target.dispose();
+      for (const target of [paint, normals, hillside]) target?.dispose();
     },
   };
 }
@@ -501,8 +507,8 @@ function photographHillside(
  }`,
     fragmentShader: `uniform sampler2D paint,normals; varying vec2 vUv; varying float vUp,vFlip,vBright;
  void main(){
- vec4 t=texture2D(paint,vUv); if(t.a<.5||vUp>.98) discard;
- vec3 n=texture2D(normals,vUv).xyz*2.-1.;
+ vec4 t=texture2D(paint,vUv); vec3 n=texture2D(normals,vUv).xyz*2.-1.;
+ if(t.a<.5||vUp>.98) discard;
  gl_FragColor=vec4(t.r*vBright,t.g*mix(.25,1.,smoothstep(.1,.75,vUp)),n.x*vFlip*.5+.5,n.y*.5+.5);
  }`,
   });
@@ -666,7 +672,7 @@ export function forest(light: Lighting, album: Album, random: Random) {
  ${VEIL}
  ${LEAVES}
  void main(){
- vec4 t=texture2D(paint,vUv);
+ vec4 t=texture2D(paint,vUv); vec3 n=texture2D(normals,vUv).xyz*2.-1.;
  // The next row of the album starts right above this one.
  t.a*=(1.-smoothstep(.965,1.,vUp));
  vec3 look=vWorld-cameraPosition; float away=length(look); look/=away;
@@ -677,7 +683,6 @@ export function forest(light: Lighting, album: Album, random: Random) {
  float cover=t.a+(grain-.5)*.4*close;
  cover=clamp((cover-.42)/max(fwidth(cover),.02)+.5,0.,1.);
  if(cover<.03) discard;
- vec3 n=texture2D(normals,vUv).xyz*2.-1.;
  n=normalize(vRight*n.x+vec3(0.,n.y,0.)+vToward*n.z);
  float open=t.g*mix(1.,smoothstep(-.1,.75,vUp),.35+.5*vDeep);
  float mottle=noise2d(fine*9.+vTint.xy*40.);

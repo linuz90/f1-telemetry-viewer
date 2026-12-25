@@ -255,7 +255,15 @@ export function hills(
       values.map((_, i) => {
         let low = Infinity;
         for (let k = -3; k <= 3; k++)
-          low = Math.min(low, values[Math.max(0, Math.min(n - 1, i + k))]);
+          low = Math.min(
+            low,
+            // The last column of a ring is its first again.
+            values[
+              closed
+                ? (i + k + n - 1) % (n - 1)
+                : Math.max(0, Math.min(n - 1, i + k))
+            ],
+          );
         return low;
       });
     const limits = even(room);
@@ -295,6 +303,9 @@ export function hills(
         foot[(i * rows + r) * 2] = t;
       }
     });
+    // The folds don't come round to where they began, so the seam is closed by
+    // hand; the trees on it are laid out by place, which carries straight on.
+    if (closed) positions.copyWithin((n - 1) * rows * 3, 0, rows * 3);
     const indices: number[] = [];
     for (let i = 1; i < n; i++)
       for (let r = 1; r < rows; r++) {
@@ -315,6 +326,16 @@ export function hills(
     if (up < 0)
       for (let i = 0; i < normal.count; i++)
         normal.setXYZ(i, -normal.getX(i), -normal.getY(i), -normal.getZ(i));
+    if (closed)
+      for (let r = 0; r < rows; r++) {
+        const end = (n - 1) * rows + r;
+        const x = normal.getX(r) + normal.getX(end),
+          y = normal.getY(r) + normal.getY(end),
+          z = normal.getZ(r) + normal.getZ(end);
+        const long = Math.hypot(x, y, z) || 1;
+        for (const k of [r, end])
+          normal.setXYZ(k, x / long, y / long, z / long);
+      }
     // The nearest range first: it hides most of the others.
     const mesh = new T.Mesh(g, slopes);
     mesh.renderOrder = 2.6 - layer * 0.2;

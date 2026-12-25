@@ -1,7 +1,7 @@
 import * as T from "three";
 import type { CoachFrame } from "../../../analysis/lapCoach";
 import type { Lighting } from "./lighting";
-import { seeded } from "./world";
+import { OVERLAY, seeded } from "./world";
 
 /** Metres of air around the car the drops fill, over and over. */
 const BOX = new T.Vector3(26, 11, 34);
@@ -30,6 +30,7 @@ export function rainfall(light: Lighting) {
   g.instanceCount = Math.round(DROPS * light.wet);
   const uniforms = {
     time: { value: 0 },
+    open: { value: 1 },
     streak: { value: new T.Vector3() },
     ink: {
       // Drops gather light from the whole sky, and glint under floodlights.
@@ -44,16 +45,9 @@ export function rainfall(light: Lighting) {
   };
   const material = new T.ShaderMaterial({
     uniforms,
-    transparent: true,
-    depthWrite: false,
+    ...OVERLAY,
     side: T.DoubleSide,
-    // Keeps the alpha the lens reads motion and reflections from.
-    blending: T.CustomBlending,
-    blendSrc: T.SrcAlphaFactor,
-    blendDst: T.OneMinusSrcAlphaFactor,
-    blendSrcAlpha: T.ZeroFactor,
-    blendDstAlpha: T.OneFactor,
-    vertexShader: `attribute vec4 seed; uniform float time; uniform vec3 streak,fall,box;
+    vertexShader: `attribute vec4 seed; uniform float time,open; uniform vec3 streak,fall,box;
  varying vec2 vAt; varying float vFade;
  void main(){
  vec3 p=mod(seed.xyz*box+fall*(.8+.4*seed.w)*time-cameraPosition,box)-box*.5;
@@ -66,7 +60,7 @@ export function rainfall(light: Lighting) {
  float wide=max(.0011+.0012*seed.w,away*.00032);
  v.xy+=vec2(-along.y,along.x)*position.x*wide;
  vAt=position.xy;
- vFade=smoothstep(.9,2.6,-max(a.z,b.z))*(1.-smoothstep(box.x*.3,box.x*.5,away))*(.0011+.0012*seed.w)/wide;
+ vFade=open*smoothstep(.9,2.6,-max(a.z,b.z))*(1.-smoothstep(box.x*.3,box.x*.5,away))*(.0011+.0012*seed.w)/wide;
  gl_Position=projectionMatrix*v;
  }`,
     fragmentShader: `uniform vec3 ink; varying vec2 vAt; varying float vFade;
@@ -83,7 +77,9 @@ export function rainfall(light: Lighting) {
   let lastTime = 0;
   return {
     mesh,
-    update({ car, time }: CoachFrame, moving: boolean) {
+    /** `open` is 0 under a roof, 1 in the open. */
+    update({ car, time }: CoachFrame, moving: boolean, open: number) {
+      uniforms.open.value = open;
       uniforms.time.value = time;
       now.set(car.x, car.y, car.z);
       const took = time - lastTime;
@@ -91,7 +87,7 @@ export function rainfall(light: Lighting) {
       streak.copy(FALL);
       // A pause or a jump along the lap has no speed to show.
       if (moving && took > 0.001 && took < 0.2)
-        streak.addScaledVector(now.clone().sub(last), -1 / took);
+        streak.addScaledVector(last.sub(now), 1 / took);
       streak.multiplyScalar(-SHUTTER * (moving ? 1 : 2.2));
       last.copy(now);
       lastTime = time;

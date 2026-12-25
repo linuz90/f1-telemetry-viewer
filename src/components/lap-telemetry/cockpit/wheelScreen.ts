@@ -15,6 +15,8 @@ export interface ScreenLap {
 const SCREEN = { width: 120, top: 62, bottom: -20 };
 const LIGHTS_MM = 13;
 const PX = 6;
+/** Seconds of lap between two repaints while it plays. */
+const REFRESH_S = 0.03;
 const W = SCREEN.width * PX,
   LIGHTS = LIGHTS_MM * PX,
   H = (SCREEN.top - SCREEN.bottom) * PX;
@@ -198,8 +200,14 @@ export function addScreen(panel: T.Group, z: number, lap: ScreenLap) {
     ctx.fill();
   }
 
-  let painted = "";
-  return (frame: CoachFrame) => {
+  let painted = "",
+    paintedAt = 0;
+  /** `timing` repaints whatever happens, to time what driving costs. */
+  return (frame: CoachFrame, moving: boolean, timing: boolean) => {
+    // Sending the picture to the graphics card is dear, and the milliseconds
+    // change every frame: while the lap plays, about 30 a second read the same.
+    if (moving && !timing && Math.abs(frame.time - paintedAt) < REFRESH_S)
+      return;
     const { gear, battery, energy, pedals, delta } = frame;
     const lights = frame.lights ?? 0;
     const speed = String(Math.round(frame.car.speed));
@@ -221,8 +229,9 @@ export function addScreen(panel: T.Group, z: number, lap: ScreenLap) {
       [gear, lights, speed, revs, time, charge, recovered, left],
       [throttle, brake, gap, boost],
     ].join();
-    if (now === painted) return;
+    if (now === painted && !timing) return;
     painted = now;
+    paintedAt = frame.time;
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.drawImage(still, 0, 0);

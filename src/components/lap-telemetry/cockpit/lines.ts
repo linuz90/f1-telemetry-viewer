@@ -1,4 +1,5 @@
 import * as T from "three";
+import { OVERLAY } from "./world";
 import type { CoachModel } from "../../../analysis/lapCoach";
 
 const STEP_M = 2;
@@ -32,9 +33,8 @@ export function racingLines(coach: CoachModel, colors: string[]) {
     geometry.setIndex(indices);
     const material = new T.MeshBasicMaterial({
       color: colors[index],
-      transparent: true,
+      ...OVERLAY,
       opacity: index ? 0.5 : 0.8,
-      depthWrite: false,
       side: T.DoubleSide,
       polygonOffset: true,
       polygonOffsetFactor: -2,

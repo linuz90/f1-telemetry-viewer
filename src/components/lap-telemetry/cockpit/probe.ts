@@ -35,10 +35,12 @@ export function liveSurroundings() {
       scene: T.Scene,
       place: T.Vector3,
       hidden: T.Object3D[],
+      /** Draws a side even with nothing moving, to time what driving costs. */
+      timing: boolean,
     ) {
       if (!uniforms.live.value) return;
       const moved = place.distanceTo(at);
-      if (moved < 0.01) return;
+      if (moved < 0.01 && !timing) return;
       if (cube.coordinateSystem !== renderer.coordinateSystem) {
         cube.coordinateSystem = renderer.coordinateSystem;
         cube.updateCoordinateSystem();

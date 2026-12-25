@@ -5,6 +5,7 @@ import { sunlit, SUNLIT } from "./sunlit";
 import {
   grainUniforms,
   NOISE,
+  OVERLAY,
   seeded,
   type Shared,
   TURF,
@@ -208,16 +209,9 @@ export function contact() {
         g,
         new T.MeshBasicMaterial({
           vertexColors: true,
-          transparent: true,
-          depthWrite: false,
+          ...OVERLAY,
           side: T.DoubleSide,
           fog: false,
-          // Keeps the alpha the lens reads motion from.
-          blending: T.CustomBlending,
-          blendSrc: T.SrcAlphaFactor,
-          blendDst: T.OneMinusSrcAlphaFactor,
-          blendSrcAlpha: T.ZeroFactor,
-          blendDstAlpha: T.OneFactor,
           polygonOffset: true,
           polygonOffsetFactor: -1,
           polygonOffsetUnits: -2,

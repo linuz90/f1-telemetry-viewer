@@ -110,6 +110,7 @@ export function createRenderer(
   camera.rotation.x = -T.MathUtils.degToRad(6.4);
   car.root.add(camera);
   const lens = addLens(renderer, light, sky.texture);
+  const unseen = [car.root, ghost.root];
   const tag = new T.Vector3();
   const slowed = slowdown();
   let tuning = false;
@@ -193,14 +194,14 @@ export function createRenderer(
       }
       car.update(frame.car);
       follow(frame.car, frame.car.heading);
-      updateWheel(frame);
+      updateWheel(frame, moving, tuning);
       shade.update(frame.car);
       const other = frame.ghost;
       if (other) ghost.update(other, other.opacity);
       else ghost.root.visible = false;
       const at = frame.marker;
       if (at) line.update(at);
-      rain?.update(frame, moving);
+      rain?.update(frame, moving, circuit.open(frame.car));
       // Paint racing lines only in the forward view.
       lines.visible = false;
       // The mirrors do without anything growing or falling: they are there to
@@ -210,7 +211,7 @@ export function createRenderer(
       if (rain) rain.mesh.visible = false;
       mirrors.draw(renderer, scene);
       circuit.trees = true;
-      probe.update(renderer, scene, car.root.position, [car.root, ghost.root]);
+      probe.update(renderer, scene, car.root.position, unseen, tuning);
       if (rain) rain.mesh.visible = true;
       circuit.grass = true;
       paint.update();

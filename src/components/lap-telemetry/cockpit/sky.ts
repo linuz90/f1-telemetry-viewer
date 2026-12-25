@@ -7,7 +7,11 @@ const NOISE_VX = 64;
 /** The sky is stored once, all the way round and finest at the horizon, where
  * the onboard looks. A phone gets half the detail. */
 const HIGH_PX = 768;
-const widePx = () => (matchMedia("(pointer: coarse)").matches ? 2048 : 6144);
+const widePx = ({ capabilities }: T.WebGLRenderer) =>
+  Math.min(
+    capabilities.maxTextureSize,
+    matchMedia("(pointer: coarse)").matches ? 2048 : 6144,
+  );
 
 const VERTEX =
   "varying vec2 vUv; void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}";
@@ -85,7 +89,7 @@ function noiseCube(renderer: T.WebGLRenderer) {
 export function bakeSky(renderer: T.WebGLRenderer, light: Lighting) {
   const previous = renderer.getRenderTarget();
   const noise = noiseCube(renderer);
-  const target = new T.WebGLRenderTarget(widePx(), HIGH_PX, {
+  const target = new T.WebGLRenderTarget(widePx(renderer), HIGH_PX, {
     type: T.HalfFloatType,
     depthBuffer: false,
     wrapS: T.RepeatWrapping,
@@ -111,6 +115,8 @@ export function bakeSky(renderer: T.WebGLRenderer, light: Lighting) {
     fragmentShader: `precision highp sampler3D;
  varying vec2 vUv; uniform sampler3D noise;
  uniform vec3 top,mid,horizon,glow,sun,sunlight; uniform float cloud,wet,day,disc;
+ // Read at a set size: how it changes from pixel to pixel is unknown past a branch.
+ vec4 cloudAt(vec3 p){return textureLod(noise,p,0.);}
  const float EARTH=6371000.;
  float layerAt(float up,float height){float s=EARTH*up; return -s+sqrt(s*s+2.*EARTH*height+height*height);}
  float ground,ceiling_,amount;
@@ -120,17 +126,17 @@ export function bakeSky(renderer: T.WebGLRenderer, light: Lighting) {
  float h=(length(p+vec3(0.,EARTH,0.))-EARTH-ground)/(ceiling_-ground);
  if(h<0.||h>1.) return 0.;
  vec3 q=p+vec3(4100.,0.,-2600.);
- float map=texture(noise,vec3(q.xz/21000.,.21)).a*.62+texture(noise,vec3(q.zx/7400.,.67)).a*.38;
+ float map=cloudAt(vec3(q.xz/21000.,.21)).a*.62+cloudAt(vec3(q.zx/7400.,.67)).a*.38;
  // The sun stays out where the light says it is.
  vec3 way=normalize(p); float clear=smoothstep(.72,.97,dot(way,sun))*disc;
  float cover=clamp(amount+(map-.5)*1.7-clear*.6,0.,1.);
  float heap=smoothstep(0.,.09,h)*mix(1.-smoothstep(.2+.7*cover,1.,h),1.-smoothstep(.6,1.,h),cloud);
- float shape=texture(noise,q/vec3(5200.,3900.,5200.)).r*heap;
+ float shape=cloudAt(q/vec3(5200.,3900.,5200.)).r*heap;
  float d=clamp((shape-(1.-cover))/max(cover,.05),0.,1.);
  if(d<=0.||!fine) return d;
  // Finer the closer it is, or a cloud overhead is a smooth blob.
  float near_=1.-smoothstep(4000.,14000.,length(p));
- float eaten=texture(noise,q/1500.+.3).g*.5+texture(noise,q/520.).b*.3+mix(.1,texture(noise,q/170.).b*.2,near_);
+ float eaten=cloudAt(q/1500.+.3).g*.5+cloudAt(q/520.).b*.3+mix(.1,cloudAt(q/170.).b*.2,near_);
  return clamp((d-(1.-eaten)*mix(.42,.62,near_)*(1.-.5*d))/mix(.72,.4,near_),0.,1.);
  }
  void main(){
@@ -144,8 +150,8 @@ export function bakeSky(renderer: T.WebGLRenderer, light: Lighting) {
  sky+=glow*(.16*pow(near,5.)+.35*pow(near,60.)+.13*pow(level,4.)*(1.-smoothstep(0.,.4,h)));
  // High ice cloud, combed out by the wind.
  vec2 far=n.xz/(h+.16); mat2 wind=mat2(.83,.56,-.56,.83); vec2 w=wind*far;
- float warp=texture(noise,vec3(w*.11,.4)).a;
- float veils=texture(noise,vec3(w*vec2(.05,.17)+warp*.12,.13)).a*.6+texture(noise,vec3(w*vec2(.16,.7)+warp*.3,.55)).a*.28+texture(noise,vec3(w*vec2(.5,2.6),.8)).a*.12;
+ float warp=cloudAt(vec3(w*.11,.4)).a;
+ float veils=cloudAt(vec3(w*vec2(.05,.17)+warp*.12,.13)).a*.6+cloudAt(vec3(w*vec2(.16,.7)+warp*.3,.55)).a*.28+cloudAt(vec3(w*vec2(.5,2.6),.8)).a*.12;
  float cirrus=smoothstep(.47,.78,veils)*smoothstep(.02,.16,h)*(1.-cloud);
  sky=mix(sky,sky*.5+horizon*.62+glow*.1*pow(near,3.),cirrus*(.2+.45*day));
  // A layer of cumulus, lower and unbroken as the weather closes in.
@@ -166,7 +172,7 @@ export function bakeSky(renderer: T.WebGLRenderer, light: Lighting) {
  float inside=1.-exp(-d*5.);
  vec3 above=mix(horizon*.62,mix(mid,top,.35)*.95+horizon*.3,up*.65+.2)*mix(1.,.86+.2*up,cloud);
  vec3 glare=sunlight*mix(vec3(1.),vec3(1.03,1.,.95),.5)*lit*phase*mix(1.32,.24,smoothstep(0.,.9,cloud))*mix(.65,1.,inside);
- float belly=mix(1.,.2+1.5*(texture(noise,p/vec3(9000.,20000.,9000.)).g*.6+texture(noise,p/vec3(2600.,9000.,2600.)).g*.4),cloud*cloud);
+ float belly=mix(1.,.2+1.5*(cloudAt(p/vec3(9000.,20000.,9000.)).g*.6+cloudAt(p/vec3(2600.,9000.,2600.)).g*.4),cloud*cloud);
  vec3 c2=glare*day+above*mix(.72,1.08,cloud)*belly*(.55+.45*exp(-deep*.0011))+glow*lit*.32*(1.-day);
  float gone=1.-exp(-d*step_*mix(.0052,.012,1.-smoothstep(4000.,14000.,t)));
  light+=through*gone*c2; weight+=through*gone; reached+=through*gone*t; through*=1.-gone;
@@ -180,7 +186,7 @@ export function bakeSky(renderer: T.WebGLRenderer, light: Lighting) {
  }
  vec3 c=sky*through+light;
  // Rain hangs under it in curtains.
- float curtain=wet*(1.-smoothstep(.0,.2,h))*(.35+.65*texture(noise,vec3(round_*.35,.2,h*.8)).a);
+ float curtain=wet*(1.-smoothstep(.0,.2,h))*(.35+.65*cloudAt(vec3(round_*.35,.2,h*.8)).a);
  c=mix(c,horizon*.8,curtain*.55);
  gl_FragColor=vec4(max(c,0.),through);
  }`,

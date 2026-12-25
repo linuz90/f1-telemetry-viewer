@@ -152,11 +152,13 @@ export function addLens(
  vec3 l=p-placeAt(mid-vec2(o.x,0.)), r=placeAt(mid+vec2(o.x,0.))-p;
  vec3 b=p-placeAt(mid-vec2(0.,o.y)), t=placeAt(mid+vec2(0.,o.y))-p;
  vec3 n=normalize(cross(abs(l.z)<abs(r.z)?l:r,abs(b.z)<abs(t.z)?b:t));
+ // Only ground mirrors: the soft edge of a leaf or a fence reads as half wet.
+ if((mat3(out_)*n).y<.8) return;
  // Standing water lies flat; a film of it follows the stones underneath.
  float spin=hash(gl_FragCoord.xy)*6.2832, far=hash(gl_FragCoord.yx+17.);
  n=normalize(n+vec3(cos(spin),0.,sin(spin))*far*mix(.055,.008,smoothstep(.6,.95,much)));
  vec3 look=normalize(p), way=reflect(look,n);
- float fresnel=.02+.98*pow(1.-max(0.,dot(-look,n)),5.);
+ float fresnel=.02+.98*pow(clamp(1.-dot(-look,n),0.,1.),5.);
  float k=.2+away*.015, last=0.; vec2 at=vec2(-1.); vec3 seen=skyAt(normalize(mat3(out_)*way)).rgb;
  for(int i=0;i<30;i++){
  vec3 q=p+way*k;
@@ -170,7 +172,7 @@ export function addLens(
  float m=(low+high)*.5; vec3 s=p+way*m; vec2 u=s.xy/-s.z/lensing.xy*.5+.5;
  if(awayAt(u)-s.z>0.){high=m;uv=u;}else low=m;
  }
- vec4 hit=texture2D(view,uv);
+ vec4 hit=textureLod(view,uv,0.);
  if(outside(hit.a)>.9){
  // Fades towards the edge of the picture, past which nothing is known.
  vec2 e=smoothstep(vec2(0.),vec2(.06),uv)*smoothstep(vec2(0.),vec2(.06),1.-uv);
@@ -312,7 +314,7 @@ export function addLens(
  float sunny=smoothstep(.12,.55,dot(c,vec3(.3,.55,.15)));
  c*=mix(vec3(1.),mix(vec3(open/all),vec3(1.),vec3(.1,.06,0.)),crevices*(1.-.5*sunny)*world);
  }
- if(wet>0.){vec4 water=texture2D(puddles,vUv); c=c*(1.-water.a)+water.rgb;}
+ if(wet>0.){vec4 water=texture2D(puddles,vUv)*smoothstep(0.,.2,mirrors(here.a)); c=c*(1.-water.a)+water.rgb;}
  c+=texture2D(glow,vUv).rgb*strength;
  if(beaming>0.) c+=sunlight*texture2D(rays,vUv).r*beaming*(.35+.65*world);
  if(vSun>0.) c+=flare();

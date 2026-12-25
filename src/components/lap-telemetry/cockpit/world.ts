@@ -147,6 +147,18 @@ export const WET = `
  return mix(c,skyAt(normalize(vec3(look.x,max(.09,-look.y),look.z))).rgb*mix(.4,.9,smoothstep(.03,.2,-look.y)),strong);
  }`;
 
+/** For a see-through material: draws over what is there but leaves its alpha,
+ * which tells the lens what moves and what mirrors. */
+export const OVERLAY = {
+  transparent: true,
+  depthWrite: false,
+  blending: T.CustomBlending,
+  blendSrc: T.SrcAlphaFactor,
+  blendDst: T.OneMinusSrcAlphaFactor,
+  blendSrcAlpha: T.ZeroFactor,
+  blendDstAlpha: T.OneFactor,
+} as const;
+
 /** Leans a face by `bump`, in the world's own axes. A face too thin for the
  * screen has no slope to read there and would come out black: it lies flat. */
 export const BUMPED = `if(!(dot(normal,normal)>.5)) normal=viewMatrix[1].xyz;
@@ -217,6 +229,7 @@ export function worldMaterial(
  vec3 upward=facet.y<0.?-facet:facet, eye=normalize(cameraPosition-vWorld);
  bump=vec3(0.); film=0.; float spark=1.;
  float seat=vColor.r/.52, many=fwidth(seat);
+ float storey=vWorld.y/3.8, line=max(fwidth(storey),1e-4);
  float ridges=(vKind-10.)/.11, finer=fwidth(ridges);
  vec2 climbs=vec2(dFdx(vKind),dFdy(vKind));
  if(vKind<.5){
@@ -235,7 +248,6 @@ export function worldMaterial(
  diffuseColor.rgb*=1.-upright*close*mix(.3,.1,smoothstep(.2,.5,peak))*(1.-.85*smoothstep(.2,.7,(peak-low)/max(peak,.01)))*smoothstep(.55,.85,run)*(.4+.9*soil);
  }else if(vKind>7.5&&vKind<8.5){
  // Storeys of glass between bands of cladding, with a blind down here and there.
- float storey=vWorld.y/3.8, line=fwidth(storey);
  float sill=smoothstep(.7-line,.7+line,fract(storey))*(1.-smoothstep(1.-line,1.,fract(storey)));
  sill=mix(.28,sill,1.-smoothstep(.25,.6,line));
  float room=hash2(vec2(floor(storey)*7.,floor((ground.x+ground.y)*.31))+hash2(floor(ground*.012))*90.);
@@ -362,9 +374,8 @@ export function fenceMaterial() {
   const material = new T.MeshLambertMaterial({
     color: "#aeb4b8",
     map,
-    transparent: true,
+    ...OVERLAY,
     opacity: 0.5,
-    depthWrite: false,
     side: T.DoubleSide,
     flatShading: true,
   });
@@ -376,8 +387,7 @@ export function fenceMaterial() {
 export function clothMaterial() {
   const material = new T.MeshLambertMaterial({
     vertexColors: true,
-    transparent: true,
-    depthWrite: false,
+    ...OVERLAY,
     side: T.DoubleSide,
     flatShading: true,
   });
@@ -421,8 +431,7 @@ export function lettering(words: string[], seatLabels: string[] = []) {
   const material = new T.MeshLambertMaterial({
     map,
     vertexColors: true,
-    transparent: true,
-    depthWrite: false,
+    ...OVERLAY,
     side: T.DoubleSide,
     flatShading: true,
   });

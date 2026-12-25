@@ -349,8 +349,10 @@ export function fitOut(
             `#include <lights_fragment_maps>
  iblIrradiance*=.62;
  // Smooth paint shows the circuit going by, blurred the more it is rough.
+ if(live>0.){
  vec3 past=textureLod(liveMap,inverseTransformDirection(reflect(-geometryViewDir,geometryNormal),viewMatrix),roughnessFactor*7.).rgb;
- radiance=mix(radiance,min(past,vec3(8.)),live*(1.-smoothstep(.4,.7,roughnessFactor)));`,
+ radiance=mix(radiance,min(past,vec3(8.)),1.-smoothstep(.4,.7,roughnessFactor));
+ }`,
           )
           .replace(
             "#include <aomap_fragment>",

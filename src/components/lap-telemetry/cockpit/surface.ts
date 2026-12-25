@@ -25,6 +25,16 @@ import {
 } from "./world";
 type Gate = ReturnType<typeof roadSection>;
 
+/** Every lap metre under a tunnel's roof, and how far inside it is from 0 to 1:
+ * rain and open-air light fade over the first and last 12 m. */
+export function underRoof(tunnels: Circuit["tunnels"] = []) {
+  const roofed: [metre: number, inside: number][] = [];
+  for (const [a, b] of tunnels)
+    for (let m = Math.ceil(a); m < b; m++)
+      roofed.push([m, T.MathUtils.smoothstep(Math.min(m - a, b - m), 0, 12)]);
+  return roofed;
+}
+
 /** Along-track metres, metres across the worn line and its strength. */
 export function asphalt(
   gates: Gate[],
@@ -52,15 +62,9 @@ export function asphalt(
   geometry.setAttribute("position", new T.Float32BufferAttribute(positions, 3));
   geometry.setAttribute("wear", new T.Float32BufferAttribute(wear, 4));
   geometry.setIndex(indices);
-  // Fade rain and open-air lighting over the first and last 12 m under a roof.
   const cover = new Float32Array(2 * (gates.length + 1));
-  for (const [a, b] of tunnels)
-    for (let m = Math.ceil(a); m < b; m++)
-      cover[m * 2] = cover[m * 2 + 1] = T.MathUtils.smoothstep(
-        Math.min(m - a, b - m),
-        0,
-        12,
-      );
+  for (const [m, inside] of underRoof(tunnels))
+    cover[m * 2] = cover[m * 2 + 1] = inside;
   geometry.setAttribute("cover", new T.BufferAttribute(cover, 1));
   const mat = new T.MeshLambertMaterial({
     color,

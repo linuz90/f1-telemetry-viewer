@@ -1809,6 +1809,10 @@ test("the wheel's energy bars add up what the battery took back and gave up sinc
   assert.equal(at(2)!.left, 0);
   a.ersRecorded = { store: false, mode: false };
   assert.equal(at(8), null);
+  // A car without ERS records a store that never leaves zero: no full bar.
+  a.ersRecorded = { store: true, mode: true };
+  a.channels.ersMj.fill(0);
+  assert.equal(at(8), null);
 });
 
 test("a lap saved without position drives a borrowed line at its own pace, never painted as its own", () => {

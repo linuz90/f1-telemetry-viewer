@@ -258,6 +258,9 @@ export function buildLapCoach(
       steer: motion.steer(t),
     };
   }
+  // A car without ERS records a flat zero store.
+  const hasBattery =
+    a.ersRecorded.store && a.channels.ersMj.some((mj) => mj > 0);
   // What the battery has taken back and given up since the line.
   const recovered = new Float32Array(grid.length),
     spent = new Float32Array(grid.length);
@@ -327,7 +330,7 @@ export function buildLapCoach(
         ? clamp(valueAt(grid, a.channels.ersMj, d) / batteryMj, 0, 1)
         : null,
       /** Shares of a lap's energy: taken back so far, and left to spend. */
-      energy: a.ersRecorded.store
+      energy: hasBattery
         ? {
             recovered: clamp(valueAt(grid, recovered, d) / energyMj, 0, 1),
             left: clamp(1 - valueAt(grid, spent, d) / energyMj, 0, 1),

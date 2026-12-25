@@ -1,6 +1,6 @@
 import * as T from "three";
 import { roadSection, type CoachModel } from "../../../analysis/lapCoach";
-import { asphalt, landscape } from "./surface";
+import { asphalt, landscape, underRoof } from "./surface";
 import type { Lighting } from "./lighting";
 import { forest, photograph } from "./trees";
 import { blades, contact } from "./verge";
@@ -812,9 +812,15 @@ export function buildCircuit(
   scene.add(
     asphalt(gates, coach, light, shared, detail.style?.road, detail.tunnels),
   );
+  const roofed = underRoof(detail.tunnels);
   const wood = detail.style?.trees ?? "broadleaf";
   const palms = detail.palms ?? [];
-  const album = photograph(renderer, wood, palms.length > 0);
+  const album = photograph(
+    renderer,
+    wood,
+    palms.length > 0,
+    detail.terrain.ridge.length > 1,
+  );
   const terrainHeight = landscape(
     scene,
     detail,
@@ -2898,6 +2904,19 @@ export function buildCircuit(
     free() {
       grown.free();
       album.dispose();
+    },
+    /** 1 in the open, fading to 0 under a tunnel's roof. */
+    open({ x, z }: { x: number; z: number }) {
+      let best = 15 ** 2,
+        open = 1;
+      for (const [m, inside] of roofed) {
+        const d = (gates[m].x - x) ** 2 + (gates[m].z - z) ** 2;
+        if (d < best) {
+          best = d;
+          open = 1 - inside;
+        }
+      }
+      return open;
     },
     /** Standing grass, and the woods too, for pictures that do without. */
     set grass(on: boolean) {
