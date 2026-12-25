@@ -37,24 +37,29 @@ export function makeGhost(
     blendSrcAlpha: T.ZeroFactor,
     blendDstAlpha: T.ZeroFactor,
   });
+  // Read inside the triangle: at the middle of a pixel that a thin one only
+  // touches, colours overshoot to below black and gloss to a mirror.
+  const given =
+    "centroid varying float vRough,vWeave,vOpen; centroid varying vec3 vColor;\n";
   paint.onBeforeCompile = (shader) => {
     shader.uniforms.accent = { value: new T.Color(accent) };
     shader.vertexShader =
-      "attribute vec2 finish; attribute float open; varying float vRough,vWeave,vOpen;\n" +
-      shader.vertexShader.replace(
-        "#include <begin_vertex>",
-        "#include <begin_vertex>\nvRough=finish.x; vWeave=finish.y; vOpen=open;",
-      );
+      "attribute vec2 finish; attribute float open;\n" +
+      shader.vertexShader
+        .replace("#include <color_pars_vertex>", given)
+        .replace(
+          "#include <begin_vertex>",
+          "#include <begin_vertex>\nvRough=finish.x; vWeave=finish.y; vOpen=open;",
+        );
     shader.fragmentShader =
-      "uniform vec3 accent; varying float vRough,vWeave,vOpen;\n" +
+      "uniform vec3 accent;\n" +
       shader.fragmentShader
+        .replace("#include <color_pars_fragment>", given)
         .replace(
           "#include <color_fragment>",
           `#include <color_fragment>
- // Between stripes thinner than a pixel, colours can overshoot below black.
- vec3 ink=max(vColor.rgb,0.);
  // Carbon and rubber take some of the lap's colour, so the car stays one thing.
- diffuseColor.rgb=ink+accent*.012;`,
+ diffuseColor.rgb+=accent*.012;`,
         )
         .replace(
           "#include <roughnessmap_fragment>",
@@ -77,12 +82,12 @@ export function makeGhost(
           "#include <opaque_fragment>",
           `// Light along its outline, but little on carbon and none in its hollows:
  // glowing, its many small vanes would only clutter it.
- float edge=pow(1.-abs(dot(normal,normalize(vViewPosition))),3.5)*smoothstep(.25,.75,vOpen)*(1.-.8*vWeave);
- outgoingLight+=accent*edge*.6+ink*.1*vOpen;
- if(vRough>1.5) outgoingLight=ink*1.5;
+ float edge=pow(max(0.,1.-abs(dot(normal,normalize(vViewPosition)))),3.5)*smoothstep(.25,.75,vOpen)*(1.-.8*vWeave);
+ outgoingLight+=accent*edge*.6+vColor*.1*vOpen;
+ if(vRough>1.5) outgoingLight=vColor*1.5;
  // The road shows through its tyres most, and hardly where it is dark for
  // being deep.
- float solid=vRough>.9?.97:mix(mix(.8,.87,smoothstep(.05,.4,max(ink.r,ink.b))),.9,vWeave);
+ float solid=vRough>.9?.97:mix(mix(.8,.87,smoothstep(.05,.4,max(vColor.r,vColor.b))),.9,vWeave);
  diffuseColor.a*=mix(solid,.96,edge)*${NEAR};
  if(diffuseColor.a<.01) discard;
  #include <opaque_fragment>`,

@@ -73,6 +73,16 @@ function skin(
   return painted(g, finishes);
 }
 
+/** Turns a part inside out: some of the driver's own face inwards, which only
+ * shows from outside. */
+function flipped(g: T.BufferGeometry) {
+  const { array } = g.index!;
+  for (let i = 0; i < array.length; i += 3)
+    [array[i], array[i + 1]] = [array[i + 1], array[i]];
+  g.computeVertexNormals();
+  return g;
+}
+
 /** An outline moved along the car and drawn in towards a point. */
 function drawnIn(
   outline: Point[],
@@ -104,10 +114,13 @@ function fin(
   thick: number,
   paint = carbon,
 ) {
+  // Both ends close to an edge.
+  const ends = [steps[0], ...steps, steps.at(-1)!];
   return skin(
-    steps.map(([x, y, front, back]) => {
+    ends.map(([x, y, front, back], i) => {
+      const wide = i % (ends.length - 1) ? thick : 0;
       const at = (side: number, k: number): Point => [
-        x + (side * thick) / 2,
+        x + (side * wide) / 2,
         y,
         T.MathUtils.lerp(back, front, k),
       ];
@@ -123,7 +136,7 @@ function fin(
         at(0, 0),
       ];
     }),
-    [steps.length * 3, 16],
+    [ends.length * 3, 16],
     paint,
   );
 }
@@ -451,11 +464,18 @@ export function ghostBody(accent: string, material: T.Material) {
     (r ? new RoundedBoxGeometry(w, h, l, 1, r) : new T.BoxGeometry(w, h, l))
       .rotateX(turn)
       .translate(x, y, z);
-  /** An arm of the suspension, seen from too far off to need round edges. */
+  /** An arm of the suspension. */
   const arm = (parts: Strut) => both(strut(parts, 1), carbon);
 
   // Nose, cockpit and engine cover: the lap's colour over a carbon belly.
-  both(skin(NOSE, [36, 24], (_, v) => (v > 0.62 ? carbon : paint)));
+  both(
+    skin(
+      // Closed at the back, where it shows through the cockpit's opening.
+      [...NOSE, drawnIn(NOSE.at(-1)!, [0, 0.42], -1.035, 0.02)],
+      [40, 24],
+      (u, v) => (u > 0.91 ? hollow : v > 0.62 ? carbon : paint),
+    ),
+  );
   both(
     skin(COCKPIT, [28, 28], (_, v) =>
       v < 0.24 ? hollow : v > 0.85 ? carbon : paint,
@@ -481,11 +501,11 @@ export function ghostBody(accent: string, material: T.Material) {
   add(
     new T.LatheGeometry(
       [
-        [0.001, 0.02],
-        [0.046, 0.02],
-        [0.05, 0.2],
-        [0.057, 0.2],
         [0.06, 0],
+        [0.057, 0.2],
+        [0.05, 0.2],
+        [0.046, 0.02],
+        [0.001, 0.02],
       ].map(([r, y]) => new T.Vector2(r, y)),
       28,
     )
@@ -690,18 +710,19 @@ export function ghostBody(accent: string, material: T.Material) {
       carbon,
     );
 
-  // Front wing: four elements that climb and sweep back towards the tips.
+  // Front wing: four elements that climb and sweep back towards the tips, clear
+  // of the tyres at full lock.
   for (let k = 0; k < 4; k++)
     add(
       aerofoil(
         0.89,
         (s) => {
           const out = Math.abs(s);
-          const z = -3.42 + k * 0.118 + 0.24 * out ** 1.6;
+          const z = -3.45 + k * 0.1 + 0.13 * out ** 1.6;
           const y = 0.115 + k * 0.034 + 0.03 * Math.sin(out * Math.PI);
           return [
             [y, z],
-            [y + 0.022 + k * 0.014, z + 0.135],
+            [y + 0.022 + k * 0.014, z + 0.13],
           ];
         },
         0.018,
@@ -712,12 +733,12 @@ export function ghostBody(accent: string, material: T.Material) {
   both(
     plate(
       [
-        [-3.24, 0.06],
-        [-3.22, 0.24],
-        [-3.1, 0.3],
-        [-2.76, 0.315],
-        [-2.7, 0.27],
-        [-2.72, 0.06],
+        [-3.34, 0.06],
+        [-3.32, 0.23],
+        [-3.2, 0.29],
+        [-2.93, 0.305],
+        [-2.88, 0.26],
+        [-2.89, 0.06],
       ],
       0.895,
       0.014,
@@ -726,11 +747,12 @@ export function ghostBody(accent: string, material: T.Material) {
   );
   FRONT_ARMS.forEach(arm);
 
-  // Halo, mirrors and the driver.
-  add(halo(accent));
-  add(haloFairing(accent));
-  add(pillar());
-  both(winglet(accent));
+  // Halo, mirrors and the driver. No pinstripes: from another car they are
+  // thinner than a pixel and break up into dots.
+  add(halo(carbon[0]));
+  add(haloFairing(carbon[0]));
+  add(flipped(pillar()));
+  both(flipped(winglet(carbon[0])));
   both(
     new RoundedBoxGeometry(0.27, 0.07, 0.1, 3, 0.022)
       .rotateY(-0.31)
