@@ -2,31 +2,11 @@ import * as T from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { halo, monocoque, stripes } from "./bodywork";
 import { bodyMaterial, painted, type Finish } from "./finish";
+import { tyreGeometry, tyreMaterial } from "./tyre";
 import { TYRES, type CoachFrame } from "../../../analysis/lapCoach";
 
-/** A slick, with wear bands around it that stay legible as it spins. */
-function treadMaterial() {
-  const data = new Uint8Array(256 * 4);
-  for (let i = 0; i < 256; i++) {
-    const v =
-      205 +
-      9 * Math.cos(i * 0.38) +
-      8 * Math.sin(i * 1.77) +
-      10 * Math.sin(i * 12.23);
-    data.set([v, v, v, 255], i * 4);
-  }
-  const wear = new T.DataTexture(data, 1, 256);
-  wear.magFilter = T.LinearFilter;
-  wear.minFilter = T.LinearMipmapLinearFilter;
-  wear.generateMipmaps = true;
-  wear.anisotropy = 8;
-  wear.needsUpdate = true;
-  return new T.MeshStandardMaterial({
-    color: "#454547",
-    map: wear,
-    roughness: 0.66,
-  });
-}
+const FRONT_TYRE_M = 0.332;
+const REAR_TYRE_M = 0.39;
 
 // Local +x points right, -z down the nose. The eye is over the origin.
 // Tyre centres and halo height are calibrated in the 38.5° onboard view.
@@ -38,7 +18,9 @@ export function makeCar(ghost: boolean, accent: string, band = "#929298") {
     ice = "#e4e4e7",
     rubber = "#191b20";
   const materials = new Map<string, T.MeshPhongMaterial>();
-  const solid = ghost ? null : { body: bodyMaterial(), tread: treadMaterial() };
+  const solid = ghost
+    ? null
+    : { body: bodyMaterial(), tread: tyreMaterial(FRONT_TYRE_M, band) };
   const finishes: Record<string, Finish> = {
     [carbon]: [0.42, 1],
     [graphite]: [0.36, 0.8],
@@ -132,67 +114,54 @@ export function makeCar(ghost: boolean, accent: string, band = "#929298") {
     hub.position.set(x, 0.35, z);
     hub.userData.moves = front;
     if (front) wheels.push(hub);
-    // A rounded slick shoulder, flat tread, recessed rim and sidewall rings.
-    const profile = [
-      [0, -0.5],
-      [0.265, -0.491],
-      [0.29, -0.505],
-      [0.32, -0.5],
-      [0.339, -0.477],
-      [0.351, -0.44],
-      [0.355, -0.4],
-      [0.36, -0.28],
-      [0.361, 0],
-      [0.36, 0.28],
-      [0.355, 0.4],
-      [0.351, 0.44],
-      [0.339, 0.477],
-      [0.32, 0.5],
-      [0.29, 0.505],
-      [0.265, 0.491],
-      [0, 0.5],
-    ];
-    part(
-      new T.LatheGeometry(
-        profile.map(([r, a]) => new T.Vector2(r, a * w)),
-        60,
-      ),
-      rubber,
-      0,
-      0,
-      0,
-      hub,
-    ).rotation.z = Math.PI / 2;
+    part(tyreGeometry(w), rubber, 0, 0, 0, hub).rotation.z = Math.PI / 2;
     for (const s of [-1, 1]) {
-      for (const [r, t, ink] of [
-        [0.306, 0.0065, band],
-        [0.244, 0.006, graphite],
-        [0.232, 0.002, ice],
-      ] as const)
+      // Outside in: the rim's lip, its barrel and the brake drum, the hub.
+      const ring = (ink: string, points: [r: number, out: number][]) =>
         part(
-          new T.TorusGeometry(r, t, 6, 56),
+          new T.LatheGeometry(
+            points.map(([r, out]) => new T.Vector2(r, (out * w) / 2)).reverse(),
+            72,
+          ),
           ink,
+          0,
+          0,
+          0,
+          hub,
+        ).rotation.set(0, 0, (-s * Math.PI) / 2);
+      ring(graphite, [
+        [0.226, 0.84],
+        [0.231, 0.9],
+        [0.237, 0.92],
+        [0.243, 0.9],
+        [0.245, 0.86],
+      ]);
+      ring(carbon, [
+        [0, 0.56],
+        [0.07, 0.56],
+        [0.19, 0.5],
+        [0.2, 0.46],
+        [0.204, 0.3],
+        [0.219, 0.3],
+        [0.222, 0.6],
+        [0.226, 0.84],
+      ]);
+      ring(graphite, [
+        [0, 0.72],
+        [0.05, 0.72],
+        [0.062, 0.68],
+        [0.066, 0.56],
+      ]);
+      // The ghost has no paint of its own to carry the compound's band.
+      if (ghost)
+        part(
+          new T.TorusGeometry(0.306, 0.0065, 6, 56),
+          band,
           s * w * 0.5,
           0,
           0,
           hub,
         ).rotation.y = Math.PI / 2;
-      part(
-        new T.CylinderGeometry(0.235, 0.235, 0.013, 48),
-        carbon,
-        s * w * 0.5,
-        0,
-        0,
-        hub,
-      ).rotation.z = Math.PI / 2;
-      part(
-        new T.CylinderGeometry(0.09, 0.09, 0.024, 24),
-        graphite,
-        s * w * 0.5,
-        0,
-        0,
-        hub,
-      ).rotation.z = Math.PI / 2;
     }
   }
   part(halo(accent), ice);
@@ -278,7 +247,7 @@ export function makeCar(ghost: boolean, accent: string, band = "#929298") {
       0.014,
     ).rotation.x = -0.14;
   for (const [x, ahead] of TYRES)
-    wheel(x, -ahead, ahead > 0 ? 0.332 : 0.39, ahead > 0);
+    wheel(x, -ahead, ahead > 0 ? FRONT_TYRE_M : REAR_TYRE_M, ahead > 0);
   for (const s of [-1, 1]) {
     box(0.935 * s, 0.195, -3.04, 0.032, 0.245, 0.57, ice, 0.015);
     for (const h of [0.255, 0.48]) {
