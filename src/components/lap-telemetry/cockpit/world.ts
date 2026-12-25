@@ -1,6 +1,10 @@
 import * as T from "three";
+import { mirroring } from "./lens";
 import type { Lighting } from "./lighting";
+import { GROUND, GROUND_AT } from "./ground";
 import { CAR_SHADE, type CarShade } from "./shade";
+import { SKY } from "./sky";
+import { sunlit, SUNLIT } from "./sunlit";
 
 /** Repeatable random numbers from 0 to 1, so a circuit is the same each time. */
 export function seeded(seed: number) {
@@ -42,20 +46,25 @@ export const NOISE = `
  float soft2d(vec2 p){return texture(grainMap,grainAt(p)).r;}
  `;
 
-/** Grass seen from above, for the ground and the blades that stand on it. */
+/** Grass seen from above, for the ground and the blades that stand on it.
+ * Goes after `NOISE` and `GROUND_AT`; `lean` is which way it lies. */
 export const TURF = `
- uniform vec3 straw;
- vec3 turf(vec3 ink,vec2 ground,float away){
- float close=1.-smoothstep(25.,140.,away), fine=1.-smoothstep(6.,34.,away);
+ uniform vec3 straw; uniform float rich;
+ vec3 turf(vec3 ink,vec2 ground,float away,vec2 dx,vec2 dy,out vec2 lean){
  float patches=noise2d(ground*.055)*.55+noise2d(ground*.31)*.45;
- // Tufts at three sizes, the finest only where a pixel can show them.
- float clumps=close>0.?noise2d(ground*1.15)*.6+noise2d(ground*3.1)*.4:.5;
- float tufts=fine>0.?noise2d(ground*9.7):.5;
- float blades=fine>0.?noise2d(ground*27.)*.6+hash2(floor(ground*55.))*.4:.5;
- vec3 c=mix(ink,straw,smoothstep(.4,.9,patches)*.5+smoothstep(.62,.9,mix(clumps,tufts,.5))*.35*close);
+ // Past where a pixel can show them, both settle to their average.
+ bool shows=away<140.;
+ float clumps=shows?noise2d(ground*1.15)*.6+noise2d(ground*3.1)*.4:.5;
+ // The photographed lawn at two sizes, turned, so it never shows its repeats.
+ const mat2 round_=mat2(.79,.61,-.61,.79); const float one=1./${GROUND.grass.metres.toFixed(1)}, two=one*.31;
+ vec4 fine=shows?groundAt(ground*one,dx*one,dy*one,${GROUND.grass.layer}.):vec4(1.,0.,0.,0.);
+ vec4 broad=rich>.5&&away<400.?groundAt(round_*ground*two,round_*dx*two,round_*dy*two,${GROUND.grass.layer}.):vec4(1.,0.,0.,0.);
+ lean=fine.zw+broad.zw*.6;
+ vec3 c=mix(ink,straw,smoothstep(.45,.95,patches)*.5+smoothstep(.62,.9,clumps)*.22+max(0.,fine.y)*1.1);
  // Lusher where it is not dry.
  c*=mix(vec3(.72,.86,.7),vec3(1.),smoothstep(.12,.5,patches));
- return c*(.82+.32*patches+(clumps-.5)*.62*close+((tufts-.5)*.5+(blades-.5)*.8)*fine);
+ float light=mix(1.,fine.x,.85)*mix(1.,broad.x,.38);
+ return c*(.84+.3*patches+(clumps-.5)*.34)*light;
  }
  `;
 export const turfUniforms = (grass: T.ColorRepresentation = "#9b9250") => ({
@@ -72,6 +81,18 @@ export function withoutNormals(shader: { vertexShader: string }) {
     "vec3 objectNormal=vec3(0.,1.,0.);",
   );
 }
+
+/** What every material of the world is lit by or made of. */
+export type Shared = CarShade & {
+  /** From `bakeGround()`, for `GROUND_AT`. */
+  groundMap: { value: T.Texture };
+  groundMean: { value: T.Vector4[] };
+  /** From `bakeSky()`, for `SKY`. */
+  skyMap: { value: T.Texture };
+  /** 1 on a machine with power to spare: finer ground, and a lens that draws
+   * what a wet surface mirrors. */
+  rich: { value: number };
+};
 
 /** Shader lines for anything the car can stand over or cast its shadow on. */
 export const underCar = `
@@ -105,13 +126,44 @@ export const KIND = {
   grass: 1,
   gravel: 2,
   crowd: 3,
+  /** Plus up to 0.4 for how sheltered from the rain it is. */
   paint: 4,
   glow: 5,
   glass: 6,
   fixture: 7,
   office: 8,
+  /** Plus the metres along it, which place the ridges. */
+  kerb: 10,
 } as const;
 export type Kind = keyof typeof KIND;
+
+/** The sky in a wet surface, for machines whose lens doesn't mirror: `film` is
+ * how much water stands on it. Goes after `rich` and `SKY`. */
+export const WET = `
+ vec3 wetted(vec3 c,vec3 p,float film){
+ vec3 look=normalize(p-cameraPosition);
+ float strong=(.02+.98*pow(1.-abs(look.y),5.))*(.55+.45*film)*smoothstep(0.,.3,film)*(1.-rich);
+ if(strong<=0.) return c;
+ // Trees and stands hide the lowest of it.
+ return mix(c,skyAt(normalize(vec3(look.x,max(.09,-look.y),look.z))).rgb*mix(.4,.9,smoothstep(.03,.2,-look.y)),strong);
+ }`;
+
+/** For a see-through material: draws over what is there but leaves its alpha,
+ * which tells the lens what moves and what mirrors. */
+export const OVERLAY = {
+  transparent: true,
+  depthWrite: false,
+  blending: T.CustomBlending,
+  blendSrc: T.SrcAlphaFactor,
+  blendDst: T.OneMinusSrcAlphaFactor,
+  blendSrcAlpha: T.ZeroFactor,
+  blendDstAlpha: T.OneFactor,
+} as const;
+
+/** Leans a face by `bump`, in the world's own axes. A face too thin for the
+ * screen has no slope to read there and would come out black: it lies flat. */
+export const BUMPED = `if(!(dot(normal,normal)>.5)) normal=viewMatrix[1].xyz;
+ normal=normalize(normal-(viewMatrix*vec4(bump,0.)).xyz);`;
 
 /**
  * The scenery's one material: vertex paint under the session's sun, with
@@ -120,7 +172,7 @@ export type Kind = keyof typeof KIND;
  */
 export function worldMaterial(
   light: Lighting,
-  shade: CarShade,
+  shade: Shared,
   crowd = "#000000",
   grass?: string,
 ) {
@@ -133,14 +185,15 @@ export function worldMaterial(
   });
   mat.onBeforeCompile = (shader) => {
     withoutNormals(shader);
+    sunlit(shader, light);
     Object.assign(shader.uniforms, shade, veilUniforms(light), {
       ...grainUniforms,
       ...turfUniforms(grass),
       lamps: { value: light.lamps },
+      rain: { value: light.wet },
       crowd: { value: shirts[0] },
       crowd2: { value: shirts[1] ?? shirts[0] },
       skyline: { value: light.sky.horizon },
-      overhead: { value: light.sky.mid },
     });
     shader.vertexShader =
       "attribute float kind; centroid varying float vKind; varying vec3 vWorld;\n" +
@@ -149,11 +202,16 @@ export function worldMaterial(
         "#include <begin_vertex>\nvKind=kind; vWorld=position;",
       );
     shader.fragmentShader =
-      `uniform float lamps; uniform vec3 skyline,overhead,crowd,crowd2; centroid varying float vKind; varying vec3 vWorld;
+      `uniform float lamps; uniform vec3 skyline,crowd,crowd2; centroid varying float vKind; varying vec3 vWorld;
  ${NOISE}
+ ${GROUND_AT}
  ${TURF}
+ ${SUNLIT}
  ${VEIL}
+ ${SKY}
  ${CAR_SHADE}
+ ${WET}
+ uniform float rain; vec3 bump; float film;
  ` +
       shader.fragmentShader
         .replace(
@@ -163,22 +221,34 @@ export function worldMaterial(
  float away=length(vWorld-cameraPosition);
  float close=1.-smoothstep(18.,90.,away);
  // Derivatives are only defined outside the branches that use them.
- vec3 facet=normalize(cross(dFdx(vWorld),dFdy(vWorld)));
+ vec3 facet=cross(dFdx(vWorld),dFdy(vWorld)); facet/=max(length(facet),1e-20);
+ vec2 gx=dFdx(ground), gy=dFdy(ground);
+ // Walls take their grain from along the wall and up it.
+ bool stands=abs(facet.y)<.6, east=abs(facet.x)>abs(facet.z);
+ vec2 face=stands?vec2(east?vWorld.z:vWorld.x,vWorld.y):ground;
+ vec2 fx=dFdx(face), fy=dFdy(face);
+ vec3 upward=facet.y<0.?-facet:facet, eye=normalize(cameraPosition-vWorld);
+ bump=vec3(0.); film=0.; float spark=1.;
+ float seat=vColor.r/.52, many=fwidth(seat);
+ float storey=vWorld.y/3.8, line=max(fwidth(storey),1e-4);
+ float ridges=(vKind-10.)/.11, finer=fwidth(ridges);
+ vec2 climbs=vec2(dFdx(vKind),dFdy(vKind));
  if(vKind<.5){
  // Nothing left outdoors keeps one flat colour. Rain runs straight down, so
  // its streaks follow the ground plan alone, whichever way a wall faces.
  vec2 spread=ground+vWorld.y*vec2(.61,-.47);
  float soil=noise2d(spread*.33)*.5+noise2d(spread*1.7)*.5;
  float run=close>0.?noise2d(ground*5.3)*.6+noise2d(ground*14.)*.4:.5;
- float pores=close>0.?noise2d(spread*31.):.5;
+ const float mould=1./${GROUND.concrete.metres.toFixed(1)};
+ vec4 pores=close>0.?groundAt(face*mould,fx*mould,fy*mould,${GROUND.concrete.layer}.):vec4(1.,0.,0.,0.);
  float upright=1.-smoothstep(.4,.8,abs(facet.y));
- diffuseColor.rgb*=.86+.24*soil+(pores-.5)*.14*close;
+ diffuseColor.rgb*=(.86+.24*soil)*mix(1.,pores.x,.55*close);
+ bump=(stands?(east?vec3(0.,pores.w,pores.z):vec3(pores.z,pores.w,0.)):vec3(pores.z,0.,pores.w))*.35*close;
  // Signs are wiped clean more often than concrete.
  float peak=max(diffuseColor.r,max(diffuseColor.g,diffuseColor.b)), low=min(diffuseColor.r,min(diffuseColor.g,diffuseColor.b));
  diffuseColor.rgb*=1.-upright*close*mix(.3,.1,smoothstep(.2,.5,peak))*(1.-.85*smoothstep(.2,.7,(peak-low)/max(peak,.01)))*smoothstep(.55,.85,run)*(.4+.9*soil);
- }else if(vKind>7.5){
+ }else if(vKind>7.5&&vKind<8.5){
  // Storeys of glass between bands of cladding, with a blind down here and there.
- float storey=vWorld.y/3.8, line=fwidth(storey);
  float sill=smoothstep(.7-line,.7+line,fract(storey))*(1.-smoothstep(1.-line,1.,fract(storey)));
  sill=mix(.28,sill,1.-smoothstep(.25,.6,line));
  float room=hash2(vec2(floor(storey)*7.,floor((ground.x+ground.y)*.31))+hash2(floor(ground*.012))*90.);
@@ -186,43 +256,96 @@ export function worldMaterial(
  diffuseColor.rgb*=mix(.88+.26*room*room,1.,max(sill,smoothstep(150.,500.,away)));
  diffuseColor.rgb*=1.+(.75*sill-.21)*step(abs(facet.y),.6);
  }else if(vKind<1.5){
- diffuseColor.rgb=turf(diffuseColor.rgb,ground,away);
+ vec2 lie; diffuseColor.rgb=turf(diffuseColor.rgb,ground,away,gx,gy,lie);
+ bump=vec3(lie.x,0.,lie.y)*.55*(1.-smoothstep(20.,160.,away));
+ sunlit=true; given=grassGives(diffuseColor.rgb,upward,ground,gx,gy,lie,eye,sunSide(eye));
  }else if(vKind>1.5&&vKind<2.5){
- float stones=close>0.?noise2d(ground*11.)*.5+noise2d(ground*27.)*.5:.5;
- diffuseColor.rgb*=.9+.2*noise2d(ground*.35)+(stones-.5)*.85*close;
+ const float bed=1./${GROUND.gravel.metres.toFixed(1)};
+ vec4 stones=groundAt(ground*bed,gx*bed,gy*bed,${GROUND.gravel.layer}.), more=groundAt(ground.yx*bed*.37,gx.yx*bed*.37,gy.yx*bed*.37,${GROUND.gravel.layer}.);
+ // Raked into furrows, then scattered by whoever went off.
+ float rake=noise2d(ground*.35), furrow=noise2d(vec2(ground.x*.8+ground.y*.3,ground.y*.1))*close;
+ diffuseColor.rgb*=(.86+.2*rake+.12*furrow)*mix(1.,stones.x,.9)*mix(1.,more.x,.4)*(1.+vec3(.9,.1,-.9)*(stones.y+more.y));
+ bump=vec3(-stones.z,0.,-stones.w)*.8*close;
+ // A pebble nearer the sun that leans away from it throws its shadow here.
+ vec2 sunward=normalize(sunAt.xz)*.016;
+ vec4 before=groundAt((ground+sunward)*bed,gx*bed,gy*bed,${GROUND.gravel.layer}.);
+ float behind=1.-.8*smoothstep(.05,.5,-dot(before.zw,normalize(sunAt.xz)));
+ sunlit=true; given=gravelGives(diffuseColor.rgb,upward,stones.zw,behind,eye,close);
  }else if(vKind>2.5&&vKind<3.5){
- // People half a metre apart: a head over shoulders, many in dark clothes.
- float seat=vColor.r/.52, row=floor(vColor.g*9.+.31);
- float who=hash2(vec2(floor(seat),row)), shade=hash2(vec2(floor(seat)+31.,row));
- vec2 body=vec2((fract(seat)-.5-(who-.5)*.3)*.52,(vKind-2.6)-.5-.24*shade);
- vec3 shirt=who<.13?vec3(.42,.03,.03):who<.24?vec3(.5,.49,.46):who<.31?vec3(.45,.16,.03):who<.4?vec3(.03,.06,.2):who<.44?vec3(.42,.3,.04):mix(vec3(.035),vec3(.13,.12,.115),shade);
- if(who>.44&&length(crowd)>0.) shirt=who>.72?crowd2:crowd;
+ // People half a metre apart: a head over shoulders, no two dressed alike.
+ float row=floor(vColor.g*9.+.31), who=hash2(vec2(floor(seat),row)), shade=hash2(vec2(floor(seat)+31.,row)), dye=fract(who*13.+shade*5.);
+ vec2 body=vec2((fract(seat)-.5-(shade-.5)*.3)*.52,(vKind-2.6)-.5-.24*shade);
+ // The stand's own colour as seen from afar, worn by more of them the stronger it is.
+ float peak=max(crowd.r,max(crowd.g,crowd.b)), low=min(crowd.r,min(crowd.g,crowd.b));
+ float fans=peak>0.?mix(.3,.74,smoothstep(.25,.7,(peak-low)/peak)):0.;
+ vec3 shirt=dye<.22?vec3(.5,.5,.48):dye<.32?vec3(.4,.035,.03):dye<.42?vec3(.03,.07,.24):dye<.49?vec3(.42,.3,.05):dye<.56?vec3(.12,.24,.3):dye<.62?vec3(.4,.15,.03):vec3(.055,.058,.07);
+ if(who<fans) shirt=(dye>.5?crowd2:crowd)*(.7+.8*shade);
+ shirt*=1.+1.2*shade;
  float head=1.-smoothstep(.085,.105,length(body*vec2(1.,.82)));
- float torso=(1.-smoothstep(.17,.2,abs(body.x)+max(0.,body.y+.2)*.9))*step(body.y,-.09);
- vec3 person=mix(vec3(.05,.05,.053)+crowd*.2,shirt*(1.35+.9*shade),torso);
- person=mix(person,mix(vec3(.46,.27,.18),vec3(.07,.05,.04),step(.55,fract(who*7.))),head);
- vec3 blur=(vec3(.17,.135,.125)+(crowd+crowd2)*.2)*(.6+.8*noise2d(vec2(seat*.9,row*1.7)));
- diffuseColor.rgb=abs(facet.y)>.5?blur*.95:mix(person,blur,smoothstep(70.,220.,away));
- }else if(vKind>3.5&&vKind<4.5){
+ float torso=1.-smoothstep(.8,1.1,pow(abs(body.x)/.2,3.)+pow(max(0.,body.y+.3)/.21,3.));
+ // Knees and the row in front keep the light off whatever is lower down.
+ float lap_=smoothstep(-.62,-.2,body.y);
+ vec3 gap=vec3(.05,.048,.05)+crowd*.1;
+ vec3 person=mix(gap,shirt*mix(.35,1.,lap_),torso);
+ person=mix(person,mix(vec3(.4,.24,.16),vec3(.07,.05,.04),step(.5,fract(who*7.)))*(.7+.5*shade),head);
+ // Too far off to tell apart, their colours still flicker.
+ vec3 far=mix(gap*1.6,mix(vec3(.17,.15,.145),(crowd+crowd2)*.5,fans)*1.35,.55+.45*shade)*(.55+.9*noise2d(vec2(seat*.9,row*1.7)));
+ diffuseColor.rgb=abs(facet.y)>.5?gap*2.2:mix(person,far,smoothstep(.3,.8,many));
+ }else if(vKind>3.5&&vKind<4.5||vKind>9.5){
  // Paint on the ground: scuffed, dusty, and worn through in places.
  float worn=noise2d(ground*.8)*.45+noise2d(ground*3.7)*.35+(close>0.?mix(.5,noise2d(ground*15.),close):.5)*.2;
  float dust=dot(diffuseColor.rgb,vec3(.3,.5,.2));
  diffuseColor.rgb=mix(diffuseColor.rgb,vec3(dust*.6+.07),.1+.2*worn);
  diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.15,.147,.14),smoothstep(.62,.86,worn)*.5);
- diffuseColor.rgb*=.8+.32*worn;
- }`,
+ const float laid=1./${GROUND.asphalt.metres.toFixed(1)};
+ vec4 under=close>0.?groundAt(ground*laid,gx*laid,gy*laid,${GROUND.asphalt.layer}.):vec4(1.,0.,0.,0.);
+ diffuseColor.rgb*=(.8+.32*worn)*mix(1.,under.x,.4*close);
+ bump=vec3(-under.z,0.,-under.w)*.4*close*(1.-.6*rain); spark=under.x;
+ float dry=vKind<4.5?clamp((vKind-4.)*2.5,0.,1.):0.;
+ film=rain*(1.-dry)*(.5+.5*smoothstep(.5,.8,noise2d(ground*.23)));
+ }
+ if(vKind>9.5){
+ // Kerbs are cast in ridges you can hear, laid across the way you drive.
+ vec2 along=vec2(climbs.x*gy.y-climbs.y*gx.y,climbs.y*gx.x-climbs.x*gy.x)*sign(gx.x*gy.y-gx.y*gy.x);
+ along/=max(length(along),1e-9);
+ float shows=1.-smoothstep(.12,.45,finer), t=fract(ridges);
+ float slope=mix(.3,-.7,smoothstep(.62,.76,t)*(1.-smoothstep(.92,1.,t)));
+ bump+=vec3(along.x,0.,along.y)*slope*.26*shows;
+ diffuseColor.rgb*=1.-shows*.2*smoothstep(.66,.8,t)*(1.-smoothstep(.88,1.,t));
+ // Tyres leave rubber on the way over.
+ float mark=smoothstep(.55,.85,noise2d(vec2(dot(ground,along)*.35,dot(ground,vec2(-along.y,along.x))*3.1)));
+ diffuseColor.rgb*=1.-.4*mark;
+ }
+ if(vKind>3.5&&vKind<4.5||vKind>9.5){
+ // Paint is smoother than the asphalt under it, and catches more of the sun.
+ float most=max(diffuseColor.r,max(diffuseColor.g,diffuseColor.b)), least=min(diffuseColor.r,min(diffuseColor.g,diffuseColor.b));
+ float painted=max(smoothstep(.25,.6,(most-least)/max(most,.01)),smoothstep(.25,.5,least));
+ sunlit=true; given=roadGives(diffuseColor.rgb,upward,-bump.xz*.55,spark,.12+.4*painted,eye,close);
+ }
+ // Rain darkens whatever soaks it up.
+ float soaked=1.-rain*(vKind<2.5||film>0.?.34:vKind<4.5?.18:0.);
+ diffuseColor.rgb*=soaked; given*=soaked;`,
         )
+        .replace("#include <normal_fragment_maps>", BUMPED)
         .replace("#include <aomap_fragment>", underCar)
         .replace("#include <fog_fragment>", veilOver)
         .replace(
           "#include <opaque_fragment>",
-          `if(vKind>5.5&&vKind<6.5||vKind>7.5){
+          `if(vKind<.5){
+ // Boards and painted steel catch the sky at a glancing look.
+ vec3 look=normalize(vWorld-cameraPosition), off=reflect(look,facet);
+ float glance=pow(1.-abs(dot(look,facet)),5.)*step(abs(facet.y),.6)*(.3+.3*rain)*(1.-lamps);
+ if(glance>.01) outgoingLight=mix(outgoingLight,skyAt(vec3(off.x,max(.04,off.y),off.z)).rgb*.7,glance);
+ }
+ if(vKind>5.5&&vKind<6.5||vKind>7.5&&vKind<8.5){
  float shiny=vKind>7.5?.16:1.;
  vec3 look=normalize(vWorld-cameraPosition), off=reflect(look,facet);
  float glance=pow(1.-abs(dot(look,facet)),4.);
- outgoingLight=mix(outgoingLight,mix(skyline,overhead,smoothstep(0.,.35,off.y))*.8,(.16+.6*glance)*shiny);
+ outgoingLight=mix(outgoingLight,mix(skyline*.6,skyAt(off).rgb,smoothstep(-.02,.05,off.y))*.85,(.16+.6*glance)*shiny);
  }
- #include <opaque_fragment>`,
+ if(film>0.) outgoingLight=wetted(outgoingLight,vWorld,film);
+ #include <opaque_fragment>
+ ${mirroring("film")}`,
         )
         .replace(
           "#include <emissivemap_fragment>",
@@ -253,9 +376,8 @@ export function fenceMaterial() {
   const material = new T.MeshLambertMaterial({
     color: "#aeb4b8",
     map,
-    transparent: true,
+    ...OVERLAY,
     opacity: 0.5,
-    depthWrite: false,
     side: T.DoubleSide,
     flatShading: true,
   });
@@ -267,8 +389,7 @@ export function fenceMaterial() {
 export function clothMaterial() {
   const material = new T.MeshLambertMaterial({
     vertexColors: true,
-    transparent: true,
-    depthWrite: false,
+    ...OVERLAY,
     side: T.DoubleSide,
     flatShading: true,
   });
@@ -312,8 +433,7 @@ export function lettering(words: string[], seatLabels: string[] = []) {
   const material = new T.MeshLambertMaterial({
     map,
     vertexColors: true,
-    transparent: true,
-    depthWrite: false,
+    ...OVERLAY,
     side: T.DoubleSide,
     flatShading: true,
   });

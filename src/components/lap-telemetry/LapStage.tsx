@@ -22,6 +22,7 @@ import {
 } from "react";
 import {
   buildLapCoach,
+  lapEnergyMj,
   type CoachCheck,
   type coachStops,
   tracedLaps,
@@ -138,6 +139,8 @@ interface Props {
   clockMarks?: { distance: number; timeOfDay: number }[];
   /** Colours the sidewalls of its tyres. */
   compound?: string;
+  /** Lap A's number, for the wheel's screen; none for a reference lap. */
+  lapNumber?: number;
   series: LapSeriesSet;
   lines: LapLine[];
   batteryMj: number;
@@ -507,6 +510,7 @@ function Cockpit({
   weather,
   clockMarks,
   compound,
+  lapNumber,
   track,
   createRenderer,
   interval,
@@ -541,8 +545,9 @@ function Cockpit({
   // skeleton's look holds the place, then the picture and the HUD fade in.
   const [drawn, setDrawn] = useState(false);
   const model = useMemo(
-    () => buildLapCoach(series, lines, track.edges, batteryMj),
-    [series, lines, track, batteryMj],
+    () =>
+      buildLapCoach(series, lines, track.edges, batteryMj, lapEnergyMj(is2026)),
+    [series, lines, track, batteryMj, is2026],
   );
   const frame = model.sample(d, lead);
   const check = checkAt(d);
@@ -618,6 +623,8 @@ function Cockpit({
           timeOfDay,
           weather,
           compound,
+          lapNumber,
+          is2026,
         });
         setError("");
         resize();
@@ -655,6 +662,8 @@ function Cockpit({
     timeOfDay,
     weather,
     compound,
+    lapNumber,
+    is2026,
   ]);
   const session = sessionTime(layout, timeOfDay);
   // The scene stays lit for the lap's start; only the readout moves.

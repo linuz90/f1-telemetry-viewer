@@ -108,6 +108,7 @@ export function tyreMaterial(width: number, band: string) {
     map: texture(paint, T.SRGBColorSpace),
     roughnessMap,
   });
+  material.userData.spins = true;
   // The renderer disposes of `map` alone.
   material.addEventListener("dispose", () => roughnessMap.dispose());
   return material;

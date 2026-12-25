@@ -1784,6 +1784,37 @@ test("a comparison lap without position is a distance along the road, never a ca
   );
 });
 
+test("the wheel's energy bars add up what the battery took back and gave up since the line", () => {
+  const series = buildLapSeries([lap("a", {})]);
+  const [a] = series.laps;
+  const at = (energyMj?: number) =>
+    buildLapCoach(
+      series,
+      [middleLine(series.grid)],
+      cockpit.edges,
+      4,
+      energyMj,
+    ).sample(3000, 0).energy;
+  a.ersRecorded = { store: true, mode: true };
+  // Down 2 MJ over the first 1000 m, back up 1 by 2000 m, then down 1 more
+  // for every 1000 m to the line.
+  series.grid.forEach((d, i) => {
+    a.channels.ersMj[i] =
+      d < 1000 ? 4 - d / 500 : d < 2000 ? 1 + d / 1000 : 5 - d / 1000;
+  });
+  const energy = at(8)!;
+  assert.ok(Math.abs(energy.recovered - 1 / 8) < 0.001);
+  assert.ok(Math.abs(energy.left - 5 / 8) < 0.001);
+  // More than a lap may spend leaves an empty bar, never a negative one.
+  assert.equal(at(2)!.left, 0);
+  a.ersRecorded = { store: false, mode: false };
+  assert.equal(at(8), null);
+  // A car without ERS records a store that never leaves zero: no full bar.
+  a.ersRecorded = { store: true, mode: true };
+  a.channels.ersMj.fill(0);
+  assert.equal(at(8), null);
+});
+
 test("a lap saved without position drives a borrowed line at its own pace, never painted as its own", () => {
   const series = buildLapSeries([lap("a", {}), lap("b", {})]);
   const [a, b] = series.laps;

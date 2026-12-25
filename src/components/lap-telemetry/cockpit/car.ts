@@ -1,6 +1,14 @@
 import * as T from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
-import { halo, monocoque, stripes } from "./bodywork";
+import {
+  halo,
+  haloFairing,
+  monocoque,
+  panelLines,
+  pillar,
+  stripes,
+  winglet,
+} from "./bodywork";
 import { bodyMaterial, painted, type Finish } from "./finish";
 import { tyreGeometry, tyreMaterial } from "./tyre";
 import { TYRES, type CoachFrame } from "../../../analysis/lapCoach";
@@ -168,17 +176,12 @@ export function makeCar(ghost: boolean, accent: string, band = "#929298") {
   const skin = monocoque(accent);
   part(skin, ice);
   part(skin, ice).scale.x = -1;
-  // The halo's central foot and the nose aerial on the centre line.
-  tube(
-    [
-      [0, 0.884, -1.118],
-      [0, 0.816, -1.101],
-      [0, 0.741, -1.085],
-    ],
-    0.012,
-    carbon,
-  );
-  box(0, 0.747, -1.113, 0.061, 0.025, 0.128, graphite, 0.012);
+  part(haloFairing(accent), ice);
+  part(pillar(), carbon);
+  const wing = winglet(accent);
+  part(wing, carbon);
+  part(wing, carbon).scale.x = -1;
+  for (const line of panelLines()) part(line, "#3c3c42");
   for (const s of [-1, 1]) {
     part(
       new T.CylinderGeometry(0.005, 0.006, 0.003, 12),
@@ -195,6 +198,7 @@ export function makeCar(ghost: boolean, accent: string, band = "#929298") {
       -1.074,
     );
   }
+  // The nose aerial on the centre line.
   tube(
     [
       [0, 0.65, -1.59],
@@ -278,14 +282,7 @@ export function makeCar(ghost: boolean, accent: string, band = "#929298") {
     box(0.48 * s, 0.355, 0.38, 0.54, 0.52, 1.58, graphite, 0.17);
     box(0.505 * s, 0.575, 0.1, 0.47, 0.126, 1.93, graphite, 0.061);
     box(0.51 * s, 0.545, -0.84, 0.4, 0.11, 0.08, carbon, 0.04);
-    // A horizontal wing and a swept lower pylon carry the pod underneath.
-    blade(
-      [s * 0.215, 0.675, -1.137],
-      [s * 0.529, 0.667, -1.326],
-      0.014,
-      0.062,
-      graphite,
-    );
+    // A swept lower pylon carries the mirror with the winglet.
     blade(
       [s * 0.354, 0.62, -0.8],
       [s * 0.67, 0.665, -1.262],

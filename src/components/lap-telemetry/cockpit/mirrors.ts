@@ -22,9 +22,10 @@ export function addMirrors(car: T.Group) {
     color: "#c5d4de",
     fog: false,
   });
+  // Painted as the nose is.
   const shell = new T.MeshStandardMaterial({
-    color: "#36363b",
-    roughness: 0.24,
+    color: "#c7c7cc",
+    roughness: 0.2,
   });
   const trim = new T.MeshStandardMaterial({
     color: "#10141c",

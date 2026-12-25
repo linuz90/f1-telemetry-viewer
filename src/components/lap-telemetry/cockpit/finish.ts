@@ -1,7 +1,9 @@
 import * as T from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Lighting } from "./lighting";
+import type { LiveSurroundings } from "./probe";
 import { CAR_SHADE, type CarShade } from "./shade";
+import { SKY } from "./sky";
 import { grainUniforms, NOISE } from "./world";
 
 /** How rough a surface is, and how much carbon weave shows through it. */
@@ -106,6 +108,7 @@ export function surroundings(
   renderer: T.WebGLRenderer,
   light: Lighting,
   open: boolean,
+  sky: T.Texture,
 ) {
   const lit = light.sunColor
     .clone()
@@ -117,9 +120,7 @@ export function surroundings(
       side: T.BackSide,
       uniforms: {
         ...grainUniforms,
-        top: { value: light.sky.top },
-        mid: { value: light.sky.mid },
-        horizon: { value: light.sky.horizon },
+        skyMap: { value: sky },
         glow: { value: light.sky.glow },
         sun: { value: light.sun },
         lamps: { value: light.lamps },
@@ -133,15 +134,15 @@ export function surroundings(
       vertexShader:
         "varying vec3 dir; void main(){dir=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}",
       fragmentShader: `varying vec3 dir;
- uniform vec3 top,mid,horizon,glow,sun,road,side; uniform float lamps;
+ uniform vec3 glow,sun,road,side; uniform float lamps;
  ${NOISE}
+ ${SKY}
  void main(){
  vec3 n=normalize(dir);
  float around=atan(n.z,n.x);
- vec3 c=mix(horizon,mid,smoothstep(0.,.16,n.y));
- c=mix(c,top,smoothstep(.08,.62,n.y));
+ vec3 c=skyAt(n).rgb;
  float near=max(0.,dot(n,normalize(sun)));
- c+=glow*(.2*pow(near,5.)+.5*pow(near,60.));
+ c+=glow*(.04*pow(near,5.)+.15*pow(near,60.));
  // A broken line of trees and stands, then the road.
  float skyline=.05+.09*noise2d(vec2(around*2.+20.,3.))+.05*noise2d(vec2(around*9.+70.,1.));
  c=mix(side*(.7+.6*noise2d(vec2(around*14.+90.,n.y*30.))),c,smoothstep(skyline-.02,skyline+.02,n.y));
@@ -181,9 +182,12 @@ export function fitOut(
   env: T.Texture,
   shade: CarShade,
   sun: T.DirectionalLight,
+  live: LiveSurroundings,
+  wet: number,
 ) {
   // The circuit's shadow map, read once per vertex around the car, tells the
   // reflections when a stand or a wood hides the sky as well as the sun.
+  const rain = { value: wet };
   const outside = {
     sunMap: { value: null as T.Texture | null },
     sunView: { value: sun.shadow.matrix },
@@ -211,7 +215,10 @@ export function fitOut(
     // Materials alike but for this would otherwise share one program.
     mat.customProgramCacheKey = () => "car" + finish;
     mat.onBeforeCompile = (shader) => {
-      Object.assign(shader.uniforms, shade, outside, grainUniforms, {
+      Object.assign(shader.uniforms, shade, outside, live, grainUniforms, {
+        rain,
+        // Nothing stays on a wheel that spins.
+        still: { value: !mat.userData.spins },
         trim,
       });
       shader.vertexShader =
@@ -259,6 +266,15 @@ export function fitOut(
  ${NOISE}
  #endif
  ${CAR_SHADE}
+ uniform samplerCube liveMap; uniform float live,rain; uniform bool still;
+ // Drops standing on the paint: how far each leans the surface, and whether
+ // one is there.
+ vec3 beads(vec2 at,float size,float share){
+ vec2 cell=floor(at/size), f=fract(at/size)-.5;
+ vec2 r=fract(sin(vec2(dot(cell,vec2(127.1,311.7)),dot(cell,vec2(269.5,183.3))))*43758.5453);
+ vec2 o=f-(r-.5)*.5; float wide=.14+.2*r.x*r.y, d=length(o)/wide;
+ return step(fract(r.x*17.+r.y*5.),share)*step(d,1.)*vec3(o/wide,1.);
+ }
 ` +
         shader.fragmentShader
           .replace(
@@ -296,6 +312,23 @@ export function fitOut(
  #endif`,
           )
           .replace(
+            "#include <normal_fragment_maps>",
+            `#include <normal_fragment_maps>
+ vec3 reach_=fwidth(vCar);
+ if(rain>0.&&vOpen>.2&&still){
+ vec3 lies=abs((carSpace*vec4(inverseTransformDirection(normal,viewMatrix),0.)).xyz);
+ bool flat_=lies.y>lies.x&&lies.y>lies.z;
+ vec2 on=flat_?vCar.xz:lies.x>lies.z?vCar.zy:vCar.xy;
+ float shows=1.-smoothstep(.0012,.004,max(reach_.x,max(reach_.y,reach_.z)));
+ vec3 drop=beads(on,.0105,.62*rain); if(drop.z<.5) drop=beads(on+.37,.0062,.7*rain);
+ drop*=shows*smoothstep(.15,.5,vOpen);
+ vec3 tilt=flat_?vec3(drop.x,0.,drop.y):lies.x>lies.z?vec3(0.,drop.y,drop.x):vec3(drop.xy,0.);
+ normal=normalize(normal+(viewMatrix*vec4(transpose(mat3(carSpace))*tilt,0.)).xyz*.85);
+ roughnessFactor=mix(roughnessFactor*mix(1.,.62,rain),.06,drop.z);
+ diffuseColor.rgb*=mix(1.,.8,rain);
+ }`,
+          )
+          .replace(
             "#include <lights_fragment_begin>",
             `#include <lights_fragment_begin>
  float direct=carSun(vWorld);
@@ -313,7 +346,13 @@ export function fitOut(
           )
           .replace(
             "#include <lights_fragment_maps>",
-            "#include <lights_fragment_maps>\niblIrradiance*=.62;",
+            `#include <lights_fragment_maps>
+ iblIrradiance*=.62;
+ // Smooth paint shows the circuit going by, blurred the more it is rough.
+ if(live>0.){
+ vec3 past=textureLod(liveMap,inverseTransformDirection(reflect(-geometryViewDir,geometryNormal),viewMatrix),roughnessFactor*7.).rgb;
+ radiance=mix(radiance,min(past,vec3(8.)),1.-smoothstep(.4,.7,roughnessFactor));
+ }`,
           )
           .replace(
             "#include <aomap_fragment>",

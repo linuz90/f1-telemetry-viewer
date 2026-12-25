@@ -730,6 +730,11 @@ export function LapComparisonView({
       clockMarks={laps[0].context.clockMarks}
       weather={laps[0].context.weather}
       compound={laps[0].context.compound}
+      lapNumber={
+        slots[0].candidate.recording.reference
+          ? undefined
+          : laps[0].context.lapNumber
+      }
       onReady={setReady}
       lineFrom={
         borrowedLine && onboard?.lap ? offerName(onboard.lap) : undefined
