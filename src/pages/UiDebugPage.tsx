@@ -737,9 +737,8 @@ const lapTelemetryFixture = (() => {
 })();
 
 /**
- * Takes the landing page's still (docs/ui.md, Landing page), on the frame its
- * live lap starts from. Take a new one when the circuit, the car or the
- * lighting changes.
+ * Takes the landing page's still, on the frame its live lap starts from
+ * (docs/ui.md, Landing page).
  */
 function LandingStill() {
   const lap = useLandingLap();

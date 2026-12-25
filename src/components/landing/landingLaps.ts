@@ -1,4 +1,5 @@
 import type { LapContext } from "../../analysis/lapTelemetryAnalysis";
+import type { LapLine } from "../../analysis/trackMap";
 import type { LapChannel, LapTrace } from "../../utils/lapRecording/types";
 
 /**
@@ -18,7 +19,7 @@ const STEPS = {
   speed: 1,
   throttle: 1,
   brake: 1,
-  steering: 1000,
+  steering: 10,
   gear: 1,
   engine_rpm: 0.1,
   "ers.deploy_mode": 1,
@@ -30,7 +31,7 @@ const STEPS = {
 type PackedChannel = keyof typeof STEPS;
 const CHANNELS = Object.keys(STEPS) as PackedChannel[];
 
-/** Each sample as its change from the last one, which gzips to a quarter. */
+/** Each sample as its change from the last one, which gzips far smaller. */
 type PackedTrace = Record<PackedChannel, number[]>;
 
 export function packTrace(trace: LapTrace): PackedTrace {
@@ -64,4 +65,30 @@ export function unpackTrace(packed: PackedTrace): LapTrace {
       ];
     }),
   );
+}
+
+/** The last stretch of the pit straight, where a small sidestep is lost. */
+const CLOSE_OVER_M = 200;
+
+/**
+ * Leads the end of a lap's line onto its start. A lap crosses the line a metre
+ * or so from where it began, and on repeat the car would hop across.
+ */
+export function closeLine(line: LapLine, grid: Float64Array): LapLine {
+  const end = grid.length - 1;
+  const closed = (values: Float32Array, miss: number) =>
+    values.map((value, i) => {
+      const t = Math.max(0, 1 - (grid[end] - grid[i]) / CLOSE_OVER_M);
+      return value + miss * t * t * (3 - 2 * t);
+    });
+  const { x, y, heading } = line;
+  // The heading counts whole turns, which are no miss.
+  const turn = heading ? heading[0] - heading[end] : 0;
+  return {
+    ...line,
+    x: closed(x, x[0] - x[end]),
+    y: closed(y, y[0] - y[end]),
+    heading:
+      heading && closed(heading, Math.atan2(Math.sin(turn), Math.cos(turn))),
+  };
 }

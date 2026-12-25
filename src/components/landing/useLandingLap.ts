@@ -10,7 +10,7 @@ import { buildLapLine } from "../../analysis/trackMap";
 import { useTrackMap } from "../../hooks/useTrackMap";
 import { landingLapsQueryOptions } from "../../queries/landingLaps";
 import { cockpitQueryOptions } from "../lap-telemetry/LapStage";
-import { unpackTrace } from "./landingLaps";
+import { closeLine, unpackTrace } from "./landingLaps";
 
 /** The circuit of the demo's qualifying, whose two best laps these are. */
 export const LANDING_TRACK = "spielberg";
@@ -47,7 +47,10 @@ export function useLandingLap() {
     );
     const { grid, trackLengthM, laps } = series;
     const lines = laps.map(({ position, yaw }) =>
-      buildLapLine(trackMap, grid, trackLengthM, position, yaw),
+      closeLine(
+        buildLapLine(trackMap, grid, trackLengthM, position, yaw),
+        grid,
+      ),
     );
     const { track, createRenderer, interval } = cockpit;
     const [{ context }] = data.laps;
