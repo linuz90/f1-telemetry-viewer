@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://f1-telemetry-viewer.vercel.app"><strong>Try the live demo</strong></a>
+  <a href="https://telemetry.fabrizio.so"><strong>Try the live demo</strong></a>
   &nbsp;·&nbsp;
   <a href="#quick-start"><strong>Run it on your data</strong></a>
 </p>
@@ -38,11 +38,11 @@ Supports recent F1 and F2 telemetry, including the **2026 Season Pack**.
 
 ## Three Ways To Use It
 
-| Mode                                                  | Best for                                | How it works                                                                   |
-| ----------------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------ |
-| [Hosted demo](https://f1-telemetry-viewer.vercel.app) | Trying it, or a quick look at your data | Sample data loads first; drag in `.json`, `.pngt` or `.zip` files to see yours |
-| Local                                                 | Your full telemetry folder              | Set `TELEMETRY_DIR` and run `pnpm dev`                                         |
-| Self-hosted                                           | An always-on machine or NAS             | Build once, then `pnpm start` serves the app and the telemetry API             |
+| Mode                                         | Best for                                | How it works                                                                   |
+| -------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------ |
+| [Hosted demo](https://telemetry.fabrizio.so) | Trying it, or a quick look at your data | Sample data loads first; drag in `.json`, `.pngt` or `.zip` files to see yours |
+| Local                                        | Your full telemetry folder              | Set `TELEMETRY_DIR` and run `pnpm dev`                                         |
+| Self-hosted                                  | An always-on machine or NAS             | Build once, then `pnpm start` serves the app and the telemetry API             |
 
 It also ships inside Pits n' Giggles as its save viewer.
 
