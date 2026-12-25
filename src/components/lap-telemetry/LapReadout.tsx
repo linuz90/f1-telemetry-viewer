@@ -6,11 +6,12 @@ import {
   type LapSeries,
   type LapSeriesSet,
 } from "../../analysis/lapTelemetryAnalysis";
+import { ersModeLabel, shownErsMode } from "../../analysis/lapEnergy";
 import { inSpans, type LapSpans } from "../../analysis/overtakeMode";
 import { cn } from "../../utils/cn";
 import { msToLapTime } from "../../utils/format";
 import { getTrackCorners } from "../../utils/tracks";
-import { boostLight, ersModeLabel, isF126 } from "./ers";
+import { isF126 } from "./ers";
 import { useHoverDistance, useIsResting, type HoverStore } from "./hoverStore";
 import {
   Battery,
@@ -192,8 +193,11 @@ function LapNumbers({
   // A sensor that was off fills with zeros; show a dash, not an empty store
   // or mode None.
   const battery = lap?.ersRecorded.store ? read(channels?.ersMj) : null;
-  const ersMode = lap?.ersRecorded.mode ? readStep(channels?.ersMode) : null;
-  const boost = boostLight(ersMode, at !== null && inSpans(overtake, at));
+  const recorded = lap?.ersRecorded.mode ? readStep(channels?.ersMode) : null;
+  const ersMode =
+    recorded === null || at === null
+      ? null
+      : shownErsMode(recorded, inSpans(overtake, at));
   const recording = slot.candidate.recording;
   const is2026 = isF126(recording);
 
@@ -207,8 +211,7 @@ function LapNumbers({
   // tapers over ~200 m (2026 rules derate at 50 kW/s), and once settled None
   // never drains at full throttle in the recordings. So None plus a falling
   // battery is the derate, not a mislabelled mode.
-  const derating =
-    ersMode !== null && Math.round(ersMode) === 0 && ersTrend === "deploy";
+  const derating = ersMode === 0 && ersTrend === "deploy";
 
   return (
     <div className="flex items-center gap-2.5 text-xs">
@@ -263,8 +266,8 @@ function LapNumbers({
             >
               {derating ? (
                 "Derating"
-              ) : ersMode !== null && Math.round(ersMode) > 0 ? (
-                <DeployMode mode={ersMode} boost={boost} is2026={is2026} />
+              ) : ersMode ? (
+                <DeployMode mode={ersMode} is2026={is2026} />
               ) : ersMode === null ? (
                 "–"
               ) : (
@@ -294,7 +297,6 @@ function LapNumbers({
             <Battery
               charge={battery / BATTERY_GAUGE_MJ}
               mode={ersMode}
-              boost={boost}
               className="text-[10px]"
             />
           )}

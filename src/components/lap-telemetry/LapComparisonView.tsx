@@ -5,7 +5,7 @@ import {
   tipDistance,
   buildCoachChecks,
 } from "../../analysis/lapCoach";
-import { buildEnergyLedger } from "../../analysis/lapEnergy";
+import { BOOST_MODE, buildEnergyLedger } from "../../analysis/lapEnergy";
 import {
   buildLapSeries,
   ersCapacityJ,
@@ -33,7 +33,7 @@ import { SegmentedControl } from "../ui/SegmentedControl";
 import { Skeleton } from "../ui/Skeleton";
 import { wellClass } from "../ui/surfaces";
 import { EnergyLedger } from "./EnergyLedger";
-import { boostLight, isF126 } from "./ers";
+import { isF126 } from "./ers";
 import { createHoverStore } from "./hoverStore";
 import { LapPanels, PanelToggle } from "./LapPanels";
 import { LapStage, hasCockpit } from "./LapStage";
@@ -296,7 +296,7 @@ export function LapComparisonView({
           isF126(candidate.recording) &&
           laps
             .find((lap) => lap.context.key === key)
-            ?.ersMode.some((mode) => boostLight(mode, false))
+            ?.ersMode.some((mode) => Math.round(mode) === BOOST_MODE)
             ? {
                 ref: candidate.ref,
                 sessionType: candidate.recording.type,
@@ -345,8 +345,9 @@ export function LapComparisonView({
       geometry: trackMap ?? undefined,
       lines,
       is2026,
+      overtake,
     }),
-    [markers, trackMap, lines, is2026],
+    [markers, trackMap, lines, is2026, overtake],
   );
   const ledger = useMemo(
     () => (comparison ? buildEnergyLedger(series, comparison.units) : null),
@@ -847,6 +848,7 @@ export function LapComparisonView({
           layer={shownLayer}
           focus={focus}
           is2026={is2026}
+          overtake={overtake}
           className="w-full"
           aspect={mapAspect}
         />

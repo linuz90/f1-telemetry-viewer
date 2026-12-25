@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  BOOST_MODE,
+  ersModeLabel,
+  OVERTAKE_BOOST_MODE,
+  shownErsMode,
+} from "../src/analysis/lapEnergy";
+import {
   inSpans,
   planOvertakeMode,
   type LapSpans,
@@ -114,4 +120,14 @@ test("a message stamped after a pause stays inside the lap it names", () => {
   // Paused for ten minutes before race control's message on lap 3.
   const spans = race(0.8, [["OVERTAKE_MODE_DISABLED", 3, 840]]);
   assert.equal(spans(4)!.length, 0);
+});
+
+test("only Boost turns into Overtake while it is unlocked", () => {
+  assert.equal(shownErsMode(BOOST_MODE, true), OVERTAKE_BOOST_MODE);
+  assert.equal(shownErsMode(BOOST_MODE, false), BOOST_MODE);
+  for (const mode of [0, 1, 2]) assert.equal(shownErsMode(mode, true), mode);
+  // Two names for two colours, and the 2025 name of the same button.
+  assert.equal(ersModeLabel(BOOST_MODE, true), "Boost");
+  assert.equal(ersModeLabel(OVERTAKE_BOOST_MODE, true), "Overtake");
+  assert.equal(ersModeLabel(BOOST_MODE, false), "Overtake");
 });

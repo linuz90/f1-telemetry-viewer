@@ -1,6 +1,7 @@
 import * as T from "three";
 import type { CoachFrame } from "../../../analysis/lapCoach";
-import { SHIFT_LIGHT_COLORS } from "../../../constants/colors";
+import { ersModeLabel, isBoost } from "../../../analysis/lapEnergy";
+import { ERS_MODE_COLORS, SHIFT_LIGHT_COLORS } from "../../../constants/colors";
 
 /** What the screen says about the lap itself; the rest comes by frame. */
 export interface ScreenLap {
@@ -223,11 +224,12 @@ export function addScreen(panel: T.Group, z: number, lap: ScreenLap) {
       delta === null
         ? null
         : (delta < 0 ? "-" : "+") + Math.abs(delta).toFixed(2);
-    const boost = frame.ersMode !== null && Math.round(frame.ersMode) === 3;
+    const mode = frame.ersMode ?? 0;
+    const boost = isBoost(mode);
     // A paused lap repaints nothing.
     const now = [
       [gear, lights, speed, revs, time, charge, recovered, left],
-      [throttle, brake, gap, boost],
+      [throttle, brake, gap, boost && mode],
     ].join();
     if (now === painted && !timing) return;
     painted = now;
@@ -313,9 +315,9 @@ export function addScreen(panel: T.Group, z: number, lap: ScreenLap) {
       }
     }
     if (boost) {
-      ctx.fillStyle = "#efe763";
+      ctx.fillStyle = ERS_MODE_COLORS[mode];
       ctx.fill(new Path2D("M118 372H602L566 414H154Z"));
-      const label = lap.is2026 ? "BOOST" : "OVERTAKE";
+      const label = ersModeLabel(mode, lap.is2026)!.toUpperCase();
       write(ctx, label, W / 2, 393, 26, "#14160c");
     }
     map.needsUpdate = true;

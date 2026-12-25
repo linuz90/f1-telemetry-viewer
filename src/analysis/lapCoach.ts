@@ -336,7 +336,8 @@ export function buildLapCoach(
             left: clamp(1 - valueAt(grid, spent, d) / energyMj, 0, 1),
           }
         : null,
-      /** The game's deploy mode (`ersModeLabel`), null when not recorded. */
+      /** The recorded deploy mode, null without one. What draws it wants
+       * `shownErsMode()`, which knows Overtake Mode. */
       ersMode: a.ersRecorded.mode ? a.channels.ersMode[i] : null,
       pedals: pedals(a),
       reference: b ? pedals(b) : null,

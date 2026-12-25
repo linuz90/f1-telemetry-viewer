@@ -1,6 +1,11 @@
 import { useMemo } from "react";
 import { gearShifts } from "../../analysis/lapCoach";
 import {
+  ersModeLabel,
+  isBoost,
+  OVERTAKE_BOOST_MODE,
+} from "../../analysis/lapEnergy";
+import {
   lowerBound,
   valueAt,
   type LapSeriesSet,
@@ -11,7 +16,6 @@ import {
   SHIFT_LIGHT_COLORS,
 } from "../../constants/colors";
 import { cn } from "../../utils/cn";
-import { BOOST_COLORS, ersModeLabel, type BoostLight } from "./ers";
 
 /**
  * The instruments the onboard's HUD and the Track panel's readout share, sized
@@ -36,8 +40,8 @@ const across = (metres: number) => `${(metres / SPAN_M) * 100}%`;
 const height = (pct: number) => 100 - Math.min(100, Math.max(0, pct));
 
 /**
- * Lap A's throttle (green) and brake (red) along the road, over lap B's pedals
- * in B's colour, with A's gear changes numbered underneath. The line marks the car; what
+ * Lap A's throttle (green) and brake (red) along the road, over lap B's in the
+ * same colours, dashed and dim, with A's gear changes numbered underneath. The line marks the car; what
  * lies past it is the road still to come, dimmed.
  */
 export function PedalTrace({
@@ -61,16 +65,23 @@ export function PedalTrace({
   const to = Math.min(grid.length - 1, lowerBound(grid, start + SPAN_M));
   const point = (values: Float32Array, i: number) =>
     `${(grid[i] - start).toFixed(1)} ${height(values[i]).toFixed(1)}`;
-  const line = (values: Float32Array) => {
+  const line = (values: Float32Array, first = from) => {
     let path = "";
     let down = false;
-    for (let i = from + 1; i <= to; i++) {
+    for (let i = first + 1; i <= to; i++) {
       const pressed = Math.max(values[i - 1], values[i]) > PRESSED_PCT;
       if (pressed)
         path += `${down ? "" : `M${point(values, i - 1)}`}L${point(values, i)}`;
       down = pressed;
     }
     return path;
+  };
+  // From where the pedal went down, off the graph or not: dashes count from a
+  // line's start, so cutting it at the edge would make them crawl in playback.
+  const pressedFrom = (values: Float32Array) => {
+    let i = from;
+    while (i > 0 && values[i] > PRESSED_PCT) i--;
+    return i;
   };
   const area = (values: Float32Array) => {
     let path = `M${(grid[from] - start).toFixed(1)} 100`;
@@ -79,8 +90,16 @@ export function PedalTrace({
   };
   const pedals = a &&
     at !== null && [
-      { values: a.channels.throttle, color: CHART_THEME.ahead },
-      { values: a.channels.brake, color: CHART_THEME.behind },
+      {
+        values: a.channels.throttle,
+        other: b?.channels.throttle,
+        color: CHART_THEME.ahead,
+      },
+      {
+        values: a.channels.brake,
+        other: b?.channels.brake,
+        color: CHART_THEME.behind,
+      },
     ];
   return (
     <div className={cn("relative", className)} aria-hidden>
@@ -104,16 +123,23 @@ export function PedalTrace({
               {pedals.map(({ values, color }) => (
                 <path key={color} d={area(values)} fill={color} opacity=".15" />
               ))}
-              {b &&
-                [b.channels.throttle, b.channels.brake].map((values, i) => (
-                  <path
-                    key={i}
-                    d={line(values)}
-                    className="stroke-chart-compare"
-                    style={{ strokeWidth: ".12em" }}
-                    vectorEffect="non-scaling-stroke"
-                  />
-                ))}
+              {pedals.map(
+                ({ other, color }) =>
+                  other && (
+                    <path
+                      key={color}
+                      d={line(other, pressedFrom(other))}
+                      stroke={color}
+                      opacity=".7"
+                      style={{
+                        strokeWidth: ".12em",
+                        strokeDasharray: ".32em .24em",
+                      }}
+                      strokeLinecap="butt"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  ),
+              )}
               {pedals.map(({ values, color }) => (
                 <path
                   key={color}
@@ -197,26 +223,22 @@ export function ShiftLights({
 /**
  * The battery as a battery, its charge written over the fill. While the car
  * deploys, the rim takes the mode's colour; Boost lights the whole battery up
- * in the game's colour for it.
+ * in it, as in the game.
  */
 export function Battery({
   charge,
   mode,
-  boost,
   className,
 }: {
   /** 0 to 1. */
   charge: number;
+  /** From `shownErsMode()`; null when it wasn't recorded. */
   mode: number | null;
-  boost: BoostLight | null;
   className?: string;
 }) {
   const share = Math.round(charge * 100);
-  const rim = boost
-    ? BOOST_COLORS[boost]
-    : mode !== null && Math.round(mode) > 0
-      ? ERS_MODE_COLORS[Math.round(mode)]
-      : null;
+  const rim = mode ? ERS_MODE_COLORS[mode] : undefined;
+  const boost = isBoost(mode);
   return (
     <span
       role="img"
@@ -230,7 +252,7 @@ export function Battery({
         className="absolute inset-0 overflow-hidden rounded-[.4em] bg-sky-950"
         style={{
           backgroundColor: boost
-            ? `color-mix(in srgb, ${BOOST_COLORS[boost]} 70%, #0c1518)`
+            ? `color-mix(in srgb, ${rim} 70%, #0c1518)`
             : undefined,
           boxShadow: rim
             ? `0 0 0 .13em ${rim}${boost ? `, 0 0 1em .1em ${rim}` : ""}`
@@ -241,18 +263,19 @@ export function Battery({
           className="absolute inset-y-0 left-0 bg-sky-700"
           style={{
             width: `${charge * 100}%`,
-            backgroundColor: boost ? BOOST_COLORS[boost] : undefined,
+            backgroundColor: boost ? rim : undefined,
           }}
         />
       </span>
       <span
         className="absolute left-[calc(100%+.13em)] h-[.6em] w-[.17em] rounded-r-full bg-sky-700"
-        style={{ backgroundColor: rim ?? undefined }}
+        style={{ backgroundColor: rim }}
       />
       <span
         className={cn(
           "relative leading-none font-semibold tabular-nums",
-          boost ? "text-black" : "text-white",
+          // The one fill light enough for dark digits.
+          mode === OVERTAKE_BOOST_MODE ? "text-black" : "text-white",
         )}
       >
         {share}%
@@ -264,28 +287,23 @@ export function Battery({
 /** The deploy mode in the game's words; nothing while none is on. */
 export function DeployMode({
   mode,
-  boost,
   is2026,
   className,
 }: {
+  /** From `shownErsMode()`; null when it wasn't recorded. */
   mode: number | null;
-  boost: BoostLight | null;
   is2026: boolean;
   className?: string;
 }) {
-  if (mode === null || Math.round(mode) === 0) return null;
+  if (!mode) return null;
   return (
     <span className={cn("inline-flex items-center gap-[.4em]", className)}>
       <span
         aria-hidden
         className="size-[.6em] rounded-full"
-        style={{
-          backgroundColor: boost
-            ? BOOST_COLORS[boost]
-            : ERS_MODE_COLORS[Math.round(mode)],
-        }}
+        style={{ backgroundColor: ERS_MODE_COLORS[mode] }}
       />
-      {boost === "overtake" ? "Overtake" : ersModeLabel(mode, is2026)}
+      {ersModeLabel(mode, is2026)}
     </span>
   );
 }

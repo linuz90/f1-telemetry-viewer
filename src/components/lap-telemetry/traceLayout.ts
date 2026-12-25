@@ -1,3 +1,4 @@
+import type { LapSpans } from "../../analysis/overtakeMode";
 import type {
   LapLine,
   TrackMapGeometry,
@@ -28,6 +29,8 @@ export interface TraceExtras {
   lines?: readonly LapLine[];
   /** 2026 cars call the manual deploy mode Boost. */
   is2026: boolean;
+  /** Where on each series lap Overtake Mode was unlocked, in the same order. */
+  overtake: readonly (LapSpans | undefined)[];
 }
 
 /** Brake boards cross every pane as hairlines once the view is this short. */

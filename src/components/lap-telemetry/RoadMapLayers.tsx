@@ -4,6 +4,7 @@ import {
   type LapSeriesSet,
   type LapTip,
 } from "../../analysis/lapTelemetryAnalysis";
+import type { LapSpans } from "../../analysis/overtakeMode";
 import {
   bendAt,
   pointOnRoad,
@@ -570,6 +571,7 @@ export const LapLines = memo(function LapLines({
   drawn,
   layer,
   speedRange,
+  overtake,
   width,
 }: {
   series: LapSeriesSet;
@@ -577,6 +579,8 @@ export const LapLines = memo(function LapLines({
   drawn: readonly Drawn[];
   layer: Exclude<MapLayer, "time">;
   speedRange: [number, number];
+  /** Where on each series lap Overtake Mode was unlocked. */
+  overtake: readonly (LapSpans | undefined)[];
   width: number;
 }) {
   return (
@@ -589,6 +593,8 @@ export const LapLines = memo(function LapLines({
             lap,
             slot?.color ?? CHART_THEME.muted,
             speedRange,
+            series.grid,
+            overtake[index],
           );
           const { x, y } = drawn[index];
           return (

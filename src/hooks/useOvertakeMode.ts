@@ -1,6 +1,7 @@
 import { useQueries } from "@tanstack/react-query";
 import { useMemo } from "react";
 import {
+  overtakeAlwaysOn,
   planOvertakeMode,
   WHOLE_LAP,
   type LapSpans,
@@ -81,7 +82,7 @@ export function useOvertakeMode(
     const settled = traces.every(({ trace, error }) => trace || error);
     return laps.map((lap) => {
       if (!lap) return undefined;
-      if (!isRaceSessionType(lap.sessionType)) return WHOLE_LAP;
+      if (overtakeAlwaysOn(lap.sessionType)) return WHOLE_LAP;
       const plan = plans[raceLaps.findIndex((entry) => entry === lap)];
       if (!plan || !settled) return undefined;
       return (

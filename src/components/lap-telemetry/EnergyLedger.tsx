@@ -1,16 +1,18 @@
 import { BatteryMedium } from "lucide-react";
 import { useId, useState } from "react";
 import {
+  ersModeLabel,
   LEDGER_DIFF_MJ,
+  shownErsMode,
   type EnergyLedger as Ledger,
   type EnergyLedgerRow,
 } from "../../analysis/lapEnergy";
+import { overtakeAlwaysOn } from "../../analysis/overtakeMode";
 import { LAP_LEDGER_OPEN_STORAGE_KEY } from "../../constants/storage";
 import { cn } from "../../utils/cn";
 import { pluralize } from "../../utils/format";
 import { readStoredBoolean, writeStoredBoolean } from "../../utils/storage";
 import { DisclosureToggle } from "../ui/DisclosureToggle";
-import { ersModeLabel } from "./ers";
 import type { SlotLap } from "./types";
 
 const mj = (value: number) => `${value.toFixed(2)} MJ`;
@@ -39,13 +41,15 @@ function modeMetres(
   row: EnergyLedgerRow,
   lap: 0 | 1,
   is2026: boolean,
+  /** Overtake Mode was unlocked all lap, which renames Boost. */
+  overtake: boolean,
   recorded: boolean,
 ) {
   if (!recorded) return "mode not recorded";
   const { modeM } = row.laps[lap];
   for (const mode of [3, 2, 1] as const) {
     if (modeM[mode] >= 1)
-      return `${ersModeLabel(mode, is2026)} ${Math.round(modeM[mode])} m`;
+      return `${ersModeLabel(shownErsMode(mode, overtake), is2026)} ${Math.round(modeM[mode])} m`;
   }
   return "none";
 }
@@ -197,7 +201,7 @@ export function EnergyLedger({
                           <span
                             key={slot.key}
                             className="flex items-center gap-2"
-                            title={`${slot.label}: ${modeMetres(row, index as 0 | 1, is2026, ledger.modeRecorded[index])}`}
+                            title={`${slot.label}: ${modeMetres(row, index as 0 | 1, is2026, is2026 && overtakeAlwaysOn(slot.candidate.recording.type), ledger.modeRecorded[index])}`}
                           >
                             <span className="h-1.5 min-w-0 flex-1 rounded-full bg-tone-800/80">
                               <span

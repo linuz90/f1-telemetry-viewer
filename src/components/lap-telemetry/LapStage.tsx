@@ -28,6 +28,7 @@ import {
   tracedLaps,
 } from "../../analysis/lapCoach";
 import type { LapSeriesSet } from "../../analysis/lapTelemetryAnalysis";
+import { shownErsMode } from "../../analysis/lapEnergy";
 import { inSpans, type LapSpans } from "../../analysis/overtakeMode";
 import type { LapLine } from "../../analysis/trackMap";
 import { cn } from "../../utils/cn";
@@ -40,6 +41,7 @@ import type { createRenderer as rendererFactory } from "./cockpit/renderer";
 import { screenInterval } from "./cockpit/quality";
 import { useHoverDistance, type HoverStore } from "./hoverStore";
 import { LapHud } from "./LapHud";
+import { signed, timeClass } from "./LapTipsList";
 import { useLapFullScreen } from "./LapTelemetryFrame";
 import { iconButton, PlaybackControls } from "./PlaybackControls";
 import type { LapPlayback } from "./useLapPlayback";
@@ -549,7 +551,14 @@ function Cockpit({
       buildLapCoach(series, lines, track.edges, batteryMj, lapEnergyMj(is2026)),
     [series, lines, track, batteryMj, is2026],
   );
-  const frame = model.sample(d, lead);
+  const sample = model.sample(d, lead);
+  const frame = {
+    ...sample,
+    ersMode:
+      sample.ersMode === null
+        ? null
+        : shownErsMode(sample.ersMode, inSpans(overtake, d)),
+  };
   const check = checkAt(d);
   const stop =
     !playback.playing && mode === "Coach" && store.getPlayhead() === d
@@ -705,7 +714,17 @@ function Cockpit({
                 onClick={playback.toggle}
               >
                 <span className="flex items-baseline justify-between gap-4 text-zinc-400">
-                  {stop.tip.title}
+                  <span>
+                    {stop.tip.title}{" "}
+                    <span
+                      className={cn(
+                        "font-semibold whitespace-nowrap tabular-nums",
+                        timeClass(stop.tip.timeS),
+                      )}
+                    >
+                      {signed(stop.tip.timeS, " s")}
+                    </span>
+                  </span>
                   <span className="capitalize">{stop.tip.strength}</span>
                 </span>
                 <span className="mt-1 block font-medium text-white">
@@ -759,13 +778,7 @@ function Cockpit({
             )}
           </div>
         </div>
-        <LapHud
-          frame={frame}
-          series={series}
-          at={d}
-          is2026={is2026}
-          overtake={inSpans(overtake, d)}
-        >
+        <LapHud frame={frame} series={series} at={d} is2026={is2026}>
           {check && !stop?.tip.check && (
             <span className="coach-check coach-panel absolute left-1/2 flex -translate-x-1/2 items-center rounded-lg font-medium whitespace-nowrap text-zinc-300">
               {check.label}

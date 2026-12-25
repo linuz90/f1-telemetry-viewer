@@ -35,6 +35,48 @@ export const LEDGER_DIFF_MJ = 0.05;
 /** `ers.deploy_mode` values that deploy: 1 Medium, 2 Hotlap, 3 Boost (Overtake before 2026). */
 export type DeployMode = 1 | 2 | 3;
 
+/** The manual burst, held by a button. */
+export const BOOST_MODE = 3;
+/**
+ * Boost with Overtake Mode unlocked. The game's own modes stop at 3 and
+ * recordings don't tell the two apart (`overtakeMode.ts` works it out), but
+ * its dashboard and Pits n' Giggles' overlays give each its name and colour.
+ */
+export const OVERTAKE_BOOST_MODE = 4;
+
+/** The mode to name and colour: the recorded one, or Boost with Overtake Mode. */
+export function shownErsMode(recorded: number, overtake: boolean): number {
+  const mode = Math.round(recorded);
+  return overtake && mode === BOOST_MODE ? OVERTAKE_BOOST_MODE : mode;
+}
+
+/** Whether a shown mode is the manual burst, in either colour. */
+export const isBoost = (shown: number | null) =>
+  shown === BOOST_MODE || shown === OVERTAKE_BOOST_MODE;
+
+/**
+ * `ers.deploy_mode` is the game's UDP enum: 0 None, 1 Medium, 2 Hotlap,
+ * 3 the manual burst. 2025 cars call that Overtake; the 2026 Season Pack
+ * renamed it Boost and gave its new Overtake Mode (unlocked within 1 s of the
+ * car ahead) the old name.
+ */
+export function ersModeLabel(shown: number, is2026: boolean): string | null {
+  switch (shown) {
+    case 0:
+      return "None";
+    case 1:
+      return "Medium";
+    case 2:
+      return "Hotlap";
+    case BOOST_MODE:
+      return is2026 ? "Boost" : "Overtake";
+    case OVERTAKE_BOOST_MODE:
+      return "Overtake";
+    default:
+      return null;
+  }
+}
+
 export interface DeployStretch {
   from: number;
   to: number;

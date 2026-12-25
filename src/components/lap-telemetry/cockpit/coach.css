@@ -99,7 +99,7 @@
   pointer-events: none;
   opacity: 0;
   transition: opacity 120ms;
-  --light: var(--color-boost);
+  --light: var(--boost-light);
   background: radial-gradient(
     22em 9em at 69% 100%,
     rgb(from var(--light) r g b / 0.42),
@@ -111,7 +111,7 @@
     0 0 2.2em rgb(from var(--light) r g b / 0.5);
 }
 .coach-hud::after {
-  --light: var(--color-overtake);
+  --light: var(--overtake-light);
 }
 .coach-hud[data-boost="boost"]::before,
 .coach-hud[data-boost="overtake"]::after {

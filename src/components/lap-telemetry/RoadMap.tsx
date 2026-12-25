@@ -7,11 +7,13 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
+import { shownErsMode } from "../../analysis/lapEnergy";
 import {
   valueAt,
   type LapSeriesSet,
   type LapTip,
 } from "../../analysis/lapTelemetryAnalysis";
+import { inSpans, type LapSpans } from "../../analysis/overtakeMode";
 import {
   roadAt,
   stretchBox,
@@ -130,6 +132,8 @@ export interface RoadMapProps {
   /** The stretch to frame; without one the whole circuit is. */
   focus?: { from: number; to: number } | null;
   is2026: boolean;
+  /** Where on each series lap Overtake Mode was unlocked, in the same order. */
+  overtake: readonly (LapSpans | undefined)[];
   className?: string;
   /** Width over height, for a map whose height should follow its width. */
   aspect?: number;
@@ -161,6 +165,7 @@ export function RoadMap({
   layer,
   focus,
   is2026,
+  overtake,
   className,
   aspect: fixedAspect,
 }: RoadMapProps) {
@@ -396,12 +401,14 @@ export function RoadMap({
   // Only modes a lap recorded, which are the ones the map draws.
   const usedModes = useMemo(() => {
     const modes = new Set<number>();
-    for (const lap of series.laps) {
-      if (!lap.ersRecorded.mode) continue;
-      for (const mode of lap.channels.ersMode) modes.add(Math.round(mode));
-    }
+    series.laps.forEach((lap, index) => {
+      if (!lap.ersRecorded.mode) return;
+      lap.channels.ersMode.forEach((mode, i) =>
+        modes.add(shownErsMode(mode, inSpans(overtake[index], grid[i]))),
+      );
+    });
     return modes;
-  }, [series.laps]);
+  }, [series.laps, grid, overtake]);
   const legend = layerLegend(layer, is2026, speedRange, usedModes);
   const anyRecorded = lines.some((line) => line.recorded);
   const modeMissing =
@@ -491,6 +498,7 @@ export function RoadMap({
                   drawn={drawn}
                   layer={layer}
                   speedRange={speedRange}
+                  overtake={overtake}
                   width={MAP_LINE_WIDTH_PX}
                 />
               )}

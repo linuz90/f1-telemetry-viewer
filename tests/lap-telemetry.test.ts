@@ -502,7 +502,7 @@ test("running out of battery on a straight is blamed on battery, not driving", (
     const [tip] = comparison.tips;
     assert.equal(tip.category, "Battery");
     assert.equal(tip.strength, "observation");
-    assert.match(tip.evidence, /ran dry 4[45]\d m sooner/);
+    assert.match(tip.summary, /ran out of battery 4[45]\d m sooner/);
   }
 });
 
@@ -540,6 +540,59 @@ test("a power reversal separates the faster exit from the later loss", () => {
     comparison.tips[0].evidence,
     /gained .* before .* lost .* after/,
   );
+});
+
+test("a battery difference after most of the loss does not take the corner's place", () => {
+  // A is 8 km/h slower through the corner. B then deploys more down the
+  // straight, for less than that cost.
+  const slow = { corners: [{ apex: 1000, minKmh: 112 }, CORNERS[1]] };
+  const deploying = (d: number) => d >= 1400 && d < 1700;
+  const b = lap("b", {
+    deployMode: (d) => (deploying(d) ? 3 : 0),
+    battery: (d) => 2_000_000 - Math.min(300, Math.max(0, d - 1400)) * 1000,
+  });
+  // Enough after the split for a timing move, which a race can't advise: with
+  // no advice to give, it can't lead either.
+  const loss = (d: number) => (d > 1440 && deploying(d) ? 6 : 0);
+  const race = { sessionType: "Race" };
+  const [corner] = compareLaps(lap("a", { ...slow, speedLoss: loss }, race), {
+    ...b,
+    context: { ...b.context, ...race },
+  }).tips;
+  assert.notEqual(corner.category, "Battery");
+  assert.match(corner.summary, /carried 8 km\/h less minimum speed/);
+  assert.match(corner.evidence, /Boost use differed from 1\.40 km/);
+  // The same difference leads where it came with most of the loss.
+  const [straight] = compareLaps(
+    lap("a", { speedLoss: (d) => (deploying(d) ? 9 : 0) }),
+    b,
+  ).tips;
+  assert.equal(straight.category, "Battery");
+  assert.match(straight.summary, /used Overtake for 300 m less and lost/);
+  // Where a trial is possible it keeps its advice, and still says what happened.
+  const [trial] = compareLaps(lap("a", { ...slow, speedLoss: loss }), b).tips;
+  assert.equal(trial.strength, "experiment");
+  assert.match(trial.summary, /carried 8 km\/h less minimum speed/);
+  // More Boost in all explains nothing gained before it was first used.
+  const [late] = compareLaps(
+    lap("a", { deployMode: (d) => (d >= 1900 && d < 2300 ? 3 : 0) }),
+    lap("b", {
+      deployMode: (d) => (d >= 1400 && d < 1500 ? 3 : 0),
+      speedLoss: (d) => (d > 1450 && d < 1850 ? 9 : 0),
+    }),
+  ).tips;
+  assert.ok(late.timeS < -TIP_FLOOR_S);
+  assert.doesNotMatch(late.summary, /Overtake/);
+  // A battery that ran out after most of the loss didn't cause it.
+  const [dry] = compareLaps(
+    lap("a", {
+      speedLoss: (d) => (d > 1450 && d < 1900 ? 9 : 0),
+      battery: (d) => 1_500_000 - Math.max(0, d - 1400) * 2_000,
+    }),
+    lap("b", { battery: (d) => 1_500_000 - Math.max(0, d - 1400) * 1_000 }),
+  ).tips;
+  assert.doesNotMatch(dry.summary, /ran out of battery/);
+  assert.match(dry.evidence, /ran out of battery \d+ m sooner, at 2\.1\d km/);
 });
 
 test("tips run in lap order so they match the numbers on the track map", () => {
@@ -668,7 +721,7 @@ test("a saving and a later depletion are observations, not proof of a transfer",
   assert.equal(tips.length, 2);
   assert.ok(tips.every((t) => t.strength === "observation"));
   assert.match(tips[0].evidence, /less battery/);
-  assert.match(tips[1].evidence, /Lap B ran dry/);
+  assert.match(tips[1].evidence, /Lap B ran out of battery/);
 });
 
 test("another driver's lap A is described, not advised", () => {
@@ -882,7 +935,7 @@ test("a gear trial needs Boost at the same time on both laps", () => {
     });
     return compareLaps(slow, quick).tips[0];
   };
-  assert.match(pair(boost(1015, 1210)).advice ?? "", /same Boost timing/);
+  assert.match(pair(boost(1015, 1210)).advice ?? "", /same Overtake timing/);
   assert.equal(pair(boost(0, 0)).advice, undefined);
   // Nor may Boost nobody recorded, over the whole lap or just that stretch.
   const mode = "ers.deploy_mode";
@@ -991,7 +1044,7 @@ test("an energy difference after most of the loss gets no spending advice", () =
   });
   const [tip] = compareLaps(a, b).tips;
   assert.equal(tip.strength, "observation");
-  assert.match(tip.evidence, /before .*Boost/i);
+  assert.match(tip.evidence, /Overtake use differed.* lost .* before that/);
   assert.equal(tip.check, undefined);
   a.ersRecorded.store = false;
   const missing = compareLaps(a, b);

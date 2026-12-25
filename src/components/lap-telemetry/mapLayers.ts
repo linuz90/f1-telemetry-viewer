@@ -1,4 +1,6 @@
+import { shownErsMode } from "../../analysis/lapEnergy";
 import type { LapSeries } from "../../analysis/lapTelemetryAnalysis";
+import { inSpans, type LapSpans } from "../../analysis/overtakeMode";
 import { CHART_THEME, ERS_MODE_COLORS } from "../../constants/colors";
 import { deployModeLegend } from "./ers";
 
@@ -50,10 +52,12 @@ const SPEED_COLORS = [
 const UNRECORDED_COLOR = "var(--color-tone-600)";
 
 const DEPLOY_COLORS = [
+  // None: Pits n' Giggles' own dark grey disappears into the road.
   "var(--color-tone-500)",
   ERS_MODE_COLORS[1],
   ERS_MODE_COLORS[2],
   ERS_MODE_COLORS[3],
+  ERS_MODE_COLORS[4],
 ];
 
 export interface LayerColoring {
@@ -71,6 +75,9 @@ export function colorLap(
   lap: LapSeries,
   slotColor: string,
   speedRange: [number, number],
+  grid: Float64Array,
+  /** Where Overtake Mode was unlocked, which gives Boost its own colour. */
+  overtake: LapSpans | undefined,
 ): LayerColoring {
   const n = lap.time.length;
   const keys = new Uint8Array(n);
@@ -93,7 +100,10 @@ export function colorLap(
     // An unrecorded mode is drawn plain, never as None.
     if (!lap.ersRecorded.mode) return { keys, palette: [UNRECORDED_COLOR] };
     for (let i = 0; i < n; i += 1) {
-      keys[i] = Math.min(3, Math.max(0, Math.round(ersMode[i])));
+      keys[i] = shownErsMode(
+        Math.min(3, Math.max(0, ersMode[i])),
+        inSpans(overtake, grid[i]),
+      );
     }
     return { keys, palette: DEPLOY_COLORS };
   }
@@ -132,7 +142,7 @@ export function layerLegend(
   layer: MapLayer,
   is2026: boolean,
   speedRange: [number, number],
-  /** Deploy modes either lap used, so the legend lists no colour that is not on the map. */
+  /** Modes either lap showed, so the legend lists no colour that is not on the map. */
   usedModes: ReadonlySet<number>,
 ): LayerLegendEntry[] {
   switch (layer) {
