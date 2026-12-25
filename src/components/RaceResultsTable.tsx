@@ -69,6 +69,10 @@ const VIEW_OPTIONS = [
   { value: "pace" as const, label: "Pace" },
   { value: "speed" as const, label: "Speed & ERS", mobileLabel: "Speed" },
 ];
+/** For cars without ERS (F2). */
+const VIEW_OPTIONS_NO_ERS = VIEW_OPTIONS.map((option) =>
+  option.value === "speed" ? { ...option, label: "Speed" } : option,
+);
 
 /** Wear a lap sorts here rather than in `sortRaceStintHistoryRows()`: it
  *  reads each driver's stints, which only this table builds. */
@@ -353,6 +357,7 @@ export function RaceResultsTable({
   const thClass = (align: "left" | "right" = "left") =>
     tableHeadCellClass({ align, sortable: true });
   const highlights = buildRaceResultHighlights(driverStats);
+  const hasErs = highlights.bestErs > 0;
   const sortable = !!stintHistory?.length;
   // On a phone the strategy view keeps Pos, Driver and the strips on screen;
   // grid and gap are one switch away in Pace.
@@ -411,7 +416,7 @@ export function RaceResultsTable({
             )}
             <SegmentedControl
               ariaLabel="Columns"
-              options={VIEW_OPTIONS}
+              options={hasErs ? VIEW_OPTIONS : VIEW_OPTIONS_NO_ERS}
               value={view}
               onChange={changeView}
               size="sm"
@@ -507,6 +512,7 @@ export function RaceResultsTable({
                       "Best speed recorded at the circuit's fixed speed-trap point.",
                     )}
                   {sortable &&
+                    hasErs &&
                     sortHeader(
                       "ers",
                       "ERS Dep",
@@ -733,7 +739,7 @@ export function RaceResultsTable({
                             : "–"}
                         </td>
                       )}
-                      {sortable && (
+                      {sortable && hasErs && (
                         <td
                           className={cn(
                             tableCellClass({ align: "right", mono: true }),

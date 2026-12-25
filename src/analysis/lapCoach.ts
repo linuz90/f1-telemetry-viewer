@@ -6,7 +6,9 @@ import {
   type LapSeriesSet,
   type LapComparison,
 } from "./lapTelemetryAnalysis";
+import { getFormulaKey } from "../utils/sessionTypes";
 import { curveThrough, eased } from "./carMotion";
+import { hasBattery, hasDeploy } from "./lapEnergy";
 import { unwrapAngles, type LapLine } from "./trackMap";
 
 /** Which laps drove the line they have. */
@@ -130,6 +132,15 @@ export const TYRES = [
  * lap could spend one battery.
  */
 export const lapEnergyMj = (is2026: boolean) => (is2026 ? 8.5 : 4);
+/**
+ * The revs between which the shift lights come on, all lit just before the
+ * usual upshift: at 12,000 to 12,900 rpm in F1, and 8,100 to 8,500 in F2,
+ * whose engine stops at 8,750.
+ */
+const shiftLightRevs = (formula: string | undefined) =>
+  getFormulaKey(formula) === "f2"
+    ? { first: 6000, all: 8000 }
+    : { first: 9000, all: 12000 };
 const CAR_LENGTH_M = 5.4;
 const CAR_WIDTH_M = 1.9;
 /** The ghost starts to fade this share of a car away from yours. */
@@ -258,9 +269,9 @@ export function buildLapCoach(
       steer: motion.steer(t),
     };
   }
-  // A car without ERS records a flat zero store.
-  const hasBattery =
-    a.ersRecorded.store && a.channels.ersMj.some((mj) => mj > 0);
+  const battery = hasBattery(a);
+  const ers = battery || hasDeploy(a);
+  const shiftLights = shiftLightRevs(a.formula);
   // What the battery has taken back and given up since the line.
   const recovered = new Float32Array(grid.length),
     spent = new Float32Array(grid.length);
@@ -324,21 +335,33 @@ export function buildLapCoach(
       time,
       rpm,
       /** Of 15 shift lights, how many are lit; null when revs weren't recorded. */
-      lights: rpm > 0 ? clamp(Math.round((rpm - 9000) / 200), 0, 15) : null,
+      lights:
+        rpm > 0
+          ? clamp(
+              Math.round(
+                ((rpm - shiftLights.first) /
+                  (shiftLights.all - shiftLights.first)) *
+                  15,
+              ),
+              0,
+              15,
+            )
+          : null,
       gear: a.channels.gear[i],
-      battery: a.ersRecorded.store
+      /** Null for a car without one. */
+      battery: battery
         ? clamp(valueAt(grid, a.channels.ersMj, d) / batteryMj, 0, 1)
         : null,
       /** Shares of a lap's energy: taken back so far, and left to spend. */
-      energy: hasBattery
+      energy: battery
         ? {
             recovered: clamp(valueAt(grid, recovered, d) / energyMj, 0, 1),
             left: clamp(1 - valueAt(grid, spent, d) / energyMj, 0, 1),
           }
         : null,
-      /** The recorded deploy mode, null without one. What draws it wants
+      /** The recorded deploy mode, null without one or without ERS. What draws it wants
        * `shownErsMode()`, which knows Overtake Mode. */
-      ersMode: a.ersRecorded.mode ? a.channels.ersMode[i] : null,
+      ersMode: ers && a.ersRecorded.mode ? a.channels.ersMode[i] : null,
       pedals: pedals(a),
       reference: b ? pedals(b) : null,
       delta: gaps[0] ? valueAt(grid, gaps[0].gapS, d) : null,

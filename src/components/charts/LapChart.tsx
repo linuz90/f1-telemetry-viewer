@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { getCompoundColor } from "../../utils/colors";
+import { getCompoundColor, getCompoundTextColor } from "../../utils/colors";
 import { msToLapTime } from "../../utils/format";
 import { cn } from "../../utils/cn";
 import { chartTickClass, chartTooltipClass } from "./chartStyles";
@@ -1113,10 +1113,7 @@ function StintStrip({
             left: `${((stint.from - firstLap) / span) * 100}%`,
             width: `${((stint.to - stint.from + 1) / span) * 100}%`,
             backgroundColor: getCompoundColor(stint.compound),
-            color:
-              stint.compound === "Soft" || stint.compound === "Wet"
-                ? "#fff"
-                : "#18181b",
+            color: getCompoundTextColor(stint.compound),
             opacity: reference ? 0.8 : 1,
           }}
         >

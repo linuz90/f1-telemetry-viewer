@@ -85,6 +85,7 @@ export function PaceEvolutionChart({ data }: { data: PaceEvolutionPoint[] }) {
   // Collect every compound that appears in the (filtered) data, in display order.
   // Pits n' Giggles exports `Inters`; `Intermediate` covers older data.
   const compoundOrder = [
+    "Super Soft",
     "Soft",
     "Medium",
     "Hard",

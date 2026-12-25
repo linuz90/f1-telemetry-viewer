@@ -1,5 +1,7 @@
 /** Tyre compound colors. */
 export const COMPOUND_COLORS: Record<string, string> = {
+  // F2 only, purple as on the real sidewall and in Pits n' Giggles.
+  "Super Soft": "#a855f7",
   Soft: "#ef4444",
   Medium: "#eab308",
   // Hard reads near-white on dark cards and grey on light ones (index.css).
@@ -33,7 +35,7 @@ export const ERS_MODE_COLORS: Record<number, string> = {
 /** The steering wheel's shift lights, five of each from the left. */
 export const SHIFT_LIGHT_COLORS = ["#6ded9b", "#ff5960", "#988bff"] as const;
 
-/** F1 team colors, including numeric IDs from newer telemetry exports. */
+/** Team colors, including numeric IDs from newer telemetry exports. */
 export const TEAM_COLORS: Record<string, string> = {
   Ferrari: "#e8002d",
   Mercedes: "#27f4d2",
@@ -58,6 +60,18 @@ export const TEAM_COLORS: Record<string, string> = {
   "228": "#ff8000",
   "229": "#52e252",
   "230": "#fbbf24",
+  // F2, spelled as Pits n' Giggles exports them; colors from fiaformula2.com.
+  "Aix Racing": "#64f00f",
+  "Art GP": "#af2f22",
+  Campos: "#7c7c7c",
+  Dams: "#00b4ff",
+  Hitech: "#a0b4c8",
+  Invicta: "#ffff00",
+  "Mp Motorsport": "#ff9141",
+  Prema: "#f00000",
+  "Rodin Motorsport": "#c3a752",
+  Trident: "#6464ff",
+  "Van Amersfoort Racing": "#dc4600",
 };
 
 export const TEAM_NAMES: Record<string, string> = {

@@ -962,6 +962,7 @@ export interface LapSeries {
   time: Float32Array;
   /** The steadied `PreparedLap.clock`: what moves a car in a replay. */
   clock: Float32Array;
+  formula?: string;
   /** See `PreparedLap.ersRecorded`. */
   ersRecorded: { store: boolean; mode: boolean };
   /** World position at each grid point; see `PreparedLap.position`. */
@@ -1063,6 +1064,7 @@ export function buildLapSeries(laps: readonly PreparedLap[]): LapSeriesSet {
     for (let i = 0; i < ersMj.length; i += 1) ersMj[i] /= MJ;
     return {
       key: lap.context.key,
+      formula: lap.context.formula,
       time: resample(lap, lap.t, grid),
       clock: resample(lap, lap.clock, grid),
       channels: {

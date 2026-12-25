@@ -65,7 +65,7 @@ function buildPitWindow(stintEndLap: number, totalLaps: number) {
 //      only when it stays time-competitive, otherwise the next best distinct shape.
 //   6. A two-stop sandwich (fast-durable-fast) per adjacent pair stays in the
 //      candidate set so the scorer can decide when an extra stop pays back on
-//      high-wear tracks. Races without a mandatory stop (F2 sprints) add a
+//      high-wear tracks. Races without a mandatory stop (Short, F2 sprints) add a
 //      no-stop plan on each compound.
 //   7. Plans the model can't separate go to the one starting on the softer
 //      tyre, which is what most of the field does.

@@ -39,6 +39,7 @@ interface RaceSpec {
   /** Defaults to an F1 25 race. */
   formula?: string;
   sessionType?: string;
+  sessionLength?: string;
 }
 
 function buildStint(
@@ -152,6 +153,7 @@ function buildRace(spec: RaceSpec): TelemetrySession {
       "track-id": "Melbourne",
       formula: spec.formula ?? "F1 Modern",
       "total-laps": spec.totalLaps,
+      "session-length": spec.sessionLength,
     },
     "classification-data": [player],
     debug:
@@ -721,6 +723,39 @@ test("F2 feature races one-stop on the two compounds they have", () => {
   assert.ok(plan);
   assert.deepEqual([...plan.compounds].sort(), ["Hard", "Soft"]);
   assert.equal(plan.pitWindows.length, 1);
+});
+
+test("F2 plans start on the Super Soft where it is the softest tyre", () => {
+  const race: RaceSpec = {
+    totalLaps: 19,
+    formula: "F2",
+    sessionType: "Race 2",
+    stints: [
+      { compound: "Super Soft", laps: 7, wearPerLap: 7.5 },
+      { compound: "Soft", laps: 12, wearPerLap: 4.4 },
+    ],
+  };
+  const plan = recommend([race, race]).recommended;
+  assert.ok(plan);
+  assert.deepEqual(plan.compounds, ["Super Soft", "Soft"]);
+});
+
+test("Short races run to the flag, feature races included", () => {
+  for (const [formula, sessionType, compound] of [
+    ["F2", "Race 2", "Super Soft"],
+    ["F1 26", "Race", "Medium"],
+  ]) {
+    const plan = recommend([
+      {
+        totalLaps: 5,
+        sessionLength: "Short",
+        formula,
+        sessionType,
+        stints: [{ compound, laps: 5, wearPerLap: 2.6 }],
+      },
+    ]).recommended;
+    assert.deepEqual(plan?.compounds, [compound]);
+  }
 });
 
 test("F2 sprints run to the flag when one set lasts", () => {

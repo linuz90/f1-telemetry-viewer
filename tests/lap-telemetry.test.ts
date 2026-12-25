@@ -1837,6 +1837,35 @@ test("a comparison lap without position is a distance along the road, never a ca
   );
 });
 
+test("the onboard of an F2 lap has no battery, and shift lights at F2 revs", () => {
+  const frameAt = (rpm: number, formula: string, ers: boolean) => {
+    const series = buildLapSeries([
+      lap("a", {}, { formula }, (channels) => {
+        channels.engine_rpm = channels.lap_distance.map(() => rpm);
+        // Pits n' Giggles records both channels for F2 too, as zeros.
+        if (!ers)
+          for (const name of [
+            "ers.store_energy",
+            "ers.store_energy_j",
+            "ers.deploy_mode",
+          ] as const)
+            channels[name] = channels.lap_distance.map(() => 0);
+      }),
+    ]);
+    const lines = [middleLine(series.grid)];
+    return buildLapCoach(series, lines, cockpit.edges, 4).sample(800, 0);
+  };
+  const f2 = frameAt(8100, "F2", false);
+  assert.equal(f2.battery, null);
+  assert.equal(f2.energy, null);
+  assert.equal(f2.ersMode, null);
+  assert.equal(f2.lights, 15);
+  const f1 = frameAt(10000, "F1 26", true);
+  assert.ok(f1.battery! > 0);
+  assert.notEqual(f1.ersMode, null);
+  assert.equal(f1.lights, 5);
+});
+
 test("the wheel's energy bars add up what the battery took back and gave up since the line", () => {
   const series = buildLapSeries([lap("a", {})]);
   const [a] = series.laps;

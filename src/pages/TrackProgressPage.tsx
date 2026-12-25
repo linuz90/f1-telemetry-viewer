@@ -116,7 +116,7 @@ import {
 } from "../components/ui/Menu";
 import type { SessionSummary } from "../types/telemetry";
 import type { CompoundLifeStats } from "../utils/stats/trackAggregates";
-import { getCompoundColor } from "../utils/colors";
+import { getCompoundColor, getCompoundTextColor } from "../utils/colors";
 import { cn } from "../utils/cn";
 import { getSessionFormulaScopeKey } from "../utils/formulaScope";
 import { formatDate, msToLapTime } from "../utils/format";
@@ -1301,8 +1301,7 @@ function StintBar({
           style={{
             flex: plan.stintLaps[i] / total,
             backgroundColor: getCompoundColor(compound),
-            color:
-              compound === "Soft" || compound === "Wet" ? "#fff" : "#18181b",
+            color: getCompoundTextColor(compound),
           }}
         >
           {thin

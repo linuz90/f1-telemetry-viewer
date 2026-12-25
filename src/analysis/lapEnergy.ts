@@ -32,6 +32,18 @@ const DEPLOY_MIN_STRETCH_M = 10;
  */
 export const LEDGER_DIFF_MJ = 0.05;
 
+type ErsLap = Pick<LapSeries, "channels" | "ersRecorded">;
+
+/**
+ * Whether a lap ran on a battery, and whether it ever deployed one. Being
+ * recorded isn't enough: a car without ERS (F2) records both channels as a
+ * flat zero.
+ */
+export const hasBattery = (lap: ErsLap) =>
+  lap.ersRecorded.store && lap.channels.ersMj.some((mj) => mj > 0);
+export const hasDeploy = (lap: ErsLap) =>
+  lap.ersRecorded.mode && lap.channels.ersMode.some((mode) => mode >= 1);
+
 /** `ers.deploy_mode` values that deploy: 1 Medium, 2 Hotlap, 3 Boost (Overtake before 2026). */
 export type DeployMode = 1 | 2 | 3;
 
@@ -88,12 +100,10 @@ export interface DeployStretch {
   usedMj: number | null;
 }
 
-type DeployLap = Pick<LapSeries, "channels" | "ersRecorded">;
-
 /** Every stretch a lap held one deploy mode, in lap order; none without the mode channel. */
 export function deployStretches(
   grid: Float64Array,
-  lap: DeployLap,
+  lap: ErsLap,
 ): DeployStretch[] {
   const { ersMode, ersMj } = lap.channels;
   const stretches: DeployStretch[] = [];
@@ -125,8 +135,8 @@ export function deployStretches(
  */
 export function deployDifferences(
   grid: Float64Array,
-  a: DeployLap,
-  b: DeployLap,
+  a: ErsLap,
+  b: ErsLap,
 ): { from: number; to: number; lap: 0 | 1 }[] {
   const out: { from: number; to: number; lap: 0 | 1 }[] = [];
   if (!a.ersRecorded.mode || !b.ersRecorded.mode) return out;
@@ -234,9 +244,6 @@ export function buildEnergyLedger(
 ): EnergyLedger | null {
   const [a, b] = series.laps;
   if (!a || !b) return null;
-  // Recorded and in use: cars without ERS record a flat zero store.
-  const hasBattery = (lap: LapSeries) =>
-    lap.ersRecorded.store && lap.channels.ersMj.some((v) => v > 0);
   if (!hasBattery(a) || !hasBattery(b)) return null;
   const { grid } = series;
   const last = grid.length - 1;

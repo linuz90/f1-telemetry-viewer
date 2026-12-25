@@ -244,6 +244,8 @@ export interface SessionInfo {
   "track-temperature": number;
   "air-temperature": number;
   "total-laps": number;
+  /** "Short" is the game's 5-lap race; "Medium", "Long" and "Full" also occur. */
+  "session-length"?: string;
   "track-length": number;
   "pit-speed-limit": number;
   "safety-car-status": string;
