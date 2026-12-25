@@ -165,6 +165,9 @@ export function lapRecordingListQueryOptions(
     },
     enabled: importsReady && mode !== "detecting",
     staleTime: 10_000,
+    // A track page swaps what it shows on failure, and whatever mounts next
+    // asks for the list too: retrying there would never end.
+    retryOnMount: false,
   });
 }
 

@@ -946,9 +946,11 @@ export function LapTelemetrySection({
       )}
       {slots.length === 1 && !canAdd && (
         <p className="text-sm text-tone-500">
-          {selected[0].recording.reference
-            ? "You have no lap here yet. This one is experimental, a blend of several fast laps: a rough guide to the line and brake points, not the limit."
-            : "No other complete lap is recorded here to compare against yet."}
+          {recordingsFailed
+            ? "Could not load the lap recordings."
+            : selected[0].recording.reference
+              ? "You have no lap here yet. This one is experimental, a blend of several fast laps: a rough guide to the line and brake points, not the limit."
+              : "No other complete lap is recorded here to compare against yet."}
         </p>
       )}
     </>
