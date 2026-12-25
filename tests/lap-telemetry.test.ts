@@ -502,7 +502,7 @@ test("running out of battery on a straight is blamed on battery, not driving", (
     const [tip] = comparison.tips;
     assert.equal(tip.category, "Battery");
     assert.equal(tip.strength, "observation");
-    assert.match(tip.evidence, /ran dry 4[45]\d m sooner/);
+    assert.match(tip.summary, /ran out of battery 4[45]\d m sooner/);
   }
 });
 
@@ -540,6 +540,31 @@ test("a power reversal separates the faster exit from the later loss", () => {
     comparison.tips[0].evidence,
     /gained .* before .* lost .* after/,
   );
+});
+
+test("a battery difference after most of the loss does not take the corner's place", () => {
+  // A is 8 km/h slower through the corner. B then deploys more down the
+  // straight, for less than that cost.
+  const slow = { corners: [{ apex: 1000, minKmh: 112 }, CORNERS[1]] };
+  const deploying = (d: number) => d >= 1400 && d < 1700;
+  const b = lap("b", {
+    deployMode: (d) => (deploying(d) ? 3 : 0),
+    battery: (d) => 2_000_000 - Math.min(300, Math.max(0, d - 1400)) * 1000,
+  });
+  const [corner] = compareLaps(
+    lap("a", { ...slow, speedLoss: (d) => (deploying(d) ? 3.5 : 0) }),
+    b,
+  ).tips;
+  assert.notEqual(corner.category, "Battery");
+  assert.match(corner.summary, /carried 8 km\/h less minimum speed/);
+  assert.match(corner.evidence, /before Boost use first differed/);
+  // The same difference leads where it came with most of the loss.
+  const [straight] = compareLaps(
+    lap("a", { speedLoss: (d) => (deploying(d) ? 9 : 0) }),
+    b,
+  ).tips;
+  assert.equal(straight.category, "Battery");
+  assert.match(straight.summary, /used Boost for 300 m less and lost/);
 });
 
 test("tips run in lap order so they match the numbers on the track map", () => {
@@ -668,7 +693,7 @@ test("a saving and a later depletion are observations, not proof of a transfer",
   assert.equal(tips.length, 2);
   assert.ok(tips.every((t) => t.strength === "observation"));
   assert.match(tips[0].evidence, /less battery/);
-  assert.match(tips[1].evidence, /Lap B ran dry/);
+  assert.match(tips[1].evidence, /Lap B ran out of battery/);
 });
 
 test("another driver's lap A is described, not advised", () => {
