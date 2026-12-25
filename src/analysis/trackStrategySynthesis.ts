@@ -45,7 +45,8 @@ function buildPitWindow(stintEndLap: number, totalLaps: number) {
 //   1. Rank dry compounds by softness (softer = faster on fresh rubber).
 //   2. Pair compounds on adjacent rungs of what the player has run: Soft+Medium
 //      and Medium+Hard, never Soft+Hard across a Medium (0/35 observations in
-//      user telemetry). Without a Medium, as in F2, Soft+Hard is adjacent.
+//      user telemetry). Without a Medium, as at some F2 rounds,
+//      Soft+Hard is adjacent.
 //   3. For each pair, the pit lap is set so BOTH stints hit roughly the same
 //      fraction of their aggregate wear life:
 //          balanced = round(totalLaps * wearRate(second)
@@ -65,7 +66,7 @@ function buildPitWindow(stintEndLap: number, totalLaps: number) {
 //      only when it stays time-competitive, otherwise the next best distinct shape.
 //   6. A two-stop sandwich (fast-durable-fast) per adjacent pair stays in the
 //      candidate set so the scorer can decide when an extra stop pays back on
-//      high-wear tracks. Races without a mandatory stop (F2 sprints) add a
+//      high-wear tracks. Races without a mandatory stop (Short, F2 sprints) add a
 //      no-stop plan on each compound.
 //   7. Plans the model can't separate go to the one starting on the softer
 //      tyre, which is what most of the field does.

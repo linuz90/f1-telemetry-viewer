@@ -42,11 +42,13 @@ function isNearFullDistanceRace(
   return lapsCompleted >= totalLaps - 1;
 }
 
-/** F2 sprints ("Race"; the feature race is "Race 2") need no pit stop, and
- *  their finishers almost all run to the flag on one set. Every other dry
- *  race here must use two compounds. */
+/** Short (5-lap) races and F2 sprints ("Race"; the feature race is "Race 2")
+ *  need no pit stop: 413 of 419 finishers in 22 dry Short races ran to the
+ *  flag on one set, as do almost all sprint finishers. Every other dry race
+ *  here must use two compounds. */
 function hasMandatoryPitStop(entry: BucketRaceEntry): boolean {
   const info = entry.session["session-info"];
+  if (info["session-length"] === "Short") return false;
   return !(info.formula === "F2" && info["session-type"] === "Race");
 }
 

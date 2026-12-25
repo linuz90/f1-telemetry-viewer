@@ -6,6 +6,7 @@ import type { CompoundLifeStats } from "../utils/stats/trackAggregates";
 export const DEFAULT_COMPOUND_STEP_MS = 180;
 
 export const DRY_COMPOUND_PRIORITY: Record<string, number> = {
+  "Super Soft": -1, // F2
   Soft: 0,
   Medium: 1,
   Hard: 2,
@@ -55,7 +56,7 @@ export function rankWetCompounds(
     );
 }
 
-/** Sort dry compound stats by relative softness (Soft → Medium → Hard).
+/** Sort dry compound stats by relative softness (Super Soft → Soft → Medium → Hard).
  *  Observed best-lap order isn't trustworthy here because fuel load and
  *  driver effort confound it — a player's best Hard lap can easily beat
  *  their best Medium lap simply because the Hard stint ran on lower fuel.

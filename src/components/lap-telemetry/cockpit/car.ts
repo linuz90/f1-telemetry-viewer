@@ -13,10 +13,8 @@ import {
 } from "./bodywork";
 import { bodyMaterial, painted, type Finish } from "./finish";
 import { rimRings, tyreGeometry, tyreMaterial } from "./tyre";
-import { TYRES, type CoachFrame } from "../../../analysis/lapCoach";
-
-export const FRONT_TYRE_M = 0.332;
-export const REAR_TYRE_M = 0.39;
+import type { CarSpec, CoachFrame } from "../../../analysis/lapCoach";
+import type { CarDesign } from "./design";
 
 /** The right-hand front suspension, from the chassis out to the wheel. */
 export const FRONT_ARMS: Strut[] = [
@@ -47,14 +45,80 @@ export function stand(root: T.Group, steered: T.Group[], p: CoachFrame["car"]) {
  * with drives the whole one in `ghostBody.ts`. `band` colours the tyres'
  * sidewalls, as each compound's are.
  */
-export function makeCar(accent: string, band = "#929298") {
+export function makeCar(
+  spec: CarSpec,
+  design: CarDesign,
+  accent: string,
+  band = "#929298",
+) {
   const root = new T.Group();
+  const palette = driverParts(root, spec.frontWidth, band);
+  const { part, box, carbon, graphite, ice, rubber } = palette;
+  const wheels: T.Group[] = [];
+  function wheel(x: number, z: number, w: number, front: boolean) {
+    const hub = new T.Group();
+    hub.scale.set(1, 0.97, 0.97);
+    root.add(hub);
+    hub.position.set(x, 0.35, z);
+    hub.userData.moves = front;
+    if (front) wheels.push(hub);
+    part(tyreGeometry(w), rubber, 0, 0, 0, hub).rotation.z = Math.PI / 2;
+    for (const g of design.spokes(x, w)) part(g, ice, 0, 0, 0, hub);
+    for (const s of [-1, 1]) {
+      for (const [name, points] of rimRings(w))
+        part(
+          new T.LatheGeometry(points, 72),
+          name === "barrel" ? carbon : graphite,
+          0,
+          0,
+          0,
+          hub,
+        ).rotation.set(0, 0, (-s * Math.PI) / 2);
+    }
+  }
+  part(halo(accent), ice);
+  const skin = monocoque(accent, design.cockpitOnly);
+  part(skin, ice);
+  part(skin, ice).scale.x = -1;
+  part(pillar(), carbon);
+  design.driver({ ...palette, accent });
+  for (const [x, ahead] of spec.tyres)
+    wheel(x, -ahead, ahead > 0 ? spec.frontWidth : spec.rearWidth, ahead > 0);
+  // Keep reflected sunlight off the footwell behind the driver's arms.
+  const lining = box(0, 0.456, -0.579, 0.515, 0.316, 1.02, "#101014", 0.072);
+  painted(lining.geometry, [0.95, 0], "#101014");
+  box(0, 0.65, -1.027, 0.39, 0.14, 0.045, carbon, 0.02);
+  // The top of the helmet enters the frame with a taller field of view.
+  const helmet = part(
+    new T.SphereGeometry(0.157, 56, 36),
+    graphite,
+    0,
+    0.796,
+    -0.256,
+  );
+  stripes(
+    helmet,
+    carbon,
+    [
+      [0.42, 0.018, accent],
+      [0.465, 0.09, ice],
+    ],
+    (x, _, z) => (Math.abs(x) + z * 0.13) / 0.157,
+  );
+  helmet.scale.set(0.98, 1, 1.15);
+  return {
+    root,
+    update: (p: CoachFrame["car"]) => stand(root, wheels, p),
+  };
+}
+
+function driverParts(root: T.Group, width: number, band: string) {
   const carbon = "#141417",
     graphite = "#35353b",
     ice = "#e4e4e7",
     rubber = "#191b20";
   const body = bodyMaterial(),
-    tread = tyreMaterial(FRONT_TYRE_M, band);
+    tread = tyreMaterial(width, band);
   const finishes: Record<string, Finish> = {
     [carbon]: [0.42, 1],
     [graphite]: [0.36, 0.8],
@@ -103,33 +167,22 @@ export function makeCar(accent: string, band = "#929298") {
       ink,
     );
   }
-  const wheels: T.Group[] = [];
-  function wheel(x: number, z: number, w: number, front: boolean) {
-    const hub = new T.Group();
-    hub.scale.set(1, 0.97, 0.97);
-    root.add(hub);
-    hub.position.set(x, 0.35, z);
-    hub.userData.moves = front;
-    if (front) wheels.push(hub);
-    part(tyreGeometry(w), rubber, 0, 0, 0, hub).rotation.z = Math.PI / 2;
-    for (const s of [-1, 1]) {
-      for (const [name, points] of rimRings(w))
-        part(
-          new T.LatheGeometry(points, 72),
-          name === "barrel" ? carbon : graphite,
-          0,
-          0,
-          0,
-          hub,
-        ).rotation.set(0, 0, (-s * Math.PI) / 2);
-    }
-  }
-  part(halo(accent), ice);
-  const skin = monocoque(accent);
-  part(skin, ice);
-  part(skin, ice).scale.x = -1;
+
+  return { root, body, carbon, graphite, ice, rubber, part, box, tube };
+}
+export type DriverParts = ReturnType<typeof driverParts> & { accent: string };
+
+export function f1Driver({
+  accent,
+  part,
+  box,
+  tube,
+  carbon,
+  graphite,
+  ice,
+}: DriverParts) {
+  type Point = [number, number, number];
   part(haloFairing(accent), ice);
-  part(pillar(), carbon);
   const wing = winglet(accent);
   part(wing, carbon);
   part(wing, carbon).scale.x = -1;
@@ -173,8 +226,6 @@ export function makeCar(accent: string, band = "#929298") {
       i === 2 ? graphite : carbon,
       0.014,
     ).rotation.x = -0.14;
-  for (const [x, ahead] of TYRES)
-    wheel(x, -ahead, ahead > 0 ? FRONT_TYRE_M : REAR_TYRE_M, ahead > 0);
   const mirrored = ([x, y, z]: Point, s: number): Point => [x * s, y, z];
   for (const s of [-1, 1]) {
     box(0.935 * s, 0.195, -3.04, 0.032, 0.245, 0.57, ice, 0.015);
@@ -196,28 +247,6 @@ export function makeCar(accent: string, band = "#929298") {
       carbon,
     );
   }
-  // Keep reflected sunlight off the footwell behind the driver's arms.
-  const lining = box(0, 0.456, -0.579, 0.515, 0.316, 1.02, "#101014", 0.072);
-  painted(lining.geometry, [0.95, 0], "#101014");
-  box(0, 0.65, -1.027, 0.39, 0.14, 0.045, carbon, 0.02);
-  // The top of the helmet enters the frame with a taller field of view.
-  const helmet = part(
-    new T.SphereGeometry(0.157, 56, 36),
-    graphite,
-    0,
-    0.796,
-    -0.256,
-  );
-  stripes(
-    helmet,
-    carbon,
-    [
-      [0.42, 0.018, accent],
-      [0.465, 0.09, ice],
-    ],
-    (x, _, z) => (Math.abs(x) + z * 0.13) / 0.157,
-  );
-  helmet.scale.set(0.98, 1, 1.15);
   // Behind the driver only the shadow shows: engine cover, floor and wing.
   box(0, 0.12, 0.15, 1.55, 0.105, 2.9, carbon, 0.044);
   box(0, 0.525, 0.59, 0.48, 0.84, 1.4, ice, 0.19);
@@ -229,8 +258,4 @@ export function makeCar(accent: string, band = "#929298") {
     box(s * 0.57, 0.803, 1.724, 0.037, 0.36, 0.44, ice, 0.018);
   for (const y of [0.72, 0.91])
     box(0, y, 1.732, 1.14, 0.097, 0.38, graphite, 0.036).rotation.x = -0.23;
-  return {
-    root,
-    update: (p: CoachFrame["car"]) => stand(root, wheels, p),
-  };
 }

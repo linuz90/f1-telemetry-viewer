@@ -33,6 +33,7 @@ import { SegmentedControl } from "../ui/SegmentedControl";
 import { Skeleton } from "../ui/Skeleton";
 import { wellClass } from "../ui/surfaces";
 import { EnergyLedger } from "./EnergyLedger";
+import { hasErs } from "../../utils/sessionTypes";
 import { isF126 } from "./ers";
 import { createHoverStore } from "./hoverStore";
 import { LapPanels, PanelToggle } from "./LapPanels";
@@ -580,8 +581,14 @@ export function LapComparisonView({
   // The time layer is A against B; alone, a lap whose saved layer is Time
   // shows its line instead, and the picker says so.
   const timeLayer = !!comparison && !hideGap;
-  const shownLayer: MapLayer =
-    !timeLayer && mapLayer === "time" ? "laps" : mapLayer;
+  const mapLayers = MAP_LAYERS.filter(
+    ({ value }) =>
+      (value !== "time" || timeLayer) &&
+      (value !== "deploy" || hasErs(slots[0].candidate.recording.formula)),
+  );
+  const shownLayer: MapLayer = mapLayers.some(({ value }) => value === mapLayer)
+    ? mapLayer
+    : mapLayers[0].value;
   const mapAspect = trackMap ? panelMapAspect(trackMap) : 1.5;
 
   const tips = comparison && comparisonSlot && (
@@ -819,10 +826,7 @@ export function LapComparisonView({
             size="sm"
             value={shownLayer}
             onChange={setMapLayer}
-            // The time layer is A against B, so one lap has nothing to show.
-            options={MAP_LAYERS.filter(
-              (entry) => timeLayer || entry.value !== "time",
-            )}
+            options={mapLayers}
           />
         </div>
         <RoadMap

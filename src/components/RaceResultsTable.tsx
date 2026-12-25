@@ -25,6 +25,8 @@ import type {
   RaceControlEvent,
   TelemetrySession,
 } from "../types/telemetry";
+import { compoundInitial } from "../constants/compounds";
+import { hasErs } from "../utils/sessionTypes";
 import { getCompoundColor, getTeamColor, getTeamName } from "../utils/colors";
 import { msToLapTime } from "../utils/format";
 import {
@@ -69,6 +71,10 @@ const VIEW_OPTIONS = [
   { value: "pace" as const, label: "Pace" },
   { value: "speed" as const, label: "Speed & ERS", mobileLabel: "Speed" },
 ];
+/** For cars without ERS (F2). */
+const VIEW_OPTIONS_NO_ERS = VIEW_OPTIONS.map((option) =>
+  option.value === "speed" ? { ...option, label: "Speed" } : option,
+);
 
 /** Wear a lap sorts here rather than in `sortRaceStintHistoryRows()`: it
  *  reads each driver's stints, which only this table builds. */
@@ -222,7 +228,7 @@ export function RaceResultsTable({
     ...raceCompounds.map((value) => ({
       value,
       label: value,
-      mobileLabel: value.slice(0, 1),
+      mobileLabel: compoundInitial(value),
       swatch: getCompoundColor(value),
     })),
   ];
@@ -353,6 +359,7 @@ export function RaceResultsTable({
   const thClass = (align: "left" | "right" = "left") =>
     tableHeadCellClass({ align, sortable: true });
   const highlights = buildRaceResultHighlights(driverStats);
+  const carHasErs = hasErs(session["session-info"].formula);
   const sortable = !!stintHistory?.length;
   // On a phone the strategy view keeps Pos, Driver and the strips on screen;
   // grid and gap are one switch away in Pace.
@@ -411,7 +418,7 @@ export function RaceResultsTable({
             )}
             <SegmentedControl
               ariaLabel="Columns"
-              options={VIEW_OPTIONS}
+              options={carHasErs ? VIEW_OPTIONS : VIEW_OPTIONS_NO_ERS}
               value={view}
               onChange={changeView}
               size="sm"
@@ -507,6 +514,7 @@ export function RaceResultsTable({
                       "Best speed recorded at the circuit's fixed speed-trap point.",
                     )}
                   {sortable &&
+                    carHasErs &&
                     sortHeader(
                       "ers",
                       "ERS Dep",
@@ -733,7 +741,7 @@ export function RaceResultsTable({
                             : "–"}
                         </td>
                       )}
-                      {sortable && (
+                      {sortable && carHasErs && (
                         <td
                           className={cn(
                             tableCellClass({ align: "right", mono: true }),

@@ -66,7 +66,7 @@ How to read Pits n' Giggles (PnG) session JSON: identity, units, and the exporte
 
 - Compact `session-history.tyre-stints-history-data[].end-lap` is one lap before the detailed outgoing stint boundary; use `getDriverStints()` rather than raw compact data so pit-in/out filtering stays aligned.
 - PnG may emit a fresh incoming-tyre `0%` snapshot on the previous pit-boundary lap. The shared tyre helpers normalize duplicate lap wear so the incoming fresh set never overwrites the outgoing worn one.
-- Wet compounds export as `Inters` and `Wet`, not `Intermediate`.
+- Wet compounds export as `Inters` and `Wet`, not `Intermediate`. F2 rounds bring two dry compounds, which can include a `Super Soft`, softer than `Soft`.
 
 ## Rivals
 

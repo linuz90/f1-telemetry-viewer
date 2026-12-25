@@ -4,7 +4,8 @@ import { weld } from "./finish";
 import { ghostBody } from "./ghostBody";
 import { bakeOpenness } from "./shade";
 import { OVERLAY } from "./world";
-import type { CoachFrame } from "../../../analysis/lapCoach";
+import type { CarDesign } from "./design";
+import type { CarSpec, CoachFrame } from "../../../analysis/lapCoach";
 
 /** After the racing lines, which show through it and lie in its shadow, and
  * before the rain. */
@@ -23,6 +24,8 @@ export function makeGhost(
   renderer: T.WebGLRenderer,
   accent: string,
   env: T.Texture,
+  spec: CarSpec,
+  design: CarDesign,
 ) {
   const paint = new T.MeshStandardMaterial({
     vertexColors: true,
@@ -121,7 +124,7 @@ export function makeGhost(
  gl_FragColor.a=${NEAR}*1.24-.24*grain;`,
       );
   };
-  const { root, steered } = ghostBody(accent, paint);
+  const { root, steered } = ghostBody(accent, paint, spec, design);
   weld(root);
   bakeOpenness(renderer, root, new T.Vector3(0, 0.5, -0.82), 2.75);
   const parts: T.Mesh[] = [];
@@ -162,7 +165,7 @@ export function makeGhost(
         "#include <color_fragment>",
         `#include <color_fragment>
  float body=max(.8*hides(vec2(0.,.05),vec2(.45,1.3),.5),.5*hides(vec2(0.,-2.9),vec2(.7,.2),.5));
- float tyres=max(hides(vec2(.76,1.1),vec2(.14,.06),.32),hides(vec2(.795,-2.45),vec2(.12,.06),.32));
+ float tyres=max(hides(vec2(${spec.rearTrack / 2},1.1),vec2(.14,.06),.32),hides(vec2(${spec.frontTrack / 2},-${spec.front}),vec2(.12,.06),.32));
  diffuseColor.a*=1.-(1.-body)*(1.-.75*tyres);`,
       );
   };

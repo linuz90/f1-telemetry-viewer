@@ -116,7 +116,8 @@ import {
 } from "../components/ui/Menu";
 import type { SessionSummary } from "../types/telemetry";
 import type { CompoundLifeStats } from "../utils/stats/trackAggregates";
-import { getCompoundColor } from "../utils/colors";
+import { compoundInitial } from "../constants/compounds";
+import { getCompoundColor, getCompoundTextColor } from "../utils/colors";
 import { cn } from "../utils/cn";
 import { getSessionFormulaScopeKey } from "../utils/formulaScope";
 import { formatDate, msToLapTime } from "../utils/format";
@@ -1301,12 +1302,11 @@ function StintBar({
           style={{
             flex: plan.stintLaps[i] / total,
             backgroundColor: getCompoundColor(compound),
-            color:
-              compound === "Soft" || compound === "Wet" ? "#fff" : "#18181b",
+            color: getCompoundTextColor(compound),
           }}
         >
           {thin
-            ? `${compound.charAt(0)} · ${plan.stintLaps[i]}`
+            ? `${compoundInitial(compound)} · ${plan.stintLaps[i]}`
             : `${compound} · ${plan.stintLaps[i]}`}
         </div>
       ))}
@@ -1441,7 +1441,7 @@ function RacePlanSummary({
             </div>
             <div className="font-semibold text-tone-50">
               {life
-                .map((c) => `${c.compound.charAt(0)} ${c.estMaxLife}`)
+                .map((c) => `${compoundInitial(c.compound)} ${c.estMaxLife}`)
                 .join(" · ")}
             </div>
             <div className="text-xs text-tone-500">

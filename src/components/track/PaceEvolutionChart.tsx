@@ -16,6 +16,7 @@ import type {
   RaceContext,
 } from "../../utils/stats/trackPaceEvolution";
 import { CHART_THEME } from "../../constants/colors";
+import { compoundDisplayRank } from "../../constants/compounds";
 import { getCompoundColor } from "../../utils/colors";
 import { msToLapTime } from "../../utils/format";
 import { PEAK_PACE_WINDOW } from "../../utils/stats/peakPace";
@@ -83,20 +84,13 @@ export function PaceEvolutionChart({ data }: { data: PaceEvolutionPoint[] }) {
   const showFilter = distinctKinds.size > 1;
 
   // Collect every compound that appears in the (filtered) data, in display order.
-  // Pits n' Giggles exports `Inters`; `Intermediate` covers older data.
-  const compoundOrder = [
-    "Soft",
-    "Medium",
-    "Hard",
-    "Inters",
-    "Intermediate",
-    "Wet",
-  ];
   const present = new Set<string>();
   for (const d of filtered) {
     for (const c of Object.keys(d.paces)) present.add(c);
   }
-  const compounds = compoundOrder.filter((c) => present.has(c));
+  const compounds = [...present].sort(
+    (a, b) => compoundDisplayRank(a) - compoundDisplayRank(b),
+  );
 
   // Flatten paces.<compound> → top-level keys for Recharts dataKey.
   const flatData = filtered.map((d) => {

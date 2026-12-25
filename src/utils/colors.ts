@@ -5,6 +5,13 @@ export function getCompoundColor(compound: string): string {
   return COMPOUND_COLORS[compound] ?? "var(--color-tone-400)";
 }
 
+const WHITE_TEXT_COMPOUNDS = new Set(["Super Soft", "Soft", "Wet"]);
+
+/** Text that reads on a solid block of the compound's color. */
+export function getCompoundTextColor(compound: string): string {
+  return WHITE_TEXT_COMPOUNDS.has(compound) ? "#fff" : "#18181b";
+}
+
 const TEAM_COLOR_BY_KEY = new Map(
   Object.entries(TEAM_COLORS).map(([team, color]) => [
     team.toLowerCase(),

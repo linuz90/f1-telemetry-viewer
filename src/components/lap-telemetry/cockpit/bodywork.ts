@@ -336,11 +336,13 @@ function chassisAt(at: number) {
 }
 
 /** One continuous skin from the nose tip to the driver's shoulder. */
-export function monocoque(accent: string) {
+export function monocoque(accent: string, cockpitOnly: boolean) {
+  // The Dallara has a separate nose up to the lip of the cockpit.
+  const start = cockpitOnly ? STATIONS.findIndex(([z]) => z === -1.04) : 0;
   // Finer than the stations, so light and shadow have vertices to fall on.
   const steps = 5;
   return panel(
-    (STATIONS.length - 1) * steps,
+    (STATIONS.length - 1 - start) * steps,
     [
       [0, -0.38, carbon],
       [0, -0.026, carbon],
@@ -362,7 +364,7 @@ export function monocoque(accent: string) {
       [1, -0.09, graphite],
       [1, -0.36, carbon],
     ],
-    (i) => chassisAt(i / steps),
+    (i) => chassisAt(start + i / steps),
   );
 }
 

@@ -6,6 +6,7 @@ import {
   type LapSeriesSet,
   type LapComparison,
 } from "./lapTelemetryAnalysis";
+import { getFormulaKey, hasErs } from "../utils/sessionTypes";
 import { curveThrough, eased } from "./carMotion";
 import { unwrapAngles, type LapLine } from "./trackMap";
 
@@ -116,13 +117,44 @@ export function gearShifts(grid: Float64Array, gears: Float32Array) {
   return shifts;
 }
 
-/** Where each tyre meets the road, in metres right and ahead of the eye. */
-export const TYRES = [
-  [-0.795, 2.45],
-  [0.795, 2.45],
-  [-0.76, -1.1],
-  [0.76, -1.1],
-] as const;
+/** Tyre centres in metres right and ahead of the eye, shared by road contact,
+ * suspension and both cars. The Dallara keeps the rear axle, shortening the
+ * wheelbase from 3.55 m to 3.135 m. The shift lights are all lit just before
+ * the usual upshift: at 12,000 to 12,900 rpm in F1, and 8,100 to 8,500 in F2,
+ * whose engine stops at 8,750. */
+function carSpec(formula: string | undefined) {
+  const spec =
+    getFormulaKey(formula) === "f2"
+      ? {
+          model: "dallara" as const,
+          length: 5.285,
+          front: 2.035,
+          frontTrack: 1.59,
+          rearTrack: 1.54,
+          frontWidth: 0.305,
+          rearWidth: 0.36,
+          shiftLights: { first: 6000, all: 8000 },
+        }
+      : {
+          model: "f1" as const,
+          length: 5.4,
+          front: 2.45,
+          frontTrack: 1.59,
+          rearTrack: 1.52,
+          frontWidth: 0.332,
+          rearWidth: 0.39,
+          shiftLights: { first: 9000, all: 12000 },
+        };
+  const tyres = [
+    [-spec.frontTrack / 2, spec.front],
+    [spec.frontTrack / 2, spec.front],
+    [-spec.rearTrack / 2, -1.1],
+    [spec.rearTrack / 2, -1.1],
+  ] as const;
+  return { ...spec, width: 1.9, tyres };
+}
+export type CarSpec = ReturnType<typeof carSpec>;
+
 /**
  * What a lap may take back into the battery, and spend from it, MJ: the full
  * length of the two bars on the wheel's screen. The 2026 limit is the
@@ -130,8 +162,6 @@ export const TYRES = [
  * lap could spend one battery.
  */
 export const lapEnergyMj = (is2026: boolean) => (is2026 ? 8.5 : 4);
-const CAR_LENGTH_M = 5.4;
-const CAR_WIDTH_M = 1.9;
 /** The ghost starts to fade this share of a car away from yours. */
 const FADE_OVERLAP = 0.4;
 /** Eases a car's rattle over kerbs, and keeps every steering move. */
@@ -151,6 +181,7 @@ export function buildLapCoach(
 ) {
   const { grid, laps, trackLengthM, gaps } = series;
   const [a, b] = laps;
+  const spec = carSpec(a.formula);
   const scale = edges.length / trackLengthM;
   /** The drawn road under a map point, searched from a nearby gate. */
   function roadUnder(x: number, z: number, station: number) {
@@ -217,7 +248,7 @@ export function buildLapCoach(
         sin = Math.sin(facing[i]);
       const roll = Math.atan(bank[i]);
       return Math.max(
-        ...TYRES.map(([right, ahead]) => {
+        ...spec.tyres.map(([right, ahead]) => {
           const across = right * Math.cos(roll),
             along = ahead * Math.cos(pitch[i]);
           const under = roadUnder(
@@ -258,9 +289,12 @@ export function buildLapCoach(
       steer: motion.steer(t),
     };
   }
+  // F2 records both ERS channels too, as zeros.
+  const ers = hasErs(a.formula);
   // A car without ERS records a flat zero store.
   const hasBattery =
     a.ersRecorded.store && a.channels.ersMj.some((mj) => mj > 0);
+  const { shiftLights } = spec;
   // What the battery has taken back and given up since the line.
   const recovered = new Float32Array(grid.length),
     spent = new Float32Array(grid.length);
@@ -290,7 +324,7 @@ export function buildLapCoach(
     const ahead = dx * cos + dz * sin,
       aside = dz * cos - dx * sin;
     const apart = clamp(
-      Math.max(Math.abs(ahead) / CAR_LENGTH_M, Math.abs(aside) / CAR_WIDTH_M) /
+      Math.max(Math.abs(ahead) / spec.length, Math.abs(aside) / spec.width) /
         FADE_OVERLAP,
       0,
       1,
@@ -300,7 +334,7 @@ export function buildLapCoach(
     const behind =
       !!b &&
       time + lead < valueAt(grid, b.clock, d) - 0.005 &&
-      (ahead < -CAR_LENGTH_M / 2 || Math.hypot(dx, dz) > CAR_LENGTH_M);
+      (ahead < -spec.length / 2 || Math.hypot(dx, dz) > spec.length);
     const i = Math.min(lowerBound(grid, d), grid.length - 1);
     const rpm = valueAt(grid, a.channels.rpm, d);
     const pedals = (lap: typeof a) => ({
@@ -324,11 +358,24 @@ export function buildLapCoach(
       time,
       rpm,
       /** Of 15 shift lights, how many are lit; null when revs weren't recorded. */
-      lights: rpm > 0 ? clamp(Math.round((rpm - 9000) / 200), 0, 15) : null,
+      lights:
+        rpm > 0
+          ? clamp(
+              Math.round(
+                ((rpm - shiftLights.first) /
+                  (shiftLights.all - shiftLights.first)) *
+                  15,
+              ),
+              0,
+              15,
+            )
+          : null,
       gear: a.channels.gear[i],
-      battery: a.ersRecorded.store
-        ? clamp(valueAt(grid, a.channels.ersMj, d) / batteryMj, 0, 1)
-        : null,
+      /** Null for a car without one. */
+      battery:
+        ers && a.ersRecorded.store
+          ? clamp(valueAt(grid, a.channels.ersMj, d) / batteryMj, 0, 1)
+          : null,
       /** Shares of a lap's energy: taken back so far, and left to spend. */
       energy: hasBattery
         ? {
@@ -336,9 +383,9 @@ export function buildLapCoach(
             left: clamp(1 - valueAt(grid, spent, d) / energyMj, 0, 1),
           }
         : null,
-      /** The recorded deploy mode, null without one. What draws it wants
+      /** The recorded deploy mode, null without one or without ERS. What draws it wants
        * `shownErsMode()`, which knows Overtake Mode. */
-      ersMode: a.ersRecorded.mode ? a.channels.ersMode[i] : null,
+      ersMode: ers && a.ersRecorded.mode ? a.channels.ersMode[i] : null,
       pedals: pedals(a),
       reference: b ? pedals(b) : null,
       delta: gaps[0] ? valueAt(grid, gaps[0].gapS, d) : null,
@@ -372,6 +419,8 @@ export function buildLapCoach(
     };
   }
   return {
+    spec,
+    recorded: a.recorded,
     sample,
     wear,
     trackLengthM,

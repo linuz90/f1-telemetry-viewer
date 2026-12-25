@@ -7,6 +7,7 @@ import { F1_26_COMPARISON_KEY } from "../constants/formulas";
 import { titleCaseName } from "../utils/format";
 import {
   getFormulaComparisonKey,
+  hasErs,
   isQualifyingSessionType,
   isTimeTrialSessionType,
   isRaceSessionType,
@@ -328,6 +329,7 @@ export interface PreparedLap {
   /** Availability before gap filling, including coverage at the timing lines. */
   recorded?: {
     inputs: boolean;
+    speed: boolean;
     /** Stretches without pedals or speed, long enough to move a mark. */
     inputGaps: Stretch[];
     steeringGaps: Stretch[];
@@ -815,7 +817,8 @@ export function prepareLap(
 
   const speed = channel("speed");
   // The clock fills its gaps from speed; without one, from the lap's average.
-  const pace = recorded("speed")
+  const hasSpeed = recorded("speed");
+  const pace = hasSpeed
     ? speed
     : new Float64Array(n).fill((trackLengthM / context.lapTimeMs) * 3600);
   const ends = steadyEnds(d, pace);
@@ -900,6 +903,7 @@ export function prepareLap(
   return {
     context,
     recorded: {
+      speed: hasSpeed,
       inputs:
         inputs.every(recorded) &&
         inputGaps.every(([from, to]) => to - from <= COMPLETE_LAP_TOLERANCE_M),
@@ -962,6 +966,8 @@ export interface LapSeries {
   time: Float32Array;
   /** The steadied `PreparedLap.clock`: what moves a car in a replay. */
   clock: Float32Array;
+  formula?: string;
+  recorded?: Pick<NonNullable<PreparedLap["recorded"]>, "speed" | "gear">;
   /** See `PreparedLap.ersRecorded`. */
   ersRecorded: { store: boolean; mode: boolean };
   /** World position at each grid point; see `PreparedLap.position`. */
@@ -1063,6 +1069,11 @@ export function buildLapSeries(laps: readonly PreparedLap[]): LapSeriesSet {
     for (let i = 0; i < ersMj.length; i += 1) ersMj[i] /= MJ;
     return {
       key: lap.context.key,
+      formula: lap.context.formula,
+      recorded: lap.recorded && {
+        speed: lap.recorded.speed,
+        gear: lap.recorded.gear,
+      },
       time: resample(lap, lap.t, grid),
       clock: resample(lap, lap.clock, grid),
       channels: {
@@ -2457,7 +2468,10 @@ function verdict(
     category: run ? "Straight" : braking ? "Braking" : "Mid-corner",
     summary: facts || timing,
     detail:
-      run && !energy && (!a.ersRecorded.store || !b.ersRecorded.store)
+      run &&
+      !energy &&
+      hasErs(a.context.formula) &&
+      (!a.ersRecorded.store || !b.ersRecorded.store)
         ? "Battery data is incomplete."
         : undefined,
   };

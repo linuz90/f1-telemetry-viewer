@@ -1,237 +1,31 @@
 import * as T from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
-import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import {
-  halo,
-  haloFairing,
-  pillar,
-  strut,
-  winglet,
-  type Strut,
-} from "./bodywork";
-import { FRONT_ARMS, FRONT_TYRE_M, REAR_TYRE_M } from "./car";
-import { painted, type Finish } from "./finish";
+import { halo, haloFairing, pillar, winglet, type Strut } from "./bodywork";
+import { FRONT_ARMS } from "./car";
+import { painted } from "./finish";
 import { rimRings, tyreGeometry } from "./tyre";
-import { TYRES } from "../../../analysis/lapCoach";
-
-type Point = [x: number, y: number, z: number];
-type Paint = [ink: string, finish: Finish];
-
-/**
- * What the car is made of. Weave marks the parts `ghost.ts` keeps from
- * glowing, and a roughness over 1 a lamp, which shines instead of being lit.
- */
-const carbon: Paint = ["#1d1d21", [0.44, 1]],
-  hollow: Paint = ["#050506", [0.95, 1]],
-  metal: Paint = ["#85858c", [0.3, 0]],
-  rubber: Paint = ["#1f1f22", [0.66, 0]],
-  lamp: Paint = ["#ff0e08", [2, 0]];
-
-/**
- * A smooth skin through a net of points. Rows run from nose to tail and each
- * row from the top outwards and down, which is what turns the outside out. A
- * point given twice makes a crease.
- */
-function skin(
-  rows: Point[][],
-  [along, across]: [number, number],
-  paint: Paint | ((u: number, v: number) => Paint),
-) {
-  const thread = (points: T.Vector3[], n: number) => {
-    const curve = new T.CatmullRomCurve3(points);
-    return Array.from({ length: n + 1 }, (_, i) => curve.getPoint(i / n));
-  };
-  const columns = rows[0].map((_, j) =>
-    thread(
-      rows.map((row) => new T.Vector3(...row[j])),
-      along,
-    ),
-  );
-  const position: number[] = [],
-    color: number[] = [],
-    index: number[] = [],
-    finishes: Finish[] = [];
-  const c = new T.Color();
-  for (let i = 0; i <= along; i++) {
-    const row = columns.map((column) => column[i]);
-    thread(row, across).forEach((p, j) => {
-      const [ink, finish] =
-        typeof paint === "function" ? paint(i / along, j / across) : paint;
-      p.toArray(position, position.length);
-      c.set(ink).toArray(color, color.length);
-      finishes.push(finish);
-      if (!i || !j) return;
-      const k = i * (across + 1) + j,
-        before = k - across - 1;
-      index.push(before - 1, k - 1, before, before, k - 1, k);
-    });
-  }
-  const g = new T.BufferGeometry();
-  g.setAttribute("position", new T.Float32BufferAttribute(position, 3));
-  g.setAttribute("color", new T.Float32BufferAttribute(color, 3));
-  g.setIndex(index);
-  g.computeVertexNormals();
-  return painted(g, finishes);
-}
-
-/** Closes the two ends of a skin, or of one of the driver's own parts. */
-function closed(g: T.BufferGeometry) {
-  // The first triangle reaches from the first row to the second.
-  const across = g.index!.getX(1);
-  const { position } = g.attributes;
-  const from: number[] = [],
-    index: number[] = [];
-  for (const row of [0, position.count - across]) {
-    const ring = Array.from({ length: across }, (_, j) =>
-      new T.Vector3().fromBufferAttribute(position, row + j),
-    );
-    // An outline that ends where it began says that point twice.
-    if (ring[0].distanceTo(ring[across - 1]) < 1e-6) ring.pop();
-    // Seen flat, from the side it runs round anticlockwise.
-    const n = new T.Vector3();
-    ring.forEach((p, k) => n.add(p.clone().cross(ring[(k + 1) % ring.length])));
-    n.normalize();
-    const x = ring[1].clone().sub(ring[0]).normalize(),
-      y = n.clone().cross(x);
-    const flat = ring.map((p) => new T.Vector2(p.dot(x), p.dot(y)));
-    const start = from.length;
-    from.push(...ring.map((_, k) => row + k));
-    for (const face of T.ShapeUtils.triangulateShape(flat, [])) {
-      const anticlockwise = T.ShapeUtils.area(face.map((k) => flat[k])) > 0;
-      // The first end faces that side and the last one away from it.
-      if (anticlockwise !== !row) face.reverse();
-      index.push(...face.map((k) => start + k));
-    }
-  }
-  const cap = new T.BufferGeometry();
-  for (const name of ["position", "color", "finish"]) {
-    const source = g.attributes[name];
-    const values = from.flatMap((i) =>
-      Array.from({ length: source.itemSize }, (_, k) =>
-        source.getComponent(i, k),
-      ),
-    );
-    cap.setAttribute(
-      name,
-      new T.Float32BufferAttribute(values, source.itemSize),
-    );
-  }
-  cap.setIndex(index);
-  cap.computeVertexNormals();
-  return mergeGeometries([g, cap]);
-}
-
-/** Turns a part inside out: some of the driver's own face inwards, which only
- * shows from outside. */
-function flipped(g: T.BufferGeometry) {
-  const { array } = g.index!;
-  for (let i = 0; i < array.length; i += 3)
-    [array[i], array[i + 1]] = [array[i + 1], array[i]];
-  g.computeVertexNormals();
-  return g;
-}
-
-/** An outline moved along the car and drawn in towards a point. */
-function drawnIn(
-  outline: Point[],
-  [x, y]: [x: number, y: number],
-  z: number,
-  scale: number,
-): Point[] {
-  return outline.map((p) => [
-    x + (p[0] - x) * scale,
-    y + (p[1] - y) * scale,
-    z,
-  ]);
-}
-
-/** A plate standing along the car, from its outline as z and y. */
-function plate(outline: [z: number, y: number][], x: number, thick: number) {
-  const shape = new T.Shape(outline.map(([z, y]) => new T.Vector2(-z, y)));
-  return new T.ExtrudeGeometry(shape, { depth: thick, bevelEnabled: false })
-    .rotateY(Math.PI / 2)
-    .translate(x - thick / 2, 0, 0);
-}
-
-/**
- * An upright blade that leans or narrows on its way down: at each step, where
- * it stands and how far it reaches from front to back.
- */
-function fin(
-  steps: [x: number, y: number, front: number, back: number][],
-  thick: number,
-  paint = carbon,
-) {
-  const sides = skin(
-    steps.map(([x, y, front, back]) => {
-      const at = (side: number, k: number): Point => [
-        x + (side * thick) / 2,
-        y,
-        T.MathUtils.lerp(back, front, k),
-      ];
-      return [
-        at(0, 0),
-        at(1, 0.06),
-        at(1, 0.5),
-        at(1, 0.9),
-        at(0, 1),
-        at(-1, 0.9),
-        at(-1, 0.5),
-        at(-1, 0.06),
-        at(0, 0),
-      ];
-    }),
-    [steps.length * 3, 16],
-    paint,
-  );
-  return closed(sides);
-}
-
-/** An edge of a wing: its height and depth. */
-type Edge = [y: number, z: number];
-
-/**
- * One element of a wing. `edges` gives its leading and trailing edge at a
- * place across the span, from -1 to 1, and it hangs `belly` below the straight
- * line between them, as a wing that pushes a car down does.
- */
-function aerofoil(
-  half: number,
-  edges: (s: number) => [lead: Edge, trail: Edge],
-  thick: number,
-  belly: number,
-  paint: (chord: number, s: number) => Paint,
-) {
-  const steps = 5,
-    spans = 12;
-  const rows = Array.from({ length: spans + 1 }, (_, i) => {
-    const s = (i / spans) * 2 - 1;
-    const [[y0, z0], [y1, z1]] = edges(s);
-    const long = Math.hypot(y1 - y0, z1 - z0);
-    const upY = (z1 - z0) / long,
-      upZ = (y0 - y1) / long;
-    const on = (k: number, side: number): Point => {
-      const c = k / steps;
-      const off =
-        side * thick * 1.3 * Math.sqrt(c) * (1 - c) - belly * 4 * c * (1 - c);
-      return [
-        s * half,
-        y0 + (y1 - y0) * c + upY * off,
-        z0 + (z1 - z0) * c + upZ * off,
-      ];
-    };
-    // From the trailing edge over the top and back underneath.
-    return [
-      ...Array.from({ length: steps + 1 }, (_, k) => on(steps - k, 1)),
-      ...Array.from({ length: steps }, (_, k) => on(k + 1, -1)),
-    ];
-  });
-  return closed(
-    skin(rows, [spans, steps * 4], (u, v) =>
-      paint(Math.abs(v * 2 - 1), u * 2 - 1),
-    ),
-  );
-}
+import type { CarSpec } from "../../../analysis/lapCoach";
+import type { CarDesign } from "./design";
+import {
+  panels,
+  box,
+  carbon,
+  metal,
+  hollow,
+  rubber,
+  lamp,
+  skin,
+  closed,
+  flipped,
+  drawnIn,
+  plate,
+  fin,
+  aerofoil,
+  type Edge,
+  type Paint,
+  type Point,
+  type Panels,
+} from "./panels";
 
 // Every net below is the right half of the car, and is mirrored.
 
@@ -484,37 +278,30 @@ const WING_HALF_M = 0.55;
 /** The rear wing's bowed underside: lower in the middle than at the tips. */
 const bowed = (s: number) => -0.04 * (1 - Math.abs(s) ** 2.2);
 
-/**
- * The car of the lap you are compared with, whole, where the driver's own in
- * `car.ts` ends at what its driver sees. A 2026 car, its rear end drawn from
- * photographs of the grid: that is the side you follow. Everything is measured
- * in metres from the eye, as in `car.ts`.
- */
-export function ghostBody(accent: string, material: T.Material) {
-  const root = new T.Group();
-  const paint: Paint = [accent, [0.24, 0]];
-  const add = (g: T.BufferGeometry, ink?: Paint, parent = root) => {
-    const mesh = new T.Mesh(ink ? painted(g, ink[1], ink[0]) : g, material);
-    parent.add(mesh);
-    return mesh;
-  };
-  /** Both sides of the car, from the right one. */
-  const both = (g: T.BufferGeometry, ink?: Paint) => {
-    add(g, ink);
-    add(g).scale.x = -1;
-  };
-  const box = (
-    [x, y, z]: Point,
-    [w, h, l]: Point,
-    r = 0,
-    turn = 0,
-  ): T.BufferGeometry =>
-    (r ? new RoundedBoxGeometry(w, h, l, 1, r) : new T.BoxGeometry(w, h, l))
-      .rotateX(turn)
-      .translate(x, y, z);
-  /** An arm of the suspension. */
-  const arm = (parts: Strut) => both(strut(parts, 1), carbon);
+export function cockpitSides({ both, paint }: Panels) {
+  both(
+    skin(COCKPIT, [28, 28], (_, v) =>
+      v < 0.24 ? hollow : v > 0.85 ? carbon : paint,
+    ),
+  );
+}
 
+export function rearSuspension({ arm }: Panels, hub: number) {
+  // Rear wishbones and driveshafts.
+  const arms: Strut[] = [
+    [[0.12, 0.47, 0.82], [hub, 0.52, 1.08], 0.02, 0.06],
+    [[0.11, 0.46, 1.34], [hub, 0.52, 1.13], 0.02, 0.06],
+    [[0.2, 0.24, 0.8], [hub, 0.22, 1.08], 0.02, 0.07],
+    [[0.12, 0.25, 1.38], [hub, 0.22, 1.14], 0.02, 0.07],
+    [[0.1, 0.36, 1.1], [hub, 0.35, 1.1], 0.036, 0.036],
+    [[0.1, 0.5, 1.1], [hub - 0.02, 0.26, 1.12], 0.016, 0.03],
+  ];
+  arms.forEach(arm);
+}
+
+/** The 2026 car, its rear end drawn from photographs of the grid. */
+export function f1Shell(parts: Panels) {
+  const { add, both, paint, arm } = parts;
   // Nose, cockpit and engine cover: the lap's colour over a carbon belly.
   both(
     skin(
@@ -524,11 +311,7 @@ export function ghostBody(accent: string, material: T.Material) {
       (u, v) => (u > 0.91 ? hollow : v > 0.62 ? carbon : paint),
     ),
   );
-  both(
-    skin(COCKPIT, [28, 28], (_, v) =>
-      v < 0.24 ? hollow : v > 0.85 ? carbon : paint,
-    ),
-  );
+  cockpitSides(parts);
   both(
     skin(
       [
@@ -740,16 +523,8 @@ export function ghostBody(accent: string, material: T.Material) {
   );
   add(box([0, 0.85, 1.49], [0.045, 0.045, 0.22], 0.02, -0.22), carbon);
 
-  // Rear suspension, driveshafts and the vanes on the brake ducts.
-  const arms: Strut[] = [
-    [[0.12, 0.47, 0.82], [0.57, 0.52, 1.08], 0.02, 0.06],
-    [[0.11, 0.46, 1.34], [0.57, 0.52, 1.13], 0.02, 0.06],
-    [[0.2, 0.24, 0.8], [0.57, 0.22, 1.08], 0.02, 0.07],
-    [[0.12, 0.25, 1.38], [0.57, 0.22, 1.14], 0.02, 0.07],
-    [[0.1, 0.36, 1.1], [0.57, 0.35, 1.1], 0.036, 0.036],
-    [[0.1, 0.5, 1.1], [0.55, 0.26, 1.12], 0.016, 0.03],
-  ];
-  arms.forEach(arm);
+  rearSuspension(parts, 0.57);
+  // Vanes on the rear brake ducts.
   for (let k = 0; k < 5; k++)
     both(
       box(
@@ -798,8 +573,6 @@ export function ghostBody(accent: string, material: T.Material) {
   );
   FRONT_ARMS.forEach(arm);
 
-  // Halo, mirrors and the driver. No pinstripes: from another car they are
-  // thinner than a pixel and break up into dots.
   add(closed(halo()));
   add(haloFairing());
   add(flipped(pillar()));
@@ -811,6 +584,19 @@ export function ghostBody(accent: string, material: T.Material) {
     paint,
   );
   arm([[0.354, 0.62, -0.8], [0.67, 0.665, -1.262], 0.014, 0.024]);
+}
+
+/** The whole car of the comparison lap, in metres from the eye. */
+export function ghostBody(
+  accent: string,
+  material: T.Material,
+  spec: CarSpec,
+  design: CarDesign,
+) {
+  const root = new T.Group();
+  const parts = panels(root, material, accent);
+  const { add } = parts;
+  design.shell(parts);
   add(box([0, 0.42, -0.45], [0.46, 0.1, 1.2], 0.04), hollow);
   add(box([0, 0.63, 0.06], [0.44, 0.24, 0.2], 0.07), carbon);
   add(box([0, 0.56, -0.28], [0.42, 0.18, 0.28], 0.08), carbon);
@@ -831,9 +617,9 @@ export function ghostBody(accent: string, material: T.Material) {
   add(box([0, 1.025, 0.28], [0.028, 0.07, 0.08], 0.012), carbon);
 
   const steered: T.Group[] = [];
-  for (const [x, ahead] of TYRES) {
+  for (const [x, ahead] of spec.tyres) {
     const front = ahead > 0,
-      w = front ? FRONT_TYRE_M : REAR_TYRE_M;
+      w = front ? spec.frontWidth : spec.rearWidth;
     const hub = new T.Group();
     hub.scale.set(1, 0.97, 0.97);
     hub.position.set(x, 0.35, -ahead);
@@ -841,6 +627,7 @@ export function ghostBody(accent: string, material: T.Material) {
     if (front) steered.push(hub);
     root.add(hub);
     add(tyreGeometry(w, 22, 48), rubber, hub).rotation.z = Math.PI / 2;
+    for (const g of design.spokes(x, w)) add(g, metal, hub);
     for (const s of [-1, 1])
       for (const [part, points] of rimRings(w))
         add(
