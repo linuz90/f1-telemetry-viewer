@@ -4,3 +4,4 @@ export const AUTHOR_TWITTER_URL = "https://x.com/linuz90";
 export const AUTHOR_TWITTER_HANDLE = "@linuz90";
 export const AUTHOR_SITE_URL = "https://fabrizio.so";
 export const AUTHOR_NAME = "Fabrizio Rinaldi";
+export const PNG_URL = "https://www.pitsngiggles.com/";

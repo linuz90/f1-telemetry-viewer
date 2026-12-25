@@ -432,8 +432,8 @@ export function TopBar({
         {/* The mark alone: the name is in the tab title and the tooltip, and
             the scope picker beside it says which game this is. */}
         <Link
-          to={home}
-          aria-label={`${APP_NAME}, sessions home`}
+          to={mode === "demo" ? "/" : home}
+          aria-label={mode === "demo" ? APP_NAME : `${APP_NAME}, sessions home`}
           title={APP_NAME}
           className="grid size-9 place-items-center rounded-lg text-tone-50 transition-colors hover:bg-tone-900"
         >

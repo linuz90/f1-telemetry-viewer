@@ -18,6 +18,7 @@ import {
   AUTHOR_GITHUB_URL,
   AUTHOR_NAME,
   AUTHOR_SITE_URL,
+  PNG_URL,
   REPO_URL,
 } from "../constants/links";
 import { AppBrand } from "./AppBrand";
@@ -123,7 +124,7 @@ export function ZipUploadScreen({
         <p className="mt-1.5 text-sm text-tone-400">
           Dive into your{" "}
           <a
-            href="https://www.pitsngiggles.com/"
+            href={PNG_URL}
             target="_blank"
             rel="noopener noreferrer"
             className="text-tone-200 underline decoration-tone-600 underline-offset-2 transition-colors hover:decoration-tone-300"

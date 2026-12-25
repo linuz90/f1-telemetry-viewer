@@ -21,6 +21,11 @@ export const heroCardClass = `${cardClass} relative sm:p-6`;
 export const cardHoverClass =
   "cursor-pointer transition-shadow hover:ring-tone-700";
 
+/** A card that shows the app off on the landing page: darker than `cardSurface`,
+ *  a step above the canvas, lit along its top edge. */
+export const showcaseCardClass =
+  "rounded-2xl bg-linear-to-b from-[color-mix(in_oklab,var(--color-canvas)_45%,var(--color-tone-900))] to-[color-mix(in_oklab,var(--color-canvas)_80%,var(--color-tone-900))] shadow-[inset_0_1px_0_var(--color-card-highlight)] ring-1 ring-tone-0/[0.07]";
+
 /** A tile raised inside a card: stat tiles, compact summaries, chips. */
 export const insetTileClass = "rounded-xl bg-tone-800/40 ring-1 ring-tone-800";
 
@@ -67,11 +72,6 @@ export const menuItemClass = `${rowClass} data-highlighted:bg-tone-800`;
 /** A plain link or button row in a list nothing manages (top-bar panels, lap
  *  pickers): it lights on pointer hover and keyboard focus. */
 export const listItemClass = `${rowClass} hover:bg-tone-800 focus-visible:bg-tone-800`;
-
-/** 1px inset highlight along the top edge, for gradient surfaces that carry no
- *  ring (the demo banner). */
-export const cardHighlight =
-  "shadow-[inset_0_1px_0_var(--color-card-highlight)]";
 
 /** A card tinted by a runtime colour (tyre compounds), as inline CSS because
  *  the colour is dynamic. Any CSS colour works, including the theme-aware

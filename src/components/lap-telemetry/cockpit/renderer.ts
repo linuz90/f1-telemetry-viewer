@@ -11,6 +11,7 @@ import { distanceLine } from "./marker";
 import { lightingFor } from "./lighting";
 import { freeGrain, sunlight } from "./world";
 import { affords, LEVELS, pickLevel, slowdown } from "./quality";
+import { VIEW_FOV, VIEW_HALF_WIDTH } from "./view";
 import { COMPOUND_COLORS } from "../../../constants/colors";
 import type { CoachFrame, CoachModel } from "../../../analysis/lapCoach";
 
@@ -34,7 +35,7 @@ export function createRenderer(
   const renderer = new T.WebGLRenderer({ canvas, alpha: false });
   const scene = new T.Scene();
   scene.fog = new T.FogExp2(light.fog, light.fogDensity);
-  const camera = new T.PerspectiveCamera(38.5, 16 / 9, 0.11, 9000);
+  const camera = new T.PerspectiveCamera(VIEW_FOV, 16 / 9, 0.11, 9000);
   const { sun, follow } = sunlight(renderer, light);
   scene.add(sun, sun.target, new T.HemisphereLight(...light.hemi));
   const style = getComputedStyle(canvas);
@@ -98,7 +99,8 @@ export function createRenderer(
   const view = {
     /** Sets a level by hand, for side-by-side pictures and timings. */
     use,
-    resize(w: number, h: number) {
+    /** `halfWidth` widens the view, for a still that fits any window. */
+    resize(w: number, h: number, halfWidth = VIEW_HALF_WIDTH) {
       width = w;
       height = h;
       const ratio = pixelRatio(level);
@@ -110,8 +112,8 @@ export function createRenderer(
       // Preserve the onboard field of view on wide screens. On narrow ones,
       // keep both mirror tips in frame (about 0.60 m out per metre ahead).
       camera.fov = Math.max(
-        38.5,
-        T.MathUtils.radToDeg(2 * Math.atan(0.62 / camera.aspect)),
+        VIEW_FOV,
+        T.MathUtils.radToDeg(2 * Math.atan(halfWidth / camera.aspect)),
       );
       camera.updateProjectionMatrix();
     },

@@ -95,6 +95,7 @@ export function LapHud({
   at,
   is2026,
   overtake,
+  movable = true,
   children,
 }: {
   frame: CoachFrame;
@@ -103,10 +104,13 @@ export function LapHud({
   is2026: boolean;
   /** Overtake Mode is unlocked here. */
   overtake: boolean;
+  /** False keeps it in its own place, wherever this driver last dragged it. */
+  movable?: boolean;
   /** The running target, which sits outside the HUD's edge. */
   children?: ReactNode;
 }) {
-  const { place, handlers } = useDraggable();
+  const drag = useDraggable();
+  const place = movable ? drag.place : null;
   const { delta } = f;
   const boost = boostLight(f.ersMode, overtake);
   return (
@@ -123,8 +127,10 @@ export function LapHud({
             } as CSSProperties)
           : undefined
       }
-      title="Drag to move · double-click to put it back"
-      {...handlers}
+      {...(movable && {
+        title: "Drag to move · double-click to put it back",
+        ...drag.handlers,
+      })}
     >
       {children}
       <PedalTrace series={series} at={at} className="coach-hud-trace" />
