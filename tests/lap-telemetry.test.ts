@@ -569,6 +569,20 @@ test("a battery difference after most of the loss does not take the corner's pla
   ).tips;
   assert.equal(straight.category, "Battery");
   assert.match(straight.summary, /used Overtake for 300 m less and lost/);
+  // Where a trial is possible it keeps its advice, and still says what happened.
+  const [trial] = compareLaps(lap("a", { ...slow, speedLoss: loss }), b).tips;
+  assert.equal(trial.strength, "experiment");
+  assert.match(trial.summary, /carried 8 km\/h less minimum speed/);
+  // More Boost in all explains nothing gained before it was first used.
+  const [late] = compareLaps(
+    lap("a", { deployMode: (d) => (d >= 1900 && d < 2300 ? 3 : 0) }),
+    lap("b", {
+      deployMode: (d) => (d >= 1400 && d < 1500 ? 3 : 0),
+      speedLoss: (d) => (d > 1450 && d < 1850 ? 9 : 0),
+    }),
+  ).tips;
+  assert.ok(late.timeS < -TIP_FLOOR_S);
+  assert.doesNotMatch(late.summary, /Overtake/);
   // A battery that ran out after most of the loss didn't cause it.
   const [dry] = compareLaps(
     lap("a", {

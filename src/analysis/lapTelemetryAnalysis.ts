@@ -2074,6 +2074,8 @@ function modeFact(
   | (Omit<BatteryFact, "fromM"> & {
       /** How far Boost differed, 0 when neither lap was on it there. */
       boostM: number;
+      /** The grid point from which it favoured the lap it says it did. */
+      since: number;
     })
   | undefined {
   const modes = [a, b].map((lap) => Math.round(lap[apartAt]));
@@ -2084,16 +2086,17 @@ function modeFact(
       fact: `deployed on ${mine} against lap B’s ${theirs}`,
       helps: modes[0] > modes[1],
       boostM: 0,
+      since: apartAt,
     };
   }
   const on = (lap: Float32Array, i: number) =>
     boost ? Math.round(lap[i]) === BOOST_MODE : Math.round(lap[i]) > 0;
-  // They may have parted while still squeezing the throttle. Counted from
-  // there, the metres match the blocks in the Deploy trace.
+  // They may have parted while still squeezing the throttle.
   let from = apartAt;
   while (from > start && on(a, from - 1) !== on(b, from - 1)) from--;
+  // Over the whole stretch, so the metres match the Deploy trace's blocks.
   let extraM = 0;
-  for (let i = from; i < to; i++)
+  for (let i = start; i < to; i++)
     extraM += (Number(on(a, i)) - Number(on(b, i))) * GRID_STEP_M;
   // One lap switched first; how much further on did the other follow? Only
   // where both were seen in the same state before it.
@@ -2112,14 +2115,19 @@ function modeFact(
       fact: `${verb} ${fmtM(laterM)} ${first ? "earlier" : "later"}`,
       helps: first !== wasOn,
       boostM: boost ? laterM : 0,
+      since: from,
     };
   }
   if (Math.abs(extraM) < MODE_HOLD_M) return undefined;
+  const [more, less] = extraM > 0 ? [a, b] : [b, a];
+  let since = start;
+  while (!on(more, since) || on(less, since)) since++;
   const verb = boost ? `used ${boostName}` : "deployed";
   return {
     fact: `${verb} for ${fmtM(extraM)} ${extraM > 0 ? "more" : "less"}`,
     helps: extraM > 0,
     boostM: boost ? Math.abs(extraM) : 0,
+    since,
   };
 }
 
@@ -2261,6 +2269,13 @@ function energyEvent(
   // What differed, clearest first: a good stretch of Boost, a store running
   // dry, a bigger draw, any other mode change.
   const facts: BatteryFact[] = [];
+  // From here on, the lap that used more in all was ahead for good.
+  let drawnMore = at,
+    ahead = 0;
+  for (let i = at; i < end; i++) {
+    ahead += drop(i) * Math.sign(extra);
+    if (ahead <= 0) drawnMore = i + 1;
+  }
   const emptyM = Math.min(emptyA, emptyB);
   if (ranDry)
     facts.push({
@@ -2275,12 +2290,12 @@ function energyEvent(
     facts.push({
       fact: `used ${fmtBattery(extra, voice)} ${extra < 0 ? "less" : "more"} battery`,
       helps: extra > 0,
-      fromM: d,
+      fromM: set.grid[drawnMore],
     });
   if (modeChange)
     facts[modeChange.boostM >= BOOST_SHOWN_M ? "unshift" : "push"]({
       ...modeChange,
-      fromM: d,
+      fromM: set.grid[modeChange.since],
     });
   // The first that agrees with the result and came before most of it: more
   // Boost can cost time when it empties the battery, and a battery that ran
@@ -2313,10 +2328,7 @@ function energyEvent(
     .filter(Boolean)
     .join(" and ");
   const detail = sentences([
-    placed &&
-      (at === start && start > 0
-        ? `From ${km(d)} km, where both laps were flat out, ${boost ? use : use.toLowerCase()} use differed.`
-        : `${use} use differed from ${km(d)} km on.`),
+    placed && `${use} use differed from ${km(d)} km on.`,
     placed && parts && `${subject} ${parts}.`,
     Math.abs(extra) >= ENERGY_DIFF_J &&
       `${subject} used ${fmtBattery(extra, voice)} ${extra < 0 ? "less" : "more"} battery from ${placed ? "there" : `${km(d)} km`}.`,
@@ -2458,7 +2470,9 @@ function verdict(
       detail: sentences([base.detail, energy.detail]),
     };
     if (!energy.aside) return energy;
-    return energy.move ? { ...energy, driving } : driving;
+    return energy.move
+      ? { ...energy, summary: driving.summary, driving }
+      : driving;
   };
   const incomplete: Verdict = {
     category: run ? "Straight" : "Mid-corner",
