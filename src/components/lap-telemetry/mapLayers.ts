@@ -52,6 +52,7 @@ const SPEED_COLORS = [
 const UNRECORDED_COLOR = "var(--color-tone-600)";
 
 const DEPLOY_COLORS = [
+  // None: Pits n' Giggles' own dark grey disappears into the road.
   "var(--color-tone-500)",
   ERS_MODE_COLORS[1],
   ERS_MODE_COLORS[2],

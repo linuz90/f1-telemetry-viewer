@@ -551,13 +551,19 @@ test("a battery difference after most of the loss does not take the corner's pla
     deployMode: (d) => (deploying(d) ? 3 : 0),
     battery: (d) => 2_000_000 - Math.min(300, Math.max(0, d - 1400)) * 1000,
   });
-  const [corner] = compareLaps(
-    lap("a", { ...slow, speedLoss: (d) => (deploying(d) ? 3.5 : 0) }),
-    b,
-  ).tips;
-  assert.notEqual(corner.category, "Battery");
-  assert.match(corner.summary, /carried 8 km\/h less minimum speed/);
-  assert.match(corner.evidence, /before Boost use first differed/);
+  // Enough after the split for a timing move, which a race can't advise: with
+  // no advice to give, it can't lead either.
+  const loss = (d: number) => (d > 1440 && deploying(d) ? 6 : 0);
+  for (const sessionType of ["Race", "Practice 1"]) {
+    const [corner] = compareLaps(
+      lap("a", { ...slow, speedLoss: loss }, { sessionType }),
+      { ...b, context: { ...b.context, sessionType } },
+    ).tips;
+    assert.equal(corner.strength, "observation");
+    assert.notEqual(corner.category, "Battery");
+    assert.match(corner.summary, /carried 8 km\/h less minimum speed/);
+    assert.match(corner.evidence, /Boost use differed from 1\.40 km/);
+  }
   // The same difference leads where it came with most of the loss.
   const [straight] = compareLaps(
     lap("a", { speedLoss: (d) => (deploying(d) ? 9 : 0) }),
@@ -1016,7 +1022,7 @@ test("an energy difference after most of the loss gets no spending advice", () =
   });
   const [tip] = compareLaps(a, b).tips;
   assert.equal(tip.strength, "observation");
-  assert.match(tip.evidence, /before .*Boost/i);
+  assert.match(tip.evidence, /Boost use differed.* lost .* before that/);
   assert.equal(tip.check, undefined);
   a.ersRecorded.store = false;
   const missing = compareLaps(a, b);

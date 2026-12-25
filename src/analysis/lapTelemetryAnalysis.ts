@@ -3,8 +3,10 @@ import {
   isStandingStart,
 } from "../utils/lapRecording/reader";
 import type { LapTrace } from "../utils/lapRecording/types";
+import { F1_26_COMPARISON_KEY } from "../constants/formulas";
 import { titleCaseName } from "../utils/format";
 import {
+  getFormulaComparisonKey,
   isQualifyingSessionType,
   isTimeTrialSessionType,
   isRaceSessionType,
@@ -1563,9 +1565,9 @@ export type LapTip = TipAction & {
   /** Its unit's `marker`, shown on the track map and beside the title. */
   marker: string;
   /**
-   * What lap A did differently and what came of it, readable on its own: "You
-   * used Boost for 120 m more and gained 0.232 s". It names its driver, since
-   * the onboard shows it without the list around it.
+   * What lap A did differently, readable with only the title and `timeS`
+   * beside it: "You used Boost for 120 m more and gained 0.232 s". It names
+   * its driver, since the onboard shows it without the list around it.
    */
   summary: string;
 
@@ -1631,6 +1633,9 @@ const PHASE_WORDS: Record<Phase, string> = {
   out: "on the way out",
   run: "on the straight after",
 };
+
+/** Whether a time is more than "0.000 s" once written. */
+const shows = (seconds: number) => Number(Math.abs(seconds).toFixed(3)) > 0;
 
 function lostOrGained(value: number): "lost" | "gained" {
   return value > 0 ? "lost" : "gained";
@@ -2039,6 +2044,8 @@ interface Verdict {
   costJ?: number;
   // The battery use differed but doesn't explain the time.
   aside?: boolean;
+  // What an observation says instead, when only the move needs this verdict.
+  driving?: Verdict;
 }
 
 /** What lap A did differently with its battery, after its driver's name. */
@@ -2056,7 +2063,8 @@ function modeFact(
   a: Float32Array,
   b: Float32Array,
   apartAt: number,
-  to: number,
+  /** The tip's own stretch, as grid points. */
+  [start, to]: readonly [number, number],
   is2026: boolean,
 ): BatteryFact & {
   /** How far Boost differed, 0 when neither lap was on it there. */
@@ -2077,7 +2085,7 @@ function modeFact(
   // They may have parted while still squeezing the throttle. Counted from
   // there, the metres match the blocks in the Deploy trace.
   let from = apartAt;
-  while (from > 0 && on(a, from - 1) !== on(b, from - 1)) from--;
+  while (from > start && on(a, from - 1) !== on(b, from - 1)) from--;
   let extraM = 0;
   for (let i = from; i < to; i++)
     extraM += (Number(on(a, i)) - Number(on(b, i))) * GRID_STEP_M;
@@ -2173,7 +2181,9 @@ function energyEvent(
     if (Math.abs(recovery) >= ENERGY_DIFF_J)
       return {
         category: "Battery",
-        summary: `${subject} recovered ${fmtBattery(recovery, voice)} ${recovery > 0 ? "more" : "less"} battery at full throttle`,
+        summary: "",
+        aside: true,
+        detail: `${subject} recovered ${fmtBattery(recovery, voice)} ${recovery > 0 ? "more" : "less"} battery at full throttle.`,
       };
     return;
   }
@@ -2206,18 +2216,25 @@ function energyEvent(
   )
     return;
   const knownMode = split === at;
-  const is2026 = a.context.formula === "F1 26";
+  const is2026 =
+    getFormulaComparisonKey(a.context.formula) === F1_26_COMPARISON_KEY;
   const boost =
     knownMode && (x.ersMode[at] === 3 || y.ersMode[at] === 3) && is2026;
-  // What differed, clearest first: a good stretch of Boost, a store running
-  // dry, a bigger draw, any mode change.
+  // What differed there, clearest first: a good stretch of Boost, a store
+  // running dry, a bigger draw, any mode change. A mode lost for part of the
+  // stretch has no metres to count, and a later change explains nothing yet.
   const modeChange =
-    split !== undefined
-      ? modeFact(x.ersMode, y.ersMode, split, end, is2026)
+    knownMode && [a, b].every((l) => measuredThrough(l, u, "modeGaps", to))
+      ? modeFact(
+          x.ersMode,
+          y.ersMode,
+          at,
+          [lowerBound(set.grid, u.from), end],
+          is2026,
+        )
       : undefined;
   const facts: BatteryFact[] = [];
-  if (knownMode && modeChange && modeChange.boostM >= BOOST_SHOWN_M)
-    facts.push(modeChange);
+  if (modeChange && modeChange.boostM >= BOOST_SHOWN_M) facts.push(modeChange);
   if (ranDry)
     facts.push(
       emptyA < emptyB
@@ -2239,7 +2256,6 @@ function energyEvent(
   // More Boost can come with less speed when it empties the battery early, so
   // the fact that agrees with the result speaks first.
   const cause = facts.find(({ helps }) => helps === after < 0);
-  const { fact } = cause ?? facts[0];
   const wing = zones.some((z) =>
     z.startM <= z.endM
       ? z.startM < to && z.endM > d
@@ -2247,9 +2263,18 @@ function energyEvent(
   );
   const bothEmpty = [a, b].every((l) => l.ersJ.at(-1)! <= BATTERY_EMPTY_J);
   const recovery = da.rise - db.rise;
+  const use = boost ? "Boost" : "Battery";
+  const parts = [
+    shows(before) && `${lostOrGained(before)} ${fmtS(before)} before that`,
+    shows(after) && `${lostOrGained(after)} ${fmtS(after)} after`,
+  ]
+    .filter(Boolean)
+    .join(" and ");
   const detail = sentences([
-    Math.abs(before) >= 0.0005 &&
-      `${subject} ${lostOrGained(before)} ${fmtS(before)} before ${boost ? "Boost" : "battery"} use first differed at ${km(d)} km, and ${lostOrGained(after)} ${fmtS(after)} after.`,
+    at === start && start > 0
+      ? `${use} use already differed when both laps were flat out at ${km(d)} km.`
+      : `${use} use differed from ${km(d)} km on.`,
+    parts && `${subject} ${parts}.`,
     ranDry &&
       `${emptyA < emptyB ? subject : "Lap B"} ran out of battery ${fmtM(emptyA - emptyB)} sooner.`,
     Math.abs(extra) >= ENERGY_DIFF_J &&
@@ -2277,8 +2302,9 @@ function energyEvent(
     (extra <= -ENERGY_DIFF_J || emptyB - emptyA >= RAN_DRY_DIFF_M);
   return {
     category: "Battery",
+    // Without a cause `aside` leaves it to the driving facts.
     summary: factLine(subject, [
-      `${fact} and ${lostOrGained(after)} ${fmtS(after)}`,
+      cause && `${cause.fact} and ${lostOrGained(after)} ${fmtS(after)}`,
       // With it the two add up to the time beside the summary.
       Math.abs(before) >= SPLIT_SHOWN_S &&
         `${lostOrGained(before)} ${fmtS(before)} before that`,
@@ -2377,10 +2403,15 @@ function verdict(
   };
   // Time that came mostly before the battery use differed, or against it, is
   // the driving's: the split stays as context, unless it has a move to try.
-  const powerOr = (driving: Verdict): Verdict =>
-    energy && (!energy.aside || energy.move)
-      ? energy
-      : { ...driving, detail: sentences([driving.detail, energy?.detail]) };
+  const powerOr = (base: Verdict): Verdict => {
+    if (!energy) return base;
+    const driving = {
+      ...base,
+      detail: sentences([base.detail, energy.detail]),
+    };
+    if (!energy.aside) return energy;
+    return energy.move ? { ...energy, driving } : driving;
+  };
   const incomplete: Verdict = {
     category: run ? "Straight" : "Mid-corner",
     summary: `${timing} · pedal or speed data is incomplete here`,
@@ -2399,7 +2430,7 @@ function verdict(
     ) {
       return {
         category: "Straight",
-        summary: "Standing start and run to the first brake",
+        summary: `${timing}, with a standing start`,
       };
     }
     return powerOr(fallback);
@@ -2650,10 +2681,14 @@ function verdict(
     if (delayed)
       return {
         category: "Exit",
-        summary:
-          rotation === undefined
-            ? `${slowerLap} unwound the steering and got on the throttle later`
-            : `${slowerLap} turned the car and got on the throttle later`,
+        summary: `${slowerLap} ${[
+          rotation === undefined ? "unwound the steering" : "turned the car",
+          pickup >= THROTTLE_POINT_DIFF_M
+            ? "got on the throttle"
+            : delayedPickup && "reached full throttle",
+        ]
+          .filter(Boolean)
+          .join(" and ")} later`,
         move: "unwinding earlier before adding power",
       };
     if (
@@ -2958,13 +2993,15 @@ export function compareLaps(
     const outcome: Verdict = linked
       ? {
           category: "Mid-corner",
-          summary: factLine(
-            voice.subject,
-            group.map(
-              (u) =>
-                `${lostOrGained(u.net)} ${fmtS(u.net)} at ${u.marker || u.name}`,
-            ),
-          ),
+          summary:
+            factLine(
+              voice.subject,
+              group.map(
+                (u) =>
+                  shows(u.net) &&
+                  `${lostOrGained(u.net)} ${fmtS(u.net)} at ${u.marker || u.name}`,
+              ),
+            ) || `${voice.subject} gained and lost the same time`,
         }
       : verdict(
           a,
@@ -3050,17 +3087,19 @@ export function compareLaps(
           };
       }
     }
+    const shown =
+      (action.strength === "observation" && outcome.driving) || outcome;
     const summary = wash
-      ? `${outcome.summary} · evened out by ${finish}`
-      : outcome.summary;
+      ? `${shown.summary} · evened out by ${finish}`
+      : shown.summary;
     const breakdown = sentences(
       group.map((u) => {
-        const parts = PHASE_ORDER.filter(
-          (phase) => Number(Math.abs(u.phases[phase]).toFixed(3)) > 0,
-        ).map((phase) => {
-          const t = u.phases[phase];
-          return `${fmtS(t)} ${lostOrGained(t)} ${phaseWords(u, phase)}`;
-        });
+        const parts = PHASE_ORDER.filter((phase) => shows(u.phases[phase])).map(
+          (phase) => {
+            const t = u.phases[phase];
+            return `${fmtS(t)} ${lostOrGained(t)} ${phaseWords(u, phase)}`;
+          },
+        );
         const where =
           (u.kind === "corner" && u.marker) ||
           capitalize(u.name.replace(/^the /, ""));
@@ -3072,17 +3111,17 @@ export function compareLaps(
     );
     const title = linked
       ? `${first.name} to ${lastCorner!.name}`
-      : tipTitle(unit, outcome.category);
+      : tipTitle(unit, shown.category);
     tips.push({
       ...action,
       id: `unit-${index}`,
-      category: outcome.category,
+      category: shown.category,
       timeS: net,
       title,
       marker,
       summary,
       headline: `${title} · ${action.advice ?? summary}`,
-      evidence: sentences([outcome.detail, breakdown]),
+      evidence: sentences([shown.detail, breakdown]),
       unitIndex: index,
       from,
       to,
