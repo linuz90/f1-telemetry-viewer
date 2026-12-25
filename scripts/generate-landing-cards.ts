@@ -1,8 +1,9 @@
 /**
  * Works out the landing page's cards from the bundled demo and writes
- * `src/assets/landing/cards.json`, so the page draws real results without
- * downloading the sessions behind them. Run it after `pnpm generate-demo`, or
- * when an analysis the cards show changes:
+ * `src/assets/landing/cards.json`, with the two laps its hero replays in
+ * `laps.json`, so the page draws real results without downloading the sessions
+ * behind them. Run it after `pnpm generate-demo`, or when an analysis the
+ * cards show changes:
  *
  *   pnpm generate-landing
  */
@@ -14,6 +15,7 @@ import {
   buildLapSeries,
   compareLaps,
   prepareLap,
+  type LapContext,
 } from "../src/analysis/lapTelemetryAnalysis";
 import { buildRaceHeadline, buildRaceStory } from "../src/analysis/raceStory";
 import { sessionKind } from "../src/analysis/sessionKind";
@@ -34,6 +36,10 @@ import {
   buildRacePaceRank,
   buildRaceWorthALook,
 } from "../src/analysis/worthALook";
+import {
+  packTrace,
+  type LandingLaps,
+} from "../src/components/landing/landingLaps";
 import type { LandingCards } from "../src/components/landing/types";
 import type { SessionSummary, TelemetrySession } from "../src/types/telemetry";
 import {
@@ -47,7 +53,7 @@ import { getTrackCorners, getTrackId } from "../src/utils/tracks";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const DEMO = path.join(ROOT, "public/demo");
-const OUT = path.join(ROOT, "src/assets/landing/cards.json");
+const OUT = path.join(ROOT, "src/assets/landing");
 
 const RACE = "race-austria-2026-12-21-22-19-29";
 const QUALI = "short-qualifying-austria-2026-12-21-21-29-49";
@@ -117,7 +123,8 @@ function strategy(): LandingCards["strategy"] {
   };
 }
 
-async function comparison(): Promise<LandingCards["comparison"]> {
+/** Your best qualifying lap and the quickest rival's, as they were recorded. */
+async function bestLaps() {
   const [{ file, session }] =
     readJson<{ file: string; session: string }[]>("recordings.json");
   const recording = await openLapRecording(
@@ -125,7 +132,6 @@ async function comparison(): Promise<LandingCards["comparison"]> {
     { fileName: file, pairing: buildRecordingPairing(session, load(QUALI)) },
   );
   const { manifest } = recording;
-  const trackLengthM = found(manifest.trackLengthM);
   // The app's own bests, which leave invalid laps out.
   const best = summarizeLapRecording(manifest).drivers.flatMap((driver) =>
     driver.best ? [{ driver, lap: driver.best }] : [],
@@ -134,12 +140,13 @@ async function comparison(): Promise<LandingCards["comparison"]> {
   const [rival] = best
     .filter((b) => b !== you)
     .sort((a, b) => a.lap.lapTime! - b.lap.lapTime!);
-  const pair = [you, found(rival)];
-  const laps = await Promise.all(
-    pair.map(async ({ driver, lap }, i) =>
-      prepareLap(
-        found(await recording.readLap(driver.index, lap.lapNumber)),
-        {
+  return {
+    trackName: manifest.trackName,
+    trackLengthM: found(manifest.trackLengthM),
+    sectorStartsM: manifest.sectorStartsM,
+    laps: await Promise.all(
+      [you, found(rival)].map(async ({ driver, lap }, i) => ({
+        context: {
           key: String(i),
           driverName: driver.name,
           isPlayer: i === 0,
@@ -153,16 +160,25 @@ async function comparison(): Promise<LandingCards["comparison"]> {
             .find(({ index }) => index === driver.index)
             ?.laps.find(({ lapNumber }) => lapNumber === lap.lapNumber)
             ?.sectorEndsMs,
-        },
-        trackLengthM,
-        manifest.sectorStartsM,
-      ),
+          ersMaxCapacityJ: manifest.ersMaxCapacityJ,
+        } satisfies LapContext,
+        trace: found(await recording.readLap(driver.index, lap.lapNumber)),
+      })),
     ),
+  };
+}
+
+const best = await bestLaps();
+
+function comparison(): LandingCards["comparison"] {
+  const { trackName, trackLengthM, sectorStartsM } = best;
+  const laps = best.laps.map(({ trace, context }) =>
+    prepareLap(trace, context, trackLengthM, sectorStartsM),
   );
   const { tips } = compareLaps(laps[0], laps[1], {
     loadedLaps: laps,
-    sectorStarts: manifest.sectorStartsM,
-    corners: getTrackCorners(manifest.trackName, trackLengthM),
+    sectorStarts: sectorStartsM,
+    corners: getTrackCorners(trackName, trackLengthM),
   });
   const { title, timeS, summary } = found(
     tips.find(
@@ -182,8 +198,8 @@ async function comparison(): Promise<LandingCards["comparison"]> {
     samples.map((i) => Math.round(values[i]));
   return {
     laps: series.laps.map(({ channels }, i) => ({
-      name: i === 0 ? "You" : pair[i].driver.name,
-      timeMs: pair[i].lap.lapTime!,
+      name: i === 0 ? "You" : laps[i].context.driverName,
+      timeMs: laps[i].context.lapTimeMs,
       speed: sample(channels.speed),
       brake: sample(channels.brake),
     })),
@@ -266,11 +282,24 @@ function plan(): LandingCards["plan"] {
 
 const cards: LandingCards = {
   debrief: debrief(),
-  comparison: await comparison(),
+  comparison: comparison(),
   strategy: strategy(),
   longRun: longRun(),
   plan: plan(),
 };
-fs.mkdirSync(path.dirname(OUT), { recursive: true });
-fs.writeFileSync(OUT, `${JSON.stringify(cards)}\n`);
-console.log(`Wrote ${path.relative(ROOT, OUT)}`);
+const heroLaps: LandingLaps = {
+  trackLengthM: best.trackLengthM,
+  sectorStartsM: best.sectorStartsM,
+  laps: best.laps.map(({ context, trace }) => ({
+    context,
+    trace: packTrace(trace),
+  })),
+};
+fs.mkdirSync(OUT, { recursive: true });
+for (const [name, data] of [
+  ["cards.json", cards],
+  ["laps.json", heroLaps],
+] as const) {
+  fs.writeFileSync(path.join(OUT, name), `${JSON.stringify(data)}\n`);
+  console.log(`Wrote ${path.relative(ROOT, path.join(OUT, name))}`);
+}

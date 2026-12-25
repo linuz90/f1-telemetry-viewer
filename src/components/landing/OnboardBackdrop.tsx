@@ -32,7 +32,7 @@ const savesData = () =>
   !!(navigator as { connection?: { saveData?: boolean } }).connection?.saveData;
 
 /**
- * A lap of Imola at sunrise from the cockpit, behind the landing page's
+ * A lap of Spielberg at sunrise, chasing the ghost, behind the landing page's
  * pitch. A light still shows first and stays for good where the live
  * lap is unwanted (reduced motion, data saver) or can't draw; elsewhere the
  * lap loads after it and fades in on the same frame.
