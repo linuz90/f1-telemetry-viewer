@@ -1,6 +1,7 @@
 import { BatteryMedium } from "lucide-react";
 import { useId, useState } from "react";
 import {
+  ersModeLabel,
   LEDGER_DIFF_MJ,
   type EnergyLedger as Ledger,
   type EnergyLedgerRow,
@@ -10,7 +11,6 @@ import { cn } from "../../utils/cn";
 import { pluralize } from "../../utils/format";
 import { readStoredBoolean, writeStoredBoolean } from "../../utils/storage";
 import { DisclosureToggle } from "../ui/DisclosureToggle";
-import { ersModeLabel } from "./ers";
 import type { SlotLap } from "./types";
 
 const mj = (value: number) => `${value.toFixed(2)} MJ`;

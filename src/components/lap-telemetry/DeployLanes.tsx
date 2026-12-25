@@ -1,10 +1,13 @@
 import { memo, useMemo } from "react";
 import {
+  BOOST_MODE,
   deployDifferences,
   deployStretches,
+  OVERTAKE_BOOST_MODE,
   type DeployStretch,
 } from "../../analysis/lapEnergy";
 import type { LapSeriesSet } from "../../analysis/lapTelemetryAnalysis";
+import type { LapSpans } from "../../analysis/overtakeMode";
 import { CHART_THEME, ERS_MODE_COLORS } from "../../constants/colors";
 import { deployModeLegend } from "./ers";
 import { BATTERY_GAUGE_MJ } from "./panes";
@@ -53,19 +56,38 @@ function blockLabel(stretch: DeployStretch, widthPx: number) {
   return widthPx >= value.length * MONO_CHAR_PX + 6 ? value : null;
 }
 
+/** The parts of a block driven on Boost with Overtake Mode unlocked. */
+function overtakeParts(stretch: DeployStretch, spans: LapSpans | undefined) {
+  const parts: { from: number; to: number }[] = [];
+  if (stretch.mode !== BOOST_MODE || !spans) return parts;
+  for (const span of spans) {
+    const from = Math.max(span[0], stretch.from),
+      to = Math.min(span[1], stretch.to);
+    if (to <= from) continue;
+    // Unlocked again at the line it ran to: one part, without a seam.
+    const last = parts.at(-1);
+    if (last?.to === from) last.to = to;
+    else parts.push({ from, to });
+  }
+  return parts;
+}
+
 /**
  * One lane per lap: a block wherever that lap held a deploy mode, in the
- * mode's HUD colour. Stacked on the trace distance axis, so who deployed
+ * mode's HUD colour. A Boost that runs into Overtake Mode changes colour on
+ * the way but stays one block, as it is one press of the button. Stacked on the trace distance axis, so who deployed
  * where, and who held it longer, reads off the block edges.
  */
 function DeployLanes({
   series,
   slots,
+  overtake,
   width,
   domain,
 }: {
   series: LapSeriesSet;
   slots: readonly SlotLap[];
+  overtake: TraceExtras["overtake"];
   width: number;
   domain: [number, number];
 }) {
@@ -130,17 +152,30 @@ function DeployLanes({
                 const x1 = clamp(x(stretch.to));
                 const blockWidth = Math.max(1.5, x1 - x0);
                 const label = blockLabel(stretch, blockWidth);
+                const block = {
+                  x: x0,
+                  y,
+                  width: blockWidth,
+                  height: LANE_HEIGHT,
+                  rx: Math.min(3, blockWidth / 2),
+                };
                 return (
                   <g key={stretch.from}>
-                    <rect
-                      x={x0}
-                      y={y}
-                      width={blockWidth}
-                      height={LANE_HEIGHT}
-                      rx={Math.min(3, blockWidth / 2)}
-                      fill={ERS_MODE_COLORS[stretch.mode]}
-                      opacity={0.92}
-                    />
+                    <g opacity={0.92}>
+                      <rect {...block} fill={ERS_MODE_COLORS[stretch.mode]} />
+                      {/* The same block cut to its part, so the ends stay
+                          round. */}
+                      {overtakeParts(stretch, overtake[index]).map((part) => (
+                        <rect
+                          key={part.from}
+                          {...block}
+                          fill={ERS_MODE_COLORS[OVERTAKE_BOOST_MODE]}
+                          style={{
+                            clipPath: `inset(0 ${Math.max(0, x1 - clamp(x(part.to)))}px 0 ${clamp(x(part.from)) - x0}px)`,
+                          }}
+                        />
+                      ))}
+                    </g>
                     {label && (
                       <text
                         x={x0 + blockWidth / 2}
@@ -188,20 +223,28 @@ function DeployLegend({
   x,
   y,
   is2026,
+  overtake,
 }: {
   series: LapSeriesSet;
   x: number;
   y: number;
   is2026: boolean;
+  overtake: TraceExtras["overtake"];
 }) {
   const used = useMemo(() => {
     const modes = new Set<number>();
-    for (const lap of series.laps) {
-      for (const stretch of deployStretches(series.grid, lap))
-        modes.add(stretch.mode);
-    }
+    series.laps.forEach((lap, index) => {
+      for (const stretch of deployStretches(series.grid, lap)) {
+        const unlockedM = overtakeParts(stretch, overtake[index]).reduce(
+          (sum, part) => sum + part.to - part.from,
+          0,
+        );
+        if (unlockedM > 0) modes.add(OVERTAKE_BOOST_MODE);
+        if (unlockedM < stretch.to - stretch.from) modes.add(stretch.mode);
+      }
+    });
     return modes;
-  }, [series]);
+  }, [series, overtake]);
   const entries = deployModeLegend(is2026).filter((entry) =>
     used.has(entry.mode),
   );
@@ -259,10 +302,12 @@ export const DeployPane = memo(function DeployPane({
         x={GUTTER_LEFT + 62}
         y={13}
         is2026={extras.is2026}
+        overtake={extras.overtake}
       />
       <DeployLanes
         series={series}
         slots={slots}
+        overtake={extras.overtake}
         width={width}
         domain={domain}
       />

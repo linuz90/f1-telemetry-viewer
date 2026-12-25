@@ -213,7 +213,6 @@ function Hud({ lap, store }: { lap: LandingLap; store: HoverStore }) {
       series={lap.series}
       at={at}
       is2026
-      overtake={false}
       movable={false}
     />
   );

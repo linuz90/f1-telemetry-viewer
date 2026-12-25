@@ -1,11 +1,12 @@
 import { useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { CoachFrame } from "../../analysis/lapCoach";
+import { BOOST_MODE, OVERTAKE_BOOST_MODE } from "../../analysis/lapEnergy";
 import type { LapSeriesSet } from "../../analysis/lapTelemetryAnalysis";
+import { ERS_MODE_COLORS } from "../../constants/colors";
 import { LAP_HUD_PLACE_STORAGE_KEY } from "../../constants/storage";
 import { cn } from "../../utils/cn";
 import { readStoredString, writeStoredString } from "../../utils/storage";
 import { Battery, DeployMode, PedalTrace, ShiftLights } from "./LapInstruments";
-import { boostLight } from "./ers";
 import { signed } from "./LapTipsList";
 
 /** The HUD never touches the view's edge, px. */
@@ -14,6 +15,11 @@ const EDGE = 8;
 const DRAG_FROM = 4;
 /** Let go this close to the middle and it is centred, px. */
 const SNAP = 10;
+/** The light a lit battery throws on the HUD's edge (`coach.css`). */
+const BOOST_LIGHTS = {
+  "--boost-light": ERS_MODE_COLORS[BOOST_MODE],
+  "--overtake-light": ERS_MODE_COLORS[OVERTAKE_BOOST_MODE],
+};
 
 /**
  * Shares of the room left around the HUD: 0 is against the left or top edge,
@@ -94,7 +100,6 @@ export function LapHud({
   series,
   at,
   is2026,
-  overtake,
   movable = true,
   children,
 }: {
@@ -102,8 +107,6 @@ export function LapHud({
   series: LapSeriesSet;
   at: number;
   is2026: boolean;
-  /** Overtake Mode is unlocked here. */
-  overtake: boolean;
   /** False keeps it in its own place, wherever this driver last dragged it. */
   movable?: boolean;
   /** The running target, which sits outside the HUD's edge. */
@@ -112,20 +115,26 @@ export function LapHud({
   const drag = useDraggable();
   const place = movable ? drag.place : null;
   const { delta } = f;
-  const boost = boostLight(f.ersMode, overtake);
   return (
     <div
       className="coach-hud coach-panel absolute z-10 flex items-stretch rounded-xl text-white tabular-nums select-none"
-      data-boost={boost ?? undefined}
+      data-boost={
+        f.ersMode === BOOST_MODE
+          ? "boost"
+          : f.ersMode === OVERTAKE_BOOST_MODE
+            ? "overtake"
+            : undefined
+      }
       data-placed={place ? (place.y < 0.5 ? "high" : "low") : undefined}
       style={
-        place
-          ? ({
-              "--hud-x": place.x,
-              "--hud-y": place.y,
-              "--hud-edge": `${EDGE}px`,
-            } as CSSProperties)
-          : undefined
+        {
+          ...BOOST_LIGHTS,
+          ...(place && {
+            "--hud-x": place.x,
+            "--hud-y": place.y,
+            "--hud-edge": `${EDGE}px`,
+          }),
+        } as CSSProperties
       }
       {...(movable && {
         title: "Drag to move · double-click to put it back",
@@ -155,7 +164,6 @@ export function LapHud({
               <Battery
                 charge={f.battery}
                 mode={f.ersMode}
-                boost={boost}
                 className="text-[.82em]"
               />
             )}
@@ -171,7 +179,6 @@ export function LapHud({
             ) : (
               <DeployMode
                 mode={f.ersMode}
-                boost={boost}
                 is2026={is2026}
                 className="text-[.8em]/none font-medium text-zinc-300"
               />
