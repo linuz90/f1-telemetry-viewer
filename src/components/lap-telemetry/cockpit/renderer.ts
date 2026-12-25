@@ -6,9 +6,13 @@ import { makeCar } from "./car";
 import { fitOut, surroundings, weld } from "./finish";
 import { addLens } from "./lens";
 import { bakeOpenness, carShade } from "./shade";
+import { rainfall } from "./rain";
+import { liveSurroundings } from "./probe";
 import { racingLines } from "./lines";
 import { distanceLine } from "./marker";
 import { lightingFor } from "./lighting";
+import { bakeGround } from "./ground";
+import { bakeSky } from "./sky";
 import { freeGrain, sunlight } from "./world";
 import { affords, LEVELS, pickLevel, slowdown } from "./quality";
 import { VIEW_FOV, VIEW_HALF_WIDTH } from "./view";
@@ -63,9 +67,30 @@ export function createRenderer(
   weld(car.root);
   bakeOpenness(renderer, car.root);
   const shade = carShade(renderer, car.root, light);
-  const reflections = surroundings(renderer, light, !track.style?.trees);
-  const paint = fitOut(car.root, reflections.texture, shade.uniforms, sun);
+  const sky = bakeSky(renderer, light);
+  const ground = bakeGround(renderer);
+  const reflections = surroundings(
+    renderer,
+    light,
+    !track.style?.trees,
+    sky.texture,
+  );
+  const probe = liveSurroundings();
+  const paint = fitOut(
+    car.root,
+    reflections.texture,
+    shade.uniforms,
+    sun,
+    probe.uniforms,
+    light.wet,
+  );
   car.root.traverse((part) => (part.receiveShadow = true));
+  const world = {
+    ...shade.uniforms,
+    ...ground.uniforms,
+    skyMap: { value: sky.texture },
+    rich: { value: 0 },
+  };
   const circuit = buildCircuit(
     renderer,
     scene,
@@ -73,16 +98,18 @@ export function createRenderer(
     coach,
     light,
     session.layout,
-    shade.uniforms,
+    world,
   );
   const ghost = makeCar(true, colors[1]);
   const lines = racingLines(coach, colors);
   const line = distanceLine(colors[1]);
   scene.add(car.root, ghost.root, line.root, lines);
+  const rain = light.wet ? rainfall(light) : null;
+  if (rain) scene.add(rain.mesh);
   camera.position.set(0, 1.15, 0);
   camera.rotation.x = -T.MathUtils.degToRad(6.4);
   car.root.add(camera);
-  const lens = addLens(renderer, light);
+  const lens = addLens(renderer, light, sky.texture);
   const tag = new T.Vector3();
   const slowed = slowdown();
   let tuning = false;
@@ -98,7 +125,8 @@ export function createRenderer(
   function use(next: number) {
     const { rich } = LEVELS[next];
     if (rich !== LEVELS[level].rich) {
-      lens.crevices = circuit.grass.thick = rich;
+      lens.rich = circuit.rich = probe.on = rich;
+      world.rich.value = rich ? 1 : 0;
     }
     const resized = pixelRatio(next) !== pixelRatio(level);
     level = next;
@@ -172,9 +200,19 @@ export function createRenderer(
       else ghost.root.visible = false;
       const at = frame.marker;
       if (at) line.update(at);
+      rain?.update(frame, moving);
       // Paint racing lines only in the forward view.
       lines.visible = false;
+      // The mirrors do without anything growing or falling: they are there to
+      // show the road and who is on it. The car's paint only skips what is too
+      // fine for it.
+      circuit.grass = circuit.trees = false;
+      if (rain) rain.mesh.visible = false;
       mirrors.draw(renderer, scene);
+      circuit.trees = true;
+      probe.update(renderer, scene, car.root.position, [car.root, ghost.root]);
+      if (rain) rain.mesh.visible = true;
+      circuit.grass = true;
       paint.update();
       lines.visible = showLines;
       if (other?.behind) ghost.root.visible = false;
@@ -223,7 +261,10 @@ export function createRenderer(
       mirrors.dispose();
       circuit.free();
       shade.dispose();
+      probe.dispose();
       reflections.dispose();
+      sky.dispose();
+      ground.dispose();
       freeGrain();
       lens.dispose();
       renderer.dispose();

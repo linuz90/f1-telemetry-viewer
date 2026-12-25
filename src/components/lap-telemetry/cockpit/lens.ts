@@ -1,6 +1,7 @@
 import * as T from "three";
 import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
 import type { Lighting } from "./lighting";
+import { SKY } from "./sky";
 
 const VERTEX =
   "varying vec2 vUv; void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}";
@@ -17,6 +18,17 @@ const PLACE = `uniform sampler2D depth; uniform vec4 lensing;
  // From the middle of the pixel the depth was read at: half a pixel is a long
  // way along a road seen from this low.
  vec3 placeAt(vec2 uv){vec2 size=vec2(textureSize(depth,0)); uv=(floor(uv*size)+.5)/size; float z=awayAt(uv); return vec3((uv*2.-1.)*lensing.xy*-z,z);}`;
+
+/**
+ * What the alpha of a drawn pixel says: 0 for what travels with the camera, 1
+ * for the world, and from there down to a half for how well it mirrors.
+ */
+const ALPHA = `
+ float outside(float a){return smoothstep(0.,.45,a);}
+ float mirrors(float a){return a>.48&&a<.99?(1.-a)*2.:0.;}`;
+/** A shader line that marks a wet surface for the lens, `amount` from 0 to 1. */
+export const mirroring = (amount: string) =>
+  `gl_FragColor.a=1.-.5*clamp(${amount},0.,1.);`;
 
 function pass(
   fragmentShader: string,
@@ -37,7 +49,11 @@ function pass(
  * reflections of a sun in shot, motion blur while the lap plays, then exposure, tone and a little falloff towards the corners.
  * Materials that travel with the camera write alpha 0, so they stay sharp.
  */
-export function addLens(renderer: T.WebGLRenderer, light: Lighting) {
+export function addLens(
+  renderer: T.WebGLRenderer,
+  light: Lighting,
+  sky: T.Texture,
+) {
   const view = new T.WebGLRenderTarget(1, 1, {
     type: T.HalfFloatType,
     samples: 4,
@@ -63,6 +79,18 @@ export function addLens(renderer: T.WebGLRenderer, light: Lighting) {
         depthBuffer: false,
       }),
   );
+  // A wet road's reflections, half size: rain on the road blurs them anyway.
+  const puddles = [0, 1].map(
+    () =>
+      new T.WebGLRenderTarget(1, 1, {
+        type: T.HalfFloatType,
+        depthBuffer: false,
+      }),
+  );
+  const rays = new T.WebGLRenderTarget(1, 1, { depthBuffer: false });
+  const wet = light.wet > 0,
+    sunny = light.disc > 0.05;
+  let rich = false;
   const lensing = { value: new T.Vector4() };
   const occlude = pass(
     `varying vec2 vUv; uniform vec2 texel; ${PLACE}
@@ -111,6 +139,95 @@ export function addLens(renderer: T.WebGLRenderer, light: Lighting) {
       texel: { value: new T.Vector2() },
     },
   );
+  const mirror = pass(
+    `varying vec2 vUv; uniform sampler2D view; uniform vec2 texel; uniform mat4 out_; ${PLACE} ${ALPHA} ${SKY}
+ float hash(vec2 p){return fract(52.9829189*fract(dot(p,vec2(.06711056,.00583715))));}
+ void main(){
+ vec2 mid=(floor(gl_FragCoord.xy)*2.+.5)*texel;
+ float much=mirrors(texture2D(view,mid).a);
+ vec3 p=placeAt(mid); float away=-p.z;
+ gl_FragColor=vec4(0.);
+ if(much<=0.||away<1.6||away>600.) return;
+ vec2 o=texel*3.;
+ vec3 l=p-placeAt(mid-vec2(o.x,0.)), r=placeAt(mid+vec2(o.x,0.))-p;
+ vec3 b=p-placeAt(mid-vec2(0.,o.y)), t=placeAt(mid+vec2(0.,o.y))-p;
+ vec3 n=normalize(cross(abs(l.z)<abs(r.z)?l:r,abs(b.z)<abs(t.z)?b:t));
+ // Standing water lies flat; a film of it follows the stones underneath.
+ float spin=hash(gl_FragCoord.xy)*6.2832, far=hash(gl_FragCoord.yx+17.);
+ n=normalize(n+vec3(cos(spin),0.,sin(spin))*far*mix(.055,.008,smoothstep(.6,.95,much)));
+ vec3 look=normalize(p), way=reflect(look,n);
+ float fresnel=.02+.98*pow(1.-max(0.,dot(-look,n)),5.);
+ float k=.2+away*.015, last=0.; vec2 at=vec2(-1.); vec3 seen=skyAt(normalize(mat3(out_)*way)).rgb;
+ for(int i=0;i<30;i++){
+ vec3 q=p+way*k;
+ if(q.z>-.3||k>900.) break;
+ vec2 uv=q.xy/-q.z/lensing.xy*.5+.5;
+ if(any(lessThan(uv,vec2(0.)))||any(greaterThan(uv,vec2(1.)))) break;
+ float behind=awayAt(uv)-q.z;
+ if(behind>0.&&behind<max(.5,(k-last)*1.5)){
+ float low=last,high=k;
+ for(int j=0;j<5;j++){
+ float m=(low+high)*.5; vec3 s=p+way*m; vec2 u=s.xy/-s.z/lensing.xy*.5+.5;
+ if(awayAt(u)-s.z>0.){high=m;uv=u;}else low=m;
+ }
+ vec4 hit=texture2D(view,uv);
+ if(outside(hit.a)>.9){
+ // Fades towards the edge of the picture, past which nothing is known.
+ vec2 e=smoothstep(vec2(0.),vec2(.06),uv)*smoothstep(vec2(0.),vec2(.06),1.-uv);
+ seen=mix(seen,min(hit.rgb,vec3(6.)),e.x*e.y);
+ break;
+ }
+ }
+ last=k; k=k*1.2+.12;
+ }
+ float strong=fresnel*mix(.62,1.,much)*smoothstep(0.,.3,much)*(1.-smoothstep(400.,600.,away));
+ gl_FragColor=vec4(seen*strong,strong);
+ }`,
+    {
+      view: { value: view.texture },
+      depth: { value: view.depthTexture },
+      texel: { value: new T.Vector2() },
+      out_: { value: new T.Matrix4() },
+      skyMap: { value: sky },
+      lensing,
+    },
+  );
+  // Ripples draw reflections out up and down the road.
+  const ripple = pass(
+    `varying vec2 vUv; uniform sampler2D from; uniform vec2 texel;
+ void main(){
+ vec4 here=texture2D(from,vUv); if(here.a<=0.){gl_FragColor=here;return;}
+ vec4 sum=here; float all=1.;
+ for(int i=0;i<16;i++){
+ float a=float(i)*2.4, r=sqrt((float(i)+.5)/16.);
+ vec4 s=texture2D(from,vUv+vec2(cos(a)*1.6,sin(a)*7.)*r*texel);
+ float w=step(.0001,s.a)*(1.-.5*r); sum+=s*w; all+=w;
+ }
+ gl_FragColor=sum/all;
+ }`,
+    {
+      from: { value: puddles[0].texture },
+      texel: { value: new T.Vector2() },
+    },
+  );
+  // Where the sun gets past whatever stands in front of it, spread outwards.
+  const beams = pass(
+    `varying vec2 vUv; uniform sampler2D depth; uniform vec3 sun; uniform float wide;
+ void main(){
+ vec2 to=sun.xy-vUv; float sum=0.;
+ float start=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
+ for(int i=0;i<28;i++){
+ vec2 at=vUv+to*(float(i)+start)/28.;
+ sum+=step(.99999,textureLod(depth,clamp(at,0.,1.),0.).r);
+ }
+ gl_FragColor=vec4(vec3(sum/28.*exp(-length(to*vec2(wide,1.))*2.6)*sun.z),1.);
+ }`,
+    {
+      depth: { value: view.depthTexture },
+      sun: { value: new T.Vector3() },
+      wide: { value: 16 / 9 },
+    },
+  );
   const bright = pass(
     `varying vec2 vUv; uniform sampler2D from; uniform vec2 texel; uniform float floor_;
  vec3 take(vec2 o){
@@ -143,8 +260,8 @@ export function addLens(renderer: T.WebGLRenderer, light: Lighting) {
     },
   );
   const film = pass(
-    `varying vec2 vUv; varying float vSun; uniform sampler2D view,glow,nooks; uniform float crevices; ${PLACE} uniform mat4 was;
- uniform float shutter,strength,exposure; uniform vec2 texel; uniform vec3 sun,sunlight;
+    `varying vec2 vUv; varying float vSun; uniform sampler2D view,glow,nooks,puddles,rays; uniform float crevices,wet,beaming; ${PLACE} ${ALPHA} uniform mat4 was;
+ uniform float shutter,taps,strength,exposure; uniform vec2 texel; uniform vec3 sun,sunlight;
  /** Light scattered in the glass around the sun, and its reflections in it. */
  vec3 flare(){
  float wide=texel.y/texel.x;
@@ -167,22 +284,23 @@ export function addLens(renderer: T.WebGLRenderer, light: Lighting) {
  }
  void main(){
  vec4 here=texture2D(view,vUv);
- vec3 c=here.rgb;
+ vec3 c=here.rgb; float world=outside(here.a);
  float dither=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
- if(shutter>0.&&here.a>.02){
+ if(shutter>0.&&world>.02){
  vec4 q=was*vec4(vUv*2.-1.,texture2D(depth,vUv).r*2.-1.,1.);
  vec2 drift=(vUv-(q.xy/q.w*.5+.5))*shutter;
- drift*=min(1.,.035/max(length(drift),1e-5))*here.a;
+ drift*=min(1.,.035/max(length(drift),1e-5))*world;
  if(length(drift/texel)>1.){
  float all=1.;
- for(int i=0;i<8;i++){
- vec4 s=texture2D(view,vUv+drift*((float(i)+dither)/8.-.5));
- c+=s.rgb*s.a; all+=s.a;
+ for(int i=0;i<14;i++){
+ if(float(i)>=taps) break;
+ vec4 s=texture2D(view,vUv+drift*((float(i)+dither)/taps-.5));
+ float w=outside(s.a); c+=s.rgb*w; all+=w;
  }
  c/=all;
  }
  }
- if(crevices>0.&&here.a>.02){
+ if(crevices>0.&&world>.02){
  // Nearest in depth of the four around, so edges stay clean.
  float away=-awayAt(vUv), open=0., all=0.;
  vec2 size=vec2(textureSize(nooks,0)), base=(floor(vUv*size-.5)+.5)/size;
@@ -192,9 +310,11 @@ export function addLens(renderer: T.WebGLRenderer, light: Lighting) {
  }
  // Only the sky's light is blocked in a corner: sunlight still gets in.
  float sunny=smoothstep(.12,.55,dot(c,vec3(.3,.55,.15)));
- c*=mix(vec3(1.),mix(vec3(open/all),vec3(1.),vec3(.1,.06,0.)),crevices*(1.-.5*sunny)*here.a);
+ c*=mix(vec3(1.),mix(vec3(open/all),vec3(1.),vec3(.1,.06,0.)),crevices*(1.-.5*sunny)*world);
  }
+ if(wet>0.){vec4 water=texture2D(puddles,vUv); c=c*(1.-water.a)+water.rgb;}
  c+=texture2D(glow,vUv).rgb*strength;
+ if(beaming>0.) c+=sunlight*texture2D(rays,vUv).r*beaming*(.35+.65*world);
  if(vSun>0.) c+=flare();
  vec2 off=vUv-.5;
  c*=exposure*(1.-.42*dot(off,off));
@@ -210,9 +330,14 @@ export function addLens(renderer: T.WebGLRenderer, light: Lighting) {
       glow: { value: glow[0].texture },
       nooks: { value: nooks[1].texture },
       crevices: { value: 0 },
+      puddles: { value: puddles[1].texture },
+      rays: { value: rays.texture },
+      wet: { value: 0 },
+      beaming: { value: 0 },
       lensing,
       was: { value: new T.Matrix4() },
       shutter: { value: 0 },
+      taps: { value: 8 },
       strength: { value: light.bloom[0] },
       exposure: { value: light.exposure },
       texel: { value: new T.Vector2() },
@@ -245,9 +370,13 @@ export function addLens(renderer: T.WebGLRenderer, light: Lighting) {
     lastEye = new T.Vector3();
   let moved = false;
   return {
-    /** Shade in corners and under things, where the machine has time for it. */
-    set crevices(on: boolean) {
+    /** Shade in corners and under things, mirrors in the wet and beams of low
+     * sun, where the machine has time for them. */
+    set rich(on: boolean) {
+      rich = on;
       film.uniforms.crevices.value = on ? 1 : 0;
+      film.uniforms.wet.value = on && wet ? 1 : 0;
+      film.uniforms.taps.value = on ? 14 : 8;
     },
     resize(width: number, height: number) {
       view.setSize(width, height);
@@ -259,6 +388,15 @@ export function addLens(renderer: T.WebGLRenderer, light: Lighting) {
       );
       for (const nook of nooks)
         nook.setSize(Math.ceil(width / 2), Math.ceil(height / 2));
+      for (const puddle of puddles)
+        puddle.setSize(Math.ceil(width / 2), Math.ceil(height / 2));
+      rays.setSize(Math.ceil(width / 4), Math.ceil(height / 4));
+      mirror.uniforms.texel.value.set(1 / width, 1 / height);
+      ripple.uniforms.texel.value.set(
+        1 / puddles[0].width,
+        1 / puddles[0].height,
+      );
+      beams.uniforms.wide.value = width / height;
       settle.uniforms.texel.value.set(1 / nooks[0].width, 1 / nooks[0].height);
       occlude.uniforms.texel.value.set(1 / width, 1 / height);
       bright.uniforms.texel.value.set(1 / width, 1 / height);
@@ -271,11 +409,16 @@ export function addLens(renderer: T.WebGLRenderer, light: Lighting) {
       renderer.render(scene, camera);
 
       renderer.autoClear = false;
-      if (film.uniforms.crevices.value) {
-        const p = camera.projectionMatrix.elements;
-        lensing.value.set(1 / p[0], 1 / p[5], p[10], -p[14]);
+      const p = camera.projectionMatrix.elements;
+      lensing.value.set(1 / p[0], 1 / p[5], p[10], -p[14]);
+      if (rich) {
         run(occlude, nooks[0]);
         run(settle, nooks[1]);
+      }
+      if (rich && wet) {
+        mirror.uniforms.out_.value.copy(camera.matrixWorld);
+        run(mirror, puddles[0]);
+        run(ripple, puddles[1]);
       }
       run(bright, glow[0]);
       const { from, texel, gain } = soften.uniforms;
@@ -319,13 +462,30 @@ export function addLens(renderer: T.WebGLRenderer, light: Lighting) {
           ? light.disc * (1 - T.MathUtils.smoothstep(out, 0.95, 1.4))
           : 0,
       );
+      const facing = film.uniforms.sun.value.z;
+      const beaming = rich && sunny && facing > 0.01;
+      film.uniforms.beaming.value = beaming ? 0.5 * light.veil : 0;
+      if (beaming) {
+        beams.uniforms.sun.value.copy(film.uniforms.sun.value);
+        run(beams, rays);
+      }
       run(film, null);
       renderer.autoClear = true;
     },
     dispose() {
       view.depthTexture!.dispose();
-      for (const target of [view, ...glow, ...nooks]) target.dispose();
-      for (const material of [occlude, settle, bright, soften, film])
+      for (const target of [view, rays, ...glow, ...nooks, ...puddles])
+        target.dispose();
+      for (const material of [
+        occlude,
+        settle,
+        mirror,
+        ripple,
+        beams,
+        bright,
+        soften,
+        film,
+      ])
         material.dispose();
       quad.dispose();
     },

@@ -2,7 +2,7 @@ import * as T from "three";
 import { roadSection, type CoachModel } from "../../../analysis/lapCoach";
 import { asphalt, landscape } from "./surface";
 import type { Lighting } from "./lighting";
-import { forest } from "./trees";
+import { forest, photograph } from "./trees";
 import { blades, contact } from "./verge";
 import {
   clothMaterial,
@@ -11,9 +11,9 @@ import {
   lettering,
   worldMaterial,
   type Kind,
+  type Shared,
   seeded,
 } from "./world";
-import type { CarShade } from "./shade";
 
 type Side = "L" | "R";
 type Span = [Side, number, number];
@@ -404,7 +404,7 @@ function at(f: Gate, lateral: number, height = 0) {
 function scenery(
   scene: T.Scene,
   light: Lighting,
-  carShade: CarShade,
+  shared: Shared,
   style: Circuit["style"] = {},
 ) {
   const own: Record<string, string | undefined> = {
@@ -446,14 +446,16 @@ function scenery(
     c: T.Vector3,
     d: T.Vector3,
     ink: string,
-    kind = KIND[texture[ink] ?? "plain"],
+    kind: number = KIND[texture[ink] ?? "plain"],
+    /** The kind at `b` and `c`, for one that says how far along a point is. */
+    kindEnd = kind,
   ) {
     const buf = batch(a);
     color.copy(shade(ink));
     for (const p of [a, b, c, a, c, d]) {
       buf.positions.push(p.x, p.y, p.z);
       buf.colors.push(color.r, color.g, color.b);
-      buf.kinds.push(kind);
+      buf.kinds.push(p === b || p === c ? kindEnd : kind);
     }
   }
   const v = new T.Vector3();
@@ -490,7 +492,7 @@ function scenery(
   }
   function finish() {
     for (const [shirts, cells] of batches) {
-      const mat = worldMaterial(light, carShade, shirts, style.grass);
+      const mat = worldMaterial(light, shared, shirts, style.grass);
       for (const { positions, colors, kinds } of cells.values()) {
         const g = new T.BufferGeometry();
         g.setAttribute("position", new T.Float32BufferAttribute(positions, 3));
@@ -504,6 +506,77 @@ function scenery(
     cube.dispose();
   }
   return { face, block, finish };
+}
+
+/** How far from the road the land nobody drew begins and ends, in metres. */
+const WILD_FROM = 85,
+  WILD_TO = 320;
+
+/**
+ * Where trees grow on the land beyond what was drawn from the onboards, in
+ * copses with clearings between them. They stay behind everything placed by
+ * hand, so no landmark is lost behind a tree.
+ */
+function* wilds(detail: Circuit, gates: Gate[], random: () => number) {
+  const { ground } = detail.terrain;
+  const { r, g, b } = new T.Color(ground ?? paint.grass);
+  // Woods need green land: not a city, a desert or a car park with palms.
+  if (!detail.style?.trees || detail.palms || g < r * 1.02 || g < b * 1.6)
+    return;
+  const placed = [...detail.stands, ...detail.buildings].map(
+    ([m, side, setback, long, deep]) => ({ m, side, long, to: setback + deep }),
+  );
+  const near = gates.filter((_, i) => i % 12 === 0);
+  /** Inside the lap you look right across to stands on the other side. */
+  const infield = (x: number, z: number) =>
+    near.reduce((inside, a, i) => {
+      const b = near[(i + 1) % near.length];
+      const crosses =
+        a.z > z !== b.z > z &&
+        x < a.x + ((b.x - a.x) * (z - a.z)) / (b.z - a.z);
+      return crosses ? !inside : inside;
+    }, false);
+  const seeds = Array.from({ length: 90 }, () => {
+    const from = gates[Math.floor(random() * gates.length)];
+    const turn = random() * Math.PI * 2,
+      far = WILD_FROM + random() * (WILD_TO - WILD_FROM);
+    return {
+      x: from.x + Math.cos(turn) * far,
+      z: from.z + Math.sin(turn) * far,
+      reach: 18 + 55 * random(),
+    };
+  });
+  for (const { x, z, reach } of seeds)
+    for (let i = 0; i < reach * 1.5; i++) {
+      const turn = random() * Math.PI * 2,
+        out = reach * Math.sqrt(random());
+      const p = new T.Vector3(
+        x + Math.cos(turn) * out * 1.6,
+        0,
+        z + Math.sin(turn) * out,
+      );
+      let best = Infinity,
+        at = 0;
+      near.forEach((gate, k) => {
+        const d = (gate.x - p.x) ** 2 + (gate.z - p.z) ** 2;
+        if (d < best) {
+          best = d;
+          at = k;
+        }
+      });
+      const off = Math.sqrt(best);
+      if (off < WILD_FROM || off > WILD_TO || infield(p.x, p.z)) continue;
+      const gate = near[at];
+      const side =
+        (p.x - gate.x) * gate.nx + (p.z - gate.z) * gate.nz > 0 ? "L" : "R";
+      const hides = placed.some(
+        (thing) =>
+          thing.side === side &&
+          Math.abs(thing.m - at * 12) < thing.long / 2 + 60 &&
+          off < thing.to + 25,
+      );
+      if (!hides) yield p;
+    }
 }
 
 /** Flat textured panels: words on walls, chain-link on fences. */
@@ -540,7 +613,7 @@ export function buildCircuit(
   coach: CoachModel,
   light: Lighting,
   layout: string,
-  shade: CarShade,
+  shared: Shared,
 ) {
   const gates = detail.edges.map((_, m) => roadSection(detail.edges, m));
   const gate = (m: number) =>
@@ -548,10 +621,11 @@ export function buildCircuit(
   const nearRoad = roadIndex(gates);
   const decks = detail.decks ?? [];
   const onDeck = (m: number) => decks.some(([a, b]) => m >= a && m <= b);
-  const { face, block, finish } = scenery(scene, light, shade, detail.style);
+  const { face, block, finish } = scenery(scene, light, shared, detail.style);
   const standing = blades(
     light,
     new T.Color(detail.style?.grass ?? paint.grass),
+    shared,
   );
   const creases = contact();
   const random = seeded(detail.circuit);
@@ -622,11 +696,16 @@ export function buildCircuit(
     uEnd = u,
     vEnd = v,
     rise = 0,
+    ridged = false,
   ) => {
     // Whatever lies on the ground is worn, unless it is loose.
-    const kind = KIND[texture[ink] ?? "paint"];
+    const kind = KIND[ridged ? "kerb" : (texture[ink] ?? "paint")];
     const along = (from: number, to: number, m: number) =>
       from + ((to - from) * (m - a)) / (b - a);
+    // A metre of lap can be 40 cm of kerb at a hairpin.
+    const scale = ridged
+      ? (lines[side].length(b) - lines[side].length(a)) / (b - a)
+      : 1;
     // Where a slanted edge crosses the 2 m at which the ground can change slope.
     const crossings = [
       [u, uEnd],
@@ -653,7 +732,8 @@ export function buildCircuit(
           beside(j, side, farEnd, high),
           beside(i, side, far, high),
           ink,
-          kind,
+          ridged ? kind + (i - a) * scale : kind,
+          ridged ? kind + (j - a) * scale : kind,
         );
       const here = [along(u, uEnd, i), along(v, vEnd, i)],
         there = [along(u, uEnd, j), along(v, vEnd, j)];
@@ -730,16 +810,19 @@ export function buildCircuit(
     bright = new T.Color("#e9e8e3");
   const len = gates.length;
   scene.add(
-    asphalt(gates, coach, light, shade, detail.style?.road, detail.tunnels),
+    asphalt(gates, coach, light, shared, detail.style?.road, detail.tunnels),
   );
+  const wood = detail.style?.trees ?? "broadleaf";
+  const palms = detail.palms ?? [];
+  const album = photograph(renderer, wood, palms.length > 0);
   const terrainHeight = landscape(
     scene,
     detail,
     gates,
     roadside,
-    random,
     light,
-    shade,
+    shared,
+    album,
   );
   for (const s of ["L", "R"] as const) {
     strip(s, 0, len, -0.1, 0.12, 0.016, detail.style?.edge ?? "edge");
@@ -1140,6 +1223,8 @@ export function buildCircuit(
         ink,
         out(to, u),
         out(to, v),
+        0,
+        true,
       );
     if (gap > KERB_FROM && !away)
       strip(
@@ -2672,14 +2757,12 @@ export function buildCircuit(
     put(0, y + h / 2, 0, w, h, 0.45, "carbon");
     put(0, y + 0.22, -0.24, w, 0.35, 0.08, "red");
   }
-  const wood = detail.style?.trees ?? "broadleaf";
   const leaf = (
     wood === "conifer"
       ? ["#46583a", "#50623f", "#3d4f33", "#5d6b46"]
       : ["#5a7140", "#667c49", "#50663a", "#6f7c4c"]
   ).map((hex) => new T.Color(hex));
-  const palms = detail.palms ?? [];
-  const woods = forest(renderer, light, wood, random, palms.length > 0);
+  const woods = forest(light, album, random);
   const palmLeaf = new T.Color(detail.style?.palmLeaf ?? "#627636");
   for (const [s, a, b, step, off, h] of palms)
     for (let m = a; m <= b; m += step) {
@@ -2709,7 +2792,36 @@ export function buildCircuit(
         );
       }
   }
-  const free = woods.finish(scene);
+  // Its own numbers, so the trees placed above stay where they are.
+  const wild = seeded(detail.circuit + 71);
+  const pick = () => leaf[Math.floor(wild() * leaf.length)];
+  // Undergrowth closes the edge of a wood, where trunks alone let you see in.
+  for (const [s, a, b, off, , tint] of detail.forest)
+    for (let m = a; m <= b; m += 1.8 + wild() * 2.4) {
+      const p = roadside(m, s, off - 1 + wild() * 3.5);
+      if (nearRoad(p.x, p.z, 5)) continue;
+      p.y = (terrainHeight(p.x, p.z) ?? p.y) - 0.3;
+      woods.scatter(
+        p,
+        1.3 + 2 * wild(),
+        tint ? new T.Color(tint) : pick(),
+        true,
+      );
+    }
+  woods.beyond();
+  for (const p of wilds(detail, gates, wild)) {
+    const y = terrainHeight(p.x, p.z);
+    if (y === undefined) continue;
+    const bush = wild() < 0.25;
+    p.y = y - 0.4;
+    woods.scatter(
+      p,
+      bush ? 2 + 2 * wild() : (wood === "conifer" ? 15 : 11) + 9 * wild(),
+      pick(),
+      bush,
+    );
+  }
+  const grown = woods.finish(scene);
   standing.finish(scene);
   creases.finish(scene);
   words.finish();
@@ -2782,5 +2894,22 @@ export function buildCircuit(
     signBoard.rotation.y = Math.atan2(f.nz, -f.nx);
     scene.add(signBoard);
   }
-  return { free, grass: standing };
+  return {
+    free() {
+      grown.free();
+      album.dispose();
+    },
+    /** Standing grass, and the woods too, for pictures that do without. */
+    set grass(on: boolean) {
+      standing.group.visible = on;
+    },
+    set trees(on: boolean) {
+      grown.drawn = on;
+    },
+    /** Thicker grass and the woods beyond, or back to the usual. */
+    set rich(on: boolean) {
+      standing.thick = on;
+      grown.wild = on;
+    },
+  };
 }

@@ -76,6 +76,8 @@ export interface Lighting {
 }
 
 const color = (hex: string) => new T.Color(hex);
+const grey = (c: T.Color) =>
+  new T.Color().setScalar(0.21 * c.r + 0.72 * c.g + 0.07 * c.b);
 const mix = (a: T.Color, b: T.Color, t: number) => a.clone().lerp(b, t);
 const smooth = T.MathUtils.smoothstep;
 const { lerp } = T.MathUtils;
@@ -154,6 +156,15 @@ export function lightingFor(
       .lerp(color("#fff3dc"), day)
       .multiplyScalar(1 - 0.9 * cloud),
   };
+  // Under cloud, dusk is only dim: its colours are above.
+  const veiled = 0.75 * cloud * (1 - night);
+  for (const c of [sky.top, sky.mid, sky.horizon])
+    c.lerp(grey(c).multiply(color("#f1f6ff")), veiled);
+  const fog = mix(
+    mix(dark[3], color(cool ? "#556882" : "#6d6a80"), 1 - night),
+    tone(mix(color("#c6d4dc"), color("#e6cbaa"), warm), 0.7),
+    day,
+  ).lerp(sky.horizon.clone().multiplyScalar(0.68), 0.9 * wet);
   return {
     lamps,
     cloud,
@@ -164,19 +175,16 @@ export function lightingFor(
       mix(color("#f3f1ff"), color(cool ? "#f4f5ff" : "#ffb98c"), 1 - night),
       mix(color("#fff3e2"), color("#ffc890"), warm),
       day,
-    ),
+      // Cloud lets through the light of the whole sky, not the sunset's.
+    ).lerp(overcast, 0.85 * cloud * (1 - night)),
     sunIntensity:
       lerp(1.9, lerp(2.6, 6, day), 1 - flood) *
       (1 - 0.72 * cloud * (1 - night)),
     disc: smooth(e, -1, 1) * (1 - smooth(cloud, 0.2, 0.7)),
     shadow: (1 - flood) * (1 - 0.88 * cloud),
     sky,
-    fog: mix(
-      mix(dark[3], color(cool ? "#556882" : "#6d6a80"), 1 - night),
-      tone(mix(color("#c6d4dc"), color("#e6cbaa"), warm), 0.7),
-      day,
-    ),
-    fogDensity: lerp(0.0009, 0.0004, day) + 0.0009 * cloud,
+    fog,
+    fogDensity: lerp(0.0009, 0.0004, day) + 0.0009 * cloud ** 2,
     veil: 0.62 * day * (1 - 0.8 * cloud) * (1 - 0.6 * smooth(e, 25, 60)),
     hemi: [
       mix(
