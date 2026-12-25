@@ -201,6 +201,12 @@ body {
 /* In the base layer so a component's `outline-none` can opt out (the command
    palette input, whose caret already shows focus). */
 @layer base {
+  /* Tailwind leaves buttons on the arrow; here they point, like links. */
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+
   :focus-visible {
     outline: 1px solid var(--color-tone-600);
     outline-offset: 1px;
