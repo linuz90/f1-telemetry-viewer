@@ -78,41 +78,44 @@ function skin(
 function closed(g: T.BufferGeometry) {
   // The first triangle reaches from the first row to the second.
   const across = g.index!.getX(1);
-  const rows = [0, g.attributes.position.count - across];
+  const { position } = g.attributes;
+  const from: number[] = [],
+    index: number[] = [];
+  for (const row of [0, position.count - across]) {
+    const ring = Array.from({ length: across }, (_, j) =>
+      new T.Vector3().fromBufferAttribute(position, row + j),
+    );
+    // An outline that ends where it began says that point twice.
+    if (ring[0].distanceTo(ring[across - 1]) < 1e-6) ring.pop();
+    // Seen flat, from the side it runs round anticlockwise.
+    const n = new T.Vector3();
+    ring.forEach((p, k) => n.add(p.clone().cross(ring[(k + 1) % ring.length])));
+    n.normalize();
+    const x = ring[1].clone().sub(ring[0]).normalize(),
+      y = n.clone().cross(x);
+    const flat = ring.map((p) => new T.Vector2(p.dot(x), p.dot(y)));
+    const start = from.length;
+    from.push(...ring.map((_, k) => row + k));
+    for (const face of T.ShapeUtils.triangulateShape(flat, [])) {
+      const anticlockwise = T.ShapeUtils.area(face.map((k) => flat[k])) > 0;
+      // The first end faces that side and the last one away from it.
+      if (anticlockwise !== !row) face.reverse();
+      index.push(...face.map((k) => start + k));
+    }
+  }
   const cap = new T.BufferGeometry();
-  // Each end's outline again, then its middle.
-  const from = rows.flatMap((row) => [
-    ...Array.from({ length: across }, (_, j) => row + j),
-    row,
-  ]);
   for (const name of ["position", "color", "finish"]) {
     const source = g.attributes[name];
-    cap.setAttribute(
-      name,
-      new T.Float32BufferAttribute(
-        from.flatMap((i) =>
-          Array.from({ length: source.itemSize }, (_, k) =>
-            source.getComponent(i, k),
-          ),
-        ),
-        source.itemSize,
+    const values = from.flatMap((i) =>
+      Array.from({ length: source.itemSize }, (_, k) =>
+        source.getComponent(i, k),
       ),
     );
+    cap.setAttribute(
+      name,
+      new T.Float32BufferAttribute(values, source.itemSize),
+    );
   }
-  const { position } = cap.attributes;
-  const index: number[] = [];
-  const p = new T.Vector3();
-  rows.forEach((_, end) => {
-    const start = end * (across + 1),
-      centre = start + across;
-    const middle = new T.Vector3();
-    for (let j = 0; j < across; j++) {
-      middle.add(p.fromBufferAttribute(position, start + j));
-      const edge = [start + j, start + ((j + 1) % across)];
-      index.push(centre, ...(end ? edge.reverse() : edge));
-    }
-    position.setXYZ(centre, ...middle.divideScalar(across).toArray());
-  });
   cap.setIndex(index);
   cap.computeVertexNormals();
   return mergeGeometries([g, cap]);
