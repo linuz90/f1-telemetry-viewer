@@ -201,7 +201,7 @@ export function addScreen(panel: T.Group, z: number, lap: ScreenLap) {
   }
 
   let painted = "",
-    paintedAt = 0;
+    paintedAt = -Infinity;
   /** `timing` repaints whatever happens, to time what driving costs. */
   return (frame: CoachFrame, moving: boolean, timing: boolean) => {
     // Sending the picture to the graphics card is dear, and the milliseconds

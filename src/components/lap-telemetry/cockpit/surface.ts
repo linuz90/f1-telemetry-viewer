@@ -28,10 +28,10 @@ type Gate = ReturnType<typeof roadSection>;
 /** Every lap metre under a tunnel's roof, and how far inside it is from 0 to 1:
  * rain and open-air light fade over the first and last 12 m. */
 export function underRoof(tunnels: Circuit["tunnels"] = []) {
-  const roofed: [metre: number, inside: number][] = [];
+  const roofed = new Map<number, number>();
   for (const [a, b] of tunnels)
     for (let m = Math.ceil(a); m < b; m++)
-      roofed.push([m, T.MathUtils.smoothstep(Math.min(m - a, b - m), 0, 12)]);
+      roofed.set(m, T.MathUtils.smoothstep(Math.min(m - a, b - m), 0, 12));
   return roofed;
 }
 
@@ -41,8 +41,8 @@ export function asphalt(
   coach: CoachModel,
   light: Lighting,
   shade: Shared,
+  roofed: ReturnType<typeof underRoof>,
   color = "#72716e",
-  tunnels: Circuit["tunnels"] = [],
 ) {
   const positions: number[] = [],
     wear: number[] = [],
@@ -63,8 +63,7 @@ export function asphalt(
   geometry.setAttribute("wear", new T.Float32BufferAttribute(wear, 4));
   geometry.setIndex(indices);
   const cover = new Float32Array(2 * (gates.length + 1));
-  for (const [m, inside] of underRoof(tunnels))
-    cover[m * 2] = cover[m * 2 + 1] = inside;
+  for (const [m, inside] of roofed) cover[m * 2] = cover[m * 2 + 1] = inside;
   geometry.setAttribute("cover", new T.BufferAttribute(cover, 1));
   const mat = new T.MeshLambertMaterial({
     color,
@@ -187,7 +186,14 @@ export function landscape(
   const samples = gates.filter(
     (_, i) => i % 9 === 0 && !detail.decks?.some(([a, b]) => i >= a && i <= b),
   );
-  hills(scene, detail, samples, light, shade.skyMap.value, album);
+  const crests = hills(
+    scene,
+    detail,
+    samples,
+    light,
+    shade.skyMap.value,
+    album,
+  );
   const cuts = (detail.terrain.cuts ?? []).flatMap(([a, b]) =>
     gates.slice(a, b).filter((_, i) => i % 5 === 0),
   );
@@ -336,8 +342,11 @@ export function landscape(
   // Under everything else, so most of it is never worked out.
   land.renderOrder = 1;
   scene.add(land);
-  return (x: number, z: number) =>
-    positions[
-      3 * (Math.round((z - z0) / step) * nx + Math.round((x - x0) / step)) + 1
-    ];
+  return {
+    crests,
+    terrainHeight: (x: number, z: number) =>
+      positions[
+        3 * (Math.round((z - z0) / step) * nx + Math.round((x - x0) / step)) + 1
+      ],
+  };
 }

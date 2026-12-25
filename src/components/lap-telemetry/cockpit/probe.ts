@@ -18,6 +18,7 @@ export function liveSurroundings() {
   });
   const cube = new T.CubeCamera(0.4, 1500, target);
   const at = new T.Vector3(Infinity, 0, 0);
+  const shown: boolean[] = [];
   let side = 0;
   const uniforms = {
     liveMap: { value: target.texture },
@@ -48,8 +49,10 @@ export function liveSurroundings() {
       at.copy(place);
       cube.position.set(place.x, place.y + 0.9, place.z);
       cube.updateMatrixWorld();
-      const shown = hidden.map((object) => object.visible);
-      for (const object of hidden) object.visible = false;
+      hidden.forEach((object, i) => {
+        shown[i] = object.visible;
+        object.visible = false;
+      });
       const previous = renderer.getRenderTarget();
       // Mipmaps wait for the last side drawn.
       const sides = moved > CUT_M ? 6 : 1;

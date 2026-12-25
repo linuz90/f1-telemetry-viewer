@@ -168,7 +168,10 @@ export function hills(
   album: Album,
 ) {
   const { ridge, rough = 1 } = detail.terrain;
-  if (ridge.length < 2) return;
+  // The trees along the crests, for pictures that do without.
+  const crests = new T.Group();
+  scene.add(crests);
+  if (ridge.length < 2) return crests;
   const trees = !!detail.style?.trees;
   const slopes = material(light, sky, album, detail.terrain, trees, false),
     fringe = material(light, sky, album, detail.terrain, trees, true);
@@ -233,6 +236,9 @@ export function hills(
           },
     );
     const n = crest.length;
+    /** Counted from halfway round a ring, so what is laid out by it runs on
+     * across the seam instead of starting over. */
+    const laid = (s: number) => (closed ? Math.abs(s - along / 2) : s);
     // How far each column's slope may run in before the circuit's own ground.
     const near = crest.map((p) => nearest(p.x, p.z));
     const inward = crest.map((p) => {
@@ -299,12 +305,12 @@ export function hills(
         positions[k] = p.x + inward[i].x * off;
         positions[k + 1] = y;
         positions[k + 2] = p.z + inward[i].z * off;
-        alongs[i * rows + r] = s;
+        alongs[i * rows + r] = laid(s);
         foot[(i * rows + r) * 2] = t;
       }
     });
     // The folds don't come round to where they began, so the seam is closed by
-    // hand; the trees on it are laid out by place, which carries straight on.
+    // hand.
     if (closed) positions.copyWithin((n - 1) * rows * 3, 0, rows * 3);
     const indices: number[] = [];
     for (let i = 1; i < n; i++)
@@ -353,7 +359,7 @@ export function hills(
         place.push(p.x, positions[k * 3 + 1] - 2 + v * FRINGE_M, p.z);
         facing.push(normal.getX(k), normal.getY(k), normal.getZ(k));
         uv.push(0, v);
-        s.push(p.along);
+        s.push(laid(p.along));
       }
       if (i) {
         const j = i * 2;
@@ -367,6 +373,7 @@ export function hills(
     line.setIndex(order);
     const edge = new T.Mesh(line, fringe);
     edge.renderOrder = 2.7 - layer * 0.2;
-    scene.add(edge);
+    crests.add(edge);
   }
+  return crests;
 }

@@ -202,7 +202,7 @@ export function addLens(
  vec4 sum=here; float all=1.;
  for(int i=0;i<16;i++){
  float a=float(i)*2.4, r=sqrt((float(i)+.5)/16.);
- vec4 s=texture2D(from,vUv+vec2(cos(a)*1.6,sin(a)*7.)*r*texel);
+ vec4 s=textureLod(from,vUv+vec2(cos(a)*1.6,sin(a)*7.)*r*texel,0.);
  float w=step(.0001,s.a)*(1.-.5*r); sum+=s*w; all+=w;
  }
  gl_FragColor=sum/all;
@@ -296,7 +296,7 @@ export function addLens(
  float all=1.;
  for(int i=0;i<14;i++){
  if(float(i)>=taps) break;
- vec4 s=texture2D(view,vUv+drift*((float(i)+dither)/taps-.5));
+ vec4 s=textureLod(view,vUv+drift*((float(i)+dither)/taps-.5),0.);
  float w=outside(s.a); c+=s.rgb*w; all+=w;
  }
  c/=all;

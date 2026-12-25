@@ -126,6 +126,7 @@ export const KIND = {
   grass: 1,
   gravel: 2,
   crowd: 3,
+  /** Plus up to 0.4 for how sheltered from the rain it is. */
   paint: 4,
   glow: 5,
   glass: 6,
@@ -300,7 +301,8 @@ export function worldMaterial(
  vec4 under=close>0.?groundAt(ground*laid,gx*laid,gy*laid,${GROUND.asphalt.layer}.):vec4(1.,0.,0.,0.);
  diffuseColor.rgb*=(.8+.32*worn)*mix(1.,under.x,.4*close);
  bump=vec3(-under.z,0.,-under.w)*.4*close*(1.-.6*rain); spark=under.x;
- film=rain*(.5+.5*smoothstep(.5,.8,noise2d(ground*.23)));
+ float dry=vKind<4.5?clamp((vKind-4.)*2.5,0.,1.):0.;
+ film=rain*(1.-dry)*(.5+.5*smoothstep(.5,.8,noise2d(ground*.23)));
  }
  if(vKind>9.5){
  // Kerbs are cast in ridges you can hear, laid across the way you drive.

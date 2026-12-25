@@ -685,6 +685,7 @@ export function buildCircuit(
       );
     };
   }
+  const roofed = underRoof(detail.tunnels);
   const strip = (
     side: Side,
     a: number,
@@ -715,6 +716,8 @@ export function buildCircuit(
       .map(([from, to]) => a + ((b - a) * (2 - from)) / (to - from));
     // Bend where the asphalt's own edge does, at whole metres.
     for (let i = a, j; i < b; i = j) {
+      // Paint under a roof stays dry, by up to this much more.
+      const dry = 0.4 * (roofed.get(Math.floor(i)) ?? 0);
       j = Math.min(
         Math.floor(i) + 1,
         b,
@@ -732,8 +735,8 @@ export function buildCircuit(
           beside(j, side, farEnd, high),
           beside(i, side, far, high),
           ink,
-          ridged ? kind + (i - a) * scale : kind,
-          ridged ? kind + (j - a) * scale : kind,
+          ridged ? kind + (i - a) * scale : kind + dry,
+          ridged ? kind + (j - a) * scale : kind + dry,
         );
       const here = [along(u, uEnd, i), along(v, vEnd, i)],
         there = [along(u, uEnd, j), along(v, vEnd, j)];
@@ -809,10 +812,7 @@ export function buildCircuit(
   const dark = new T.Color("#22252b"),
     bright = new T.Color("#e9e8e3");
   const len = gates.length;
-  scene.add(
-    asphalt(gates, coach, light, shared, detail.style?.road, detail.tunnels),
-  );
-  const roofed = underRoof(detail.tunnels);
+  scene.add(asphalt(gates, coach, light, shared, roofed, detail.style?.road));
   const wood = detail.style?.trees ?? "broadleaf";
   const palms = detail.palms ?? [];
   const album = photograph(
@@ -821,7 +821,7 @@ export function buildCircuit(
     palms.length > 0,
     detail.terrain.ridge.length > 1,
   );
-  const terrainHeight = landscape(
+  const { terrainHeight, crests } = landscape(
     scene,
     detail,
     gates,
@@ -2923,7 +2923,7 @@ export function buildCircuit(
       standing.group.visible = on;
     },
     set trees(on: boolean) {
-      grown.drawn = on;
+      grown.drawn = crests.visible = on;
     },
     /** Thicker grass and the woods beyond, or back to the usual. */
     set rich(on: boolean) {
