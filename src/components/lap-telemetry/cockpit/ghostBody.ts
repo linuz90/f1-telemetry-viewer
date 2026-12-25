@@ -1,5 +1,6 @@
 import * as T from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import {
   halo,
   haloFairing,
@@ -73,6 +74,50 @@ function skin(
   return painted(g, finishes);
 }
 
+/** Closes the two ends of a skin, or of one of the driver's own parts. */
+function closed(g: T.BufferGeometry) {
+  // The first triangle reaches from the first row to the second.
+  const across = g.index!.getX(1);
+  const rows = [0, g.attributes.position.count - across];
+  const cap = new T.BufferGeometry();
+  // Each end's outline again, then its middle.
+  const from = rows.flatMap((row) => [
+    ...Array.from({ length: across }, (_, j) => row + j),
+    row,
+  ]);
+  for (const name of ["position", "color", "finish"]) {
+    const source = g.attributes[name];
+    cap.setAttribute(
+      name,
+      new T.Float32BufferAttribute(
+        from.flatMap((i) =>
+          Array.from({ length: source.itemSize }, (_, k) =>
+            source.getComponent(i, k),
+          ),
+        ),
+        source.itemSize,
+      ),
+    );
+  }
+  const { position } = cap.attributes;
+  const index: number[] = [];
+  const p = new T.Vector3();
+  rows.forEach((_, end) => {
+    const start = end * (across + 1),
+      centre = start + across;
+    const middle = new T.Vector3();
+    for (let j = 0; j < across; j++) {
+      middle.add(p.fromBufferAttribute(position, start + j));
+      const edge = [start + j, start + ((j + 1) % across)];
+      index.push(centre, ...(end ? edge.reverse() : edge));
+    }
+    position.setXYZ(centre, ...middle.divideScalar(across).toArray());
+  });
+  cap.setIndex(index);
+  cap.computeVertexNormals();
+  return mergeGeometries([g, cap]);
+}
+
 /** Turns a part inside out: some of the driver's own face inwards, which only
  * shows from outside. */
 function flipped(g: T.BufferGeometry) {
@@ -114,13 +159,10 @@ function fin(
   thick: number,
   paint = carbon,
 ) {
-  // Both ends close to an edge.
-  const ends = [steps[0], ...steps, steps.at(-1)!];
-  return skin(
-    ends.map(([x, y, front, back], i) => {
-      const wide = i % (ends.length - 1) ? thick : 0;
+  const sides = skin(
+    steps.map(([x, y, front, back]) => {
       const at = (side: number, k: number): Point => [
-        x + (side * wide) / 2,
+        x + (side * thick) / 2,
         y,
         T.MathUtils.lerp(back, front, k),
       ];
@@ -136,9 +178,10 @@ function fin(
         at(0, 0),
       ];
     }),
-    [ends.length * 3, 16],
+    [steps.length * 3, 16],
     paint,
   );
+  return closed(sides);
 }
 
 /** An edge of a wing: its height and depth. */
@@ -180,8 +223,10 @@ function aerofoil(
       ...Array.from({ length: steps }, (_, k) => on(k + 1, -1)),
     ];
   });
-  return skin(rows, [spans, steps * 4], (u, v) =>
-    paint(Math.abs(v * 2 - 1), u * 2 - 1),
+  return closed(
+    skin(rows, [spans, steps * 4], (u, v) =>
+      paint(Math.abs(v * 2 - 1), u * 2 - 1),
+    ),
   );
 }
 
@@ -544,7 +589,7 @@ export function ghostBody(accent: string, material: T.Material) {
         u < 0.17 || u > 0.92 ? hollow : v > 0.55 || u > 0.82 ? carbon : paint,
     ),
   );
-  both(skin(FLOOR, [21, 14], carbon));
+  both(closed(skin(FLOOR, [21, 14], carbon)));
   for (const [x, z] of [
     [0.36, -1.52],
     [0.46, -1.44],
@@ -564,15 +609,18 @@ export function ghostBody(accent: string, material: T.Material) {
       carbon,
     );
 
-  // The diffuser: its shell, the dark inside, and the lip across the top.
-  both(skin(DIFFUSER, [9, 15], carbon));
+  // The diffuser: over its shell, round the rim and back through the dark
+  // inside, then the lip across the top.
   both(
     skin(
-      DIFFUSER.map((row) =>
-        drawnIn(row, [0, 0.07], row[0][2], 0.965).reverse(),
-      ),
-      [9, 15],
-      hollow,
+      [
+        ...DIFFUSER,
+        ...DIFFUSER.map((row) =>
+          drawnIn(row, [0, 0.07], row[0][2], 0.965),
+        ).reverse(),
+      ],
+      [18, 15],
+      (u) => (u < 0.6 ? carbon : hollow),
     ),
   );
   add(new T.PlaneGeometry(0.66, 0.15), hollow).position.set(0, 0.105, 0.95);
@@ -749,10 +797,10 @@ export function ghostBody(accent: string, material: T.Material) {
 
   // Halo, mirrors and the driver. No pinstripes: from another car they are
   // thinner than a pixel and break up into dots.
-  add(halo(carbon[0]));
-  add(haloFairing(carbon[0]));
+  add(closed(halo()));
+  add(haloFairing());
   add(flipped(pillar()));
-  both(flipped(winglet(carbon[0])));
+  both(flipped(winglet()));
   both(
     new RoundedBoxGeometry(0.27, 0.07, 0.1, 3, 0.022)
       .rotateY(-0.31)

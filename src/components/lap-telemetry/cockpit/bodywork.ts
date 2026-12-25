@@ -84,7 +84,7 @@ function acrossHalo(path: T.CatmullRomCurve3, t: number) {
 
 // Broad painted crown, recessed carbon underside and the small raised lip on
 // its leading edge.
-export function halo(accent: string) {
+export function halo(accent = carbon) {
   const path = haloPath();
   const spans = 112;
   return panel(
@@ -119,7 +119,7 @@ export function halo(accent: string) {
  * The fairing along the halo's outer edge: a thin wing standing clear of it,
  * cut off square just before the mirrors.
  */
-export function haloFairing(accent: string) {
+export function haloFairing(accent = carbon) {
   const path = haloPath();
   const spans = 72,
     from = 0.262;
@@ -200,7 +200,7 @@ export function pillar() {
  * The right-hand winglet beside the cockpit: it leaves the chassis upright,
  * bends over and runs out to carry the mirror.
  */
-export function winglet(accent: string) {
+export function winglet(accent = carbon) {
   const path = new T.CatmullRomCurve3([
     new T.Vector3(0.249, 0.6, -1.19),
     new T.Vector3(0.254, 0.65, -1.194),
