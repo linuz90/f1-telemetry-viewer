@@ -180,6 +180,13 @@ function readPaneVisibility(): PaneVisibility {
   ) as PaneVisibility;
 }
 
+/** What shows of the panes these laps can draw. A stored preference can hide
+ *  every one, e.g. Gap alone and then a single lap: back to the defaults. */
+export const shownPanes = (
+  available: readonly PaneId[],
+  stored: PaneVisibility,
+) => (available.some((id) => stored[id]) ? stored : DEFAULT_PANE_VISIBILITY);
+
 /** Visible trace panes, remembered across lap selections and visits. */
 export function usePaneVisibility() {
   const [visibility, setVisibility] = useState(readPaneVisibility);

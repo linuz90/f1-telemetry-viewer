@@ -44,8 +44,8 @@ import { LapTrackMap } from "./LapTrackMap";
 import { recordingLabel } from "./labels";
 import { useLapPanels, useMapLayer } from "./lapView";
 import { MAP_LAYERS, type MapLayer } from "./mapLayers";
-import { DEFAULT_PANE_VISIBILITY, PANE_IDS, usePaneVisibility } from "./panes";
-import { RoadMap } from "./RoadMap";
+import { PANE_IDS, shownPanes, usePaneVisibility } from "./panes";
+import { panelMapAspect, RoadMap } from "./RoadMap";
 import { TracePaneMenu } from "./TracePaneMenu";
 import type { TraceExtras } from "./traceLayout";
 import type { SlotLap } from "./types";
@@ -105,7 +105,7 @@ const offerName = (lap: LapCandidate) =>
  * whose line the car follows; with no line to borrow, it stands in the
  * cockpit's place and says what gets one.
  */
-function OnboardNotice({
+export function OnboardNotice({
   lap,
   recording,
   borrowed,
@@ -442,11 +442,7 @@ export function LapComparisonView({
     stops: ready && mode === "Coach" ? stops : undefined,
     checkEnds: ready ? checks.ends : undefined,
   });
-  // A stored preference can hide every pane these laps can draw, e.g. Gap
-  // alone and then a single lap; fall back to the defaults.
-  const visibility = availablePanes.some((id) => paneVisibility[id])
-    ? paneVisibility
-    : DEFAULT_PANE_VISIBILITY;
+  const visibility = shownPanes(availablePanes, paneVisibility);
   const panes = availablePanes.filter((id) => visibility[id]);
   const selectedTip = comparison?.tips.find((tip) => tip.id === selectedTipId);
   const hoveredTip = comparison?.tips.find((tip) => tip.id === hoveredTipId);
@@ -585,10 +581,7 @@ export function LapComparisonView({
   const timeLayer = !!comparison && !hideGap;
   const shownLayer: MapLayer =
     !timeLayer && mapLayer === "time" ? "laps" : mapLayer;
-  // The circuit's own shape, within what the Track panel holds well.
-  const mapAspect = trackMap
-    ? Math.min(1.6, Math.max(1.1, trackMap.bounds[2] / trackMap.bounds[3]))
-    : 1.5;
+  const mapAspect = trackMap ? panelMapAspect(trackMap) : 1.5;
 
   const tips = comparison && comparisonSlot && (
     <>

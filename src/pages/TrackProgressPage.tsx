@@ -439,7 +439,10 @@ export function TrackProgressPage() {
 
   if (loading || (!data.length && recordingsLoading))
     return pageTab === "lap-telemetry" ? (
-      <LapTelemetryLoading track={trackSourceName} />
+      <LapTelemetryLoading
+        track={trackSourceName}
+        race={urlLapKind === "race"}
+      />
     ) : (
       <TrackPageSkeleton />
     );

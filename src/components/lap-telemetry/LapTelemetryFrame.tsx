@@ -14,7 +14,6 @@ import {
   Link,
   useLocation,
   useNavigate,
-  useNavigationType,
   useSearchParams,
 } from "react-router-dom";
 import {
@@ -201,9 +200,6 @@ export function LapTelemetryFrame({
     () => 0,
   );
   const exit = useExit(exitTo);
-  // Opened from the page, it fades up from just under full size like a
-  // modal. A reload or a change of laps inside it shows it in place.
-  const opening = useNavigationType() === "PUSH";
   useLapFullScreen(true, ref);
 
   return (
@@ -212,11 +208,9 @@ export function LapTelemetryFrame({
       role="region"
       aria-label="Lap telemetry"
       tabIndex={-1}
-      className={cn(
-        "fixed inset-0 z-50 m-0 overflow-y-auto overscroll-contain bg-tone-900 outline-none lg:flex lg:flex-col lg:overflow-hidden",
-        opening &&
-          "motion-safe:transition-[opacity,scale] motion-safe:duration-200 motion-safe:ease-out motion-safe:starting:scale-98 motion-safe:starting:opacity-0",
-      )}
+      // It opens in one step, with no fade: the page behind has just dropped
+      // the tab it was on, and would show through half empty.
+      className="fixed inset-0 z-50 m-0 overflow-y-auto overscroll-contain bg-tone-900 outline-none lg:flex lg:flex-col lg:overflow-hidden"
       // Drive, inside, starts at the same edge.
       style={{ left, "--lap-window-left": `${left}px` } as CSSProperties}
     >

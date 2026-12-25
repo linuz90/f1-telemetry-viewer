@@ -135,6 +135,10 @@ export interface RoadMapProps {
   aspect?: number;
 }
 
+/** The circuit's own shape, within what the Track panel holds well. */
+export const panelMapAspect = ({ bounds }: TrackMapGeometry) =>
+  Math.min(1.6, Math.max(1.1, bounds[2] / bounds[3]));
+
 /**
  * The circuit drawn from the game's own road: both white lines, to scale.
  * Laps run on it along their recorded positions once the view is close enough

@@ -1,6 +1,7 @@
 import { PanelLeft, PanelRight, type LucideIcon } from "lucide-react";
 import {
   createContext,
+  useCallback,
   useLayoutEffect,
   useRef,
   useState,
@@ -32,9 +33,10 @@ const TRANSPORT_ALONE_PX = 48;
 /** The height the traces scroll in; null where they scroll with the page. */
 export const TracesRoomContext = createContext<number | null>(null);
 
-/** A panel fades in as it opens, so the traces making room reads as its doing. */
-const panelClass =
-  "min-w-0 transition-opacity duration-150 ease-out starting:opacity-0";
+/** A panel fades in as its toggle opens it, so the traces making room reads as
+ *  its doing. One already open as the laps arrive just stays. */
+const panelFadeClass =
+  "transition-opacity duration-150 ease-out starting:opacity-0";
 
 function panelWidths(width: number) {
   return width >= 1600 ? { tips: 384, track: 400 } : { tips: 352, track: 352 };
@@ -68,7 +70,8 @@ export function LapPanels({
   summary: ReactNode;
   /** The tips and the battery ledger; null without a lap B, which drops the Tips panel. */
   tips: ReactNode | null;
-  tipCount: number;
+  /** Absent while the laps load; the toggle keeps its place for it. */
+  tipCount?: number;
   /** Zoom presets, the pane menu and help, between the two panel toggles. */
   tools: ReactNode;
   /** The Onboard cockpit and the transport. */
@@ -95,7 +98,10 @@ export function LapPanels({
   const crowded = side && !both && wantTips && wantTrack;
   const tipsOpen = wantTips && (!crowded || stored.last === "tips");
   const trackOpen = wantTrack && (!crowded || stored.last !== "tips");
+  const [toggled, setToggled] = useState(false);
+  const panelClass = cn("min-w-0", toggled && panelFadeClass);
   const toggle = (panel: "tips" | "track") => {
+    setToggled(true);
     const open = panel === "tips" ? tipsOpen : trackOpen;
     setStored({
       ...stored,
@@ -124,6 +130,10 @@ export function LapPanels({
     .filter(Boolean)
     .join(" ");
 
+  // Known before the first frame, so what is inside is only ever laid out at
+  // its real width.
+  if (!width) return <div ref={ref} />;
+
   const panelStyle = side && !fit ? { maxHeight: PANEL_MAX_HEIGHT } : undefined;
 
   return (
@@ -145,8 +155,8 @@ export function LapPanels({
               <PanelToggle
                 icon={PanelLeft}
                 label="Tips"
-                meta={tipCount}
-                lit={tipCount > 0}
+                meta={tipCount ?? <span className="inline-block w-4.5" />}
+                lit={!!tipCount}
                 open={tipsOpen}
                 onClick={() => toggle("tips")}
               />
@@ -331,7 +341,7 @@ export function PanelToggle({
 }: {
   icon: LucideIcon;
   label: string;
-  meta?: number;
+  meta?: ReactNode;
   /** Draws the eye while closed: there is something inside worth opening. */
   lit?: boolean;
   open: boolean;
@@ -371,24 +381,33 @@ export function PanelToggle({
   );
 }
 
+/** An element's size, right from the first frame that shows. */
 function useElementSize<T extends HTMLElement>() {
-  const ref = useRef<T>(null);
+  const element = useRef<T | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
-  useLayoutEffect(() => {
-    const el = ref.current;
+  const update = useCallback(() => {
+    const el = element.current;
     if (!el) return;
-    const update = () =>
-      setSize((last) => {
-        const width = Math.floor(el.clientWidth);
-        const height = Math.floor(el.clientHeight);
-        return last.width === width && last.height === height
-          ? last
-          : { width, height };
-      });
-    update();
-    const observer = new ResizeObserver(update);
-    observer.observe(el);
-    return () => observer.disconnect();
+    const width = Math.floor(el.clientWidth);
+    const height = Math.floor(el.clientHeight);
+    setSize((last) =>
+      last.width === width && last.height === height ? last : { width, height },
+    );
   }, []);
+  // The observer alone tells a frame late, and that frame would show the
+  // cockpit at the wrong height.
+  useLayoutEffect(update);
+  const ref = useCallback(
+    (node: T) => {
+      element.current = node;
+      const observer = new ResizeObserver(update);
+      observer.observe(node);
+      return () => {
+        observer.disconnect();
+        element.current = null;
+      };
+    },
+    [update],
+  );
   return [ref, size] as const;
 }

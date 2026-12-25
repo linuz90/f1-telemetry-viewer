@@ -34,6 +34,7 @@ import {
   sameLapRef,
   serializeLapRefs,
   type LapCandidate,
+  type LapRef,
   type LapFamily,
 } from "../../analysis/lapTelemetrySelection";
 import { lapConditions } from "../../analysis/lapConditions";
@@ -50,18 +51,20 @@ import {
   useLapTraces,
 } from "../../hooks/useLapRecordings";
 import { useSessionList } from "../../hooks/useSessionList";
+import { useTrackMap } from "../../hooks/useTrackMap";
 import { useTelemetry } from "../../context/TelemetryContext";
 import { lapRecordingKeys } from "../../queries/lapRecordings";
 import type {
   LapRecordingManifest,
   LapTrace,
 } from "../../utils/lapRecording/types";
+import { referenceTrackId } from "../../utils/lapRecording/referenceLap";
 import { sessionSaveSlugs } from "../../utils/deduplicateSessions";
 import { msToLapTime } from "../../utils/format";
 import { trackPath, trackTabForSessionType } from "../../utils/routes";
-import { getTrackDisplayName } from "../../utils/tracks";
+import { getTrackDisplayName, getTrackId } from "../../utils/tracks";
 import { buttonVariants } from "../ui/Button";
-import { LoadingRegion, Skeleton } from "../ui/Skeleton";
+import { Skeleton } from "../ui/Skeleton";
 import { driverLabel, recordingLabel } from "./labels";
 import { CompareSuggestions } from "./CompareSuggestions";
 import { LapChips } from "./LapChips";
@@ -70,6 +73,8 @@ import { LapImportsRow } from "./LapImportsRow";
 import { LapPicker } from "./LapPicker";
 import { hasCockpit } from "./LapStage";
 import { LapTelemetryFrame } from "./LapTelemetryFrame";
+import { LapChipsSkeleton, LapWorkspaceSkeleton } from "./LapWorkspaceSkeleton";
+import { useLapPanels } from "./lapView";
 import { SLOT_NAMES, type SlotLap } from "./types";
 
 export type LapTelemetryScope =
@@ -110,20 +115,25 @@ function EmptyNote({ children }: { children: ReactNode }) {
   );
 }
 
-/** Stand-ins for the toolbar, tips, traces and map of `LapPanels`. */
-function WorkspaceSkeleton({ label }: { label: string }) {
-  return (
-    <LoadingRegion label={label}>
-      <div className="flex h-12 items-center">
-        <Skeleton className="h-7 w-44" />
-      </div>
-      <div className="grid gap-4 lg:grid-cols-[352px_minmax(0,1fr)_352px]">
-        <Skeleton className="h-80 rounded-xl max-lg:hidden" />
-        <Skeleton className="h-[60dvh] rounded-xl" />
-        <Skeleton className="h-80 rounded-xl max-lg:hidden" />
-      </div>
-    </LoadingRegion>
-  );
+/** A car and the one lapping it: their laps began a lap apart. */
+const isLapped = ([a, b]: readonly LapRef[]) =>
+  !!b && a.recordingSlug === b.recordingSlug && a.lapNumber !== b.lapNumber;
+
+/** The laps to hold a place for, by the URL: those it names, and the lap B a
+ *  lone one gets, except among a track page's races (`defaultComparison()`). */
+function expectedLaps(params: URLSearchParams, trackRace: boolean) {
+  const lapsParam = params.get(LAPS_QUERY_PARAM);
+  const refs = parseLapRefs(lapsParam);
+  const alone = trackRace || isSoloSelection(lapsParam);
+  const lapCount = Math.max(refs.length, alone ? 1 : 2);
+  return {
+    lapCount,
+    hideGap:
+      parseLapFocus(params.get(LAP_FOCUS_QUERY_PARAM)) !== undefined &&
+      isLapped(refs),
+    loneReference:
+      lapCount === 1 && !!refs[0] && !!referenceTrackId(refs[0].recordingSlug),
+  };
 }
 
 function trackLinks(
@@ -152,12 +162,17 @@ function trackLinks(
 export function LapTelemetryLoading({
   track,
   sessionType,
+  race = false,
 }: {
   track: string;
   sessionType?: string;
+  /** A track page's race laps. */
+  race?: boolean;
 }) {
   const { activeFormulaKey } = useTelemetry();
   const { recordings, loading } = useLapRecordingList();
+  const [searchParams] = useSearchParams();
+  const expected = expectedLaps(searchParams, race);
   const tracks =
     !loading && activeFormulaKey
       ? trackLinks(
@@ -167,8 +182,18 @@ export function LapTelemetryLoading({
         )
       : undefined;
   return (
-    <LapTelemetryFrame track={track} tracks={tracks}>
-      <WorkspaceSkeleton label="Loading recorded laps" />
+    <LapTelemetryFrame
+      track={track}
+      tracks={tracks}
+      // A track page picks between qualifying and race there.
+      leading={!sessionType && <Skeleton className="h-9.5 w-38" />}
+      summary={<LapChipsSkeleton count={expected.lapCount} />}
+    >
+      <LapWorkspaceSkeleton
+        label="Loading recorded laps"
+        track={track}
+        {...expected}
+      />
     </LapTelemetryFrame>
   );
 }
@@ -452,12 +477,8 @@ export function LapTelemetrySection({
     selected.length === urlRefs.length &&
     selected.every((candidate, i) => sameLapRef(candidate.ref, urlRefs[i]));
   const incidentAtM = focusMatches ? focusAtM : undefined;
-  // A car and the one lapping it: their laps began a lap apart.
   const lappedIncident =
-    incidentAtM !== undefined &&
-    selected.length === 2 &&
-    selected[0].ref.recordingSlug === selected[1].ref.recordingSlug &&
-    selected[0].ref.lapNumber !== selected[1].ref.lapNumber;
+    incidentAtM !== undefined && isLapped(selected.map(({ ref }) => ref));
 
   // Selected laps' manifests carry track length, sectors and weather.
   const { manifests: selectedManifests, failed: failedSelectedManifests } =
@@ -730,12 +751,40 @@ export function LapTelemetrySection({
     leading: source,
   };
 
+  // The road and the line lap A follows decide whether there is an onboard,
+  // so the laps wait for both rather than move down for it once they show.
+  // After that they stay, even while another line loads.
+  const trackMap = useTrackMap(frame.track || undefined);
+  const [panels] = useLapPanels();
+  const wantStage =
+    hasCockpit(getTrackId(frame.track)) && (panels.onboard ?? true);
+  const expected = expectedLaps(
+    searchParams,
+    scope.kind === "track" && scope.sessionKind === "race",
+  );
+  const lapCount = slots.length || expected.lapCount;
+  // A new spot on the same laps opens afresh, zoom and all.
+  const viewKey = `${selectionKey}@${incidentAtM ?? ""}`;
+  const [shownKey, setShownKey] = useState<string>();
+  const settled =
+    (!frame.track || trackMap !== undefined) &&
+    !(wantStage && onboardOffer.pending);
+  const shownLaps = settled || shownKey === viewKey ? preparedLaps : null;
+  if (shownLaps && shownKey !== viewKey) setShownKey(viewKey);
+
   // The window covers its page, so every state below says what is happening
   // rather than leaving it blank.
   if (recordingsLoading) {
     return (
-      <LapTelemetryFrame {...frame}>
-        <WorkspaceSkeleton label="Loading recorded laps" />
+      <LapTelemetryFrame
+        {...frame}
+        summary={<LapChipsSkeleton count={lapCount} />}
+      >
+        <LapWorkspaceSkeleton
+          label="Loading recorded laps"
+          track={frame.track}
+          {...expected}
+        />
       </LapTelemetryFrame>
     );
   }
@@ -838,7 +887,9 @@ export function LapTelemetrySection({
         !manifests.has(recording.id) && !failedManifests.has(recording.id),
     );
   const loading =
-    !prepared && (urlPending || selected.length > 0 || awaitingSessionLaps);
+    !shownLaps &&
+    !traceFailed &&
+    (urlPending || selected.length > 0 || awaitingSessionLaps);
   // Nothing resolved to a lap A: a manifest failed, or a linked lap is gone.
   const nothingSelected = selected.length === 0 && !loading;
 
@@ -907,10 +958,14 @@ export function LapTelemetrySection({
     <LapTelemetryFrame
       {...frame}
       summary={
-        <>
-          {chips}
-          {suggestions}
-        </>
+        loading && slots.length === 0 ? (
+          <LapChipsSkeleton count={lapCount} />
+        ) : (
+          <>
+            {chips}
+            {suggestions}
+          </>
+        )
       }
       action={
         analyzerUrl && (
@@ -938,14 +993,26 @@ export function LapTelemetrySection({
             : "No complete lap to show here yet."}
         </EmptyNote>
       )}
-      {loading && <WorkspaceSkeleton label="Loading lap traces" />}
+      {loading && (
+        <LapWorkspaceSkeleton
+          label="Loading lap traces"
+          track={frame.track}
+          {...expected}
+          {...(selected.length > 0 && {
+            lapCount,
+            loneReference: lapCount === 1 && !!selected[0].recording.reference,
+          })}
+          onboard={
+            selected[0]?.recording.position === false ? onboard : undefined
+          }
+        />
+      )}
 
-      {preparedLaps && (
+      {shownLaps && (
         <LapComparisonView
-          // A new spot on the same laps opens afresh, zoom and all.
-          key={`${selectionKey}@${incidentAtM ?? ""}`}
+          key={viewKey}
           slots={slots}
-          laps={preparedLaps}
+          laps={shownLaps}
           loadedLaps={loadedLaps}
           incidentAtM={incidentAtM}
           hideGap={lappedIncident}
@@ -966,7 +1033,7 @@ export function LapTelemetrySection({
           }}
         />
       )}
-      {!preparedLaps && <LapImportsRow slugs={trackSlugs} />}
+      {!shownLaps && !loading && <LapImportsRow slugs={trackSlugs} />}
 
       {pickerSlot !== null && family && (
         <LapPicker

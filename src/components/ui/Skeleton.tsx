@@ -25,14 +25,18 @@ export function Skeleton({
 
 /**
  * Wraps the skeletons that stand in for one loading surface: one status for
- * assistive tech, and the delayed reveal (`loading-reveal` in `index.css`).
+ * assistive tech, and the delayed reveal (`loading-reveal` in `index.css`),
+ * unless they show at once.
  */
 export function LoadingRegion({
   label,
+  immediate = false,
   className,
   children,
 }: {
   label: string;
+  /** For a surface that opens on its skeletons, blank without them. */
+  immediate?: boolean;
   className?: string;
   children: ReactNode;
 }) {
@@ -41,7 +45,7 @@ export function LoadingRegion({
       role="status"
       aria-label={label}
       aria-busy
-      className={cn("loading-reveal", className)}
+      className={cn(!immediate && "loading-reveal", className)}
     >
       {children}
     </div>

@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery } from "@tanstack/react-query";
 import {
   Check,
   X,
@@ -49,6 +49,22 @@ const circuits = import.meta.glob<Circuit>("../../assets/cockpit/*.json", {
 });
 const circuitPath = (id: string) => `../../assets/cockpit/${id}.json`;
 export const hasCockpit = (id: string) => circuitPath(id) in circuits;
+
+/** A layout's circuit and the WebGL renderer, on demand. */
+export const cockpitQueryOptions = (layout: string) =>
+  queryOptions({
+    queryKey: ["lap-coach", layout],
+    queryFn: async () => {
+      const [track, { createRenderer }, interval] = await Promise.all([
+        circuits[circuitPath(layout)](),
+        import("./cockpit/renderer"),
+        screenInterval(),
+      ]);
+      return { track, createRenderer, interval };
+    },
+    staleTime: Infinity,
+    retry: false,
+  });
 const leads = [0, 0.5, 1, 2];
 type Range = [number, number];
 type Mode = "Coach" | "Free";
@@ -68,6 +84,44 @@ const wideLabel = "@min-[520px]:@max-3xl:sr-only";
  */
 const viewSize =
   "aspect-[2/1] max-h-[52dvh] w-full in-data-split:aspect-auto in-data-split:h-(--stage-height) in-data-split:max-h-none";
+
+/** The cockpit's place, with the row a phone gives its HUD (`coach.css`). */
+function CockpitSkeleton() {
+  return (
+    <div className="overflow-hidden rounded-xl">
+      <Skeleton className={cn("coach-view rounded-xl", viewSize)} />
+    </div>
+  );
+}
+
+/** The stage before its laps are here. */
+export function LapStageSkeleton({
+  open,
+  pair,
+  notice,
+}: {
+  open: boolean;
+  /** Two laps: a phone's transport needs a third row for their controls. */
+  pair: boolean;
+  notice?: ReactNode;
+}) {
+  return (
+    <div className="@container shrink-0 space-y-1.5">
+      {notice}
+      {open && <CockpitSkeleton />}
+      <div
+        className={cn(
+          "coach-controls rounded-xl bg-tone-950/40",
+          !open
+            ? "@max-[520px]:h-14.5"
+            : pair
+              ? "@max-[520px]:h-22"
+              : "@max-[520px]:h-15.5",
+        )}
+      />
+    </div>
+  );
+}
 
 interface Props {
   layout: string;
@@ -429,19 +483,7 @@ type CockpitProps = Props & {
 /** Loads the layout's circuit and the WebGL renderer, then the cockpit. */
 function LapCockpit(props: CockpitProps) {
   const { layout } = props;
-  const query = useQuery({
-    queryKey: ["lap-coach", layout],
-    queryFn: async () => {
-      const [track, { createRenderer }, interval] = await Promise.all([
-        circuits[circuitPath(layout)](),
-        import("./cockpit/renderer"),
-        screenInterval(),
-      ]);
-      return { track, createRenderer, interval };
-    },
-    staleTime: Infinity,
-    retry: false,
-  });
+  const query = useQuery(cockpitQueryOptions(layout));
   if (query.isError)
     return (
       <div className="p-3 text-xs text-tone-400">
@@ -451,7 +493,7 @@ function LapCockpit(props: CockpitProps) {
         </button>
       </div>
     );
-  if (!query.data) return <Skeleton className={cn(viewSize, "rounded-xl")} />;
+  if (!query.data) return <CockpitSkeleton />;
   return <Cockpit {...props} {...query.data} />;
 }
 
@@ -491,6 +533,9 @@ function Cockpit({
   const tag = useRef<HTMLSpanElement>(null);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
+  // Building the scene takes a moment. Until its first picture is drawn the
+  // skeleton's look holds the place, then the picture and the HUD fade in.
+  const [drawn, setDrawn] = useState(false);
   const model = useMemo(
     () => buildLapCoach(series, lines, track.edges, batteryMj),
     [series, lines, track, batteryMj],
@@ -583,6 +628,7 @@ function Cockpit({
           "The onboard view needs WebGL 2. Check hardware acceleration.",
         );
       }
+      setDrawn(true);
     });
     return () => {
       onReady(false);
@@ -614,13 +660,15 @@ function Cockpit({
   return (
     <div
       className={cn(
-        "lap-coach overflow-hidden bg-zinc-950 text-white",
+        "lap-coach overflow-hidden text-white transition-colors duration-150",
+        drawn ? "bg-zinc-950" : "bg-tone-800/60 motion-safe:animate-pulse",
         drive ? "flex min-h-0 flex-1 flex-col" : "relative rounded-xl",
       )}
     >
       <div
         className={cn(
-          "coach-view relative",
+          "coach-view relative transition-opacity duration-150",
+          !drawn && "opacity-0",
           drive ? "min-h-0 flex-1" : viewSize,
         )}
       >
