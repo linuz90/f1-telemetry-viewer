@@ -40,8 +40,8 @@ const across = (metres: number) => `${(metres / SPAN_M) * 100}%`;
 const height = (pct: number) => 100 - Math.min(100, Math.max(0, pct));
 
 /**
- * Lap A's throttle (green) and brake (red) along the road, over lap B's pedals
- * in B's colour, with A's gear changes numbered underneath. The line marks the car; what
+ * Lap A's throttle (green) and brake (red) along the road, over lap B's in the
+ * same colours, dashed and dim, with A's gear changes numbered underneath. The line marks the car; what
  * lies past it is the road still to come, dimmed.
  */
 export function PedalTrace({
@@ -65,16 +65,23 @@ export function PedalTrace({
   const to = Math.min(grid.length - 1, lowerBound(grid, start + SPAN_M));
   const point = (values: Float32Array, i: number) =>
     `${(grid[i] - start).toFixed(1)} ${height(values[i]).toFixed(1)}`;
-  const line = (values: Float32Array) => {
+  const line = (values: Float32Array, first = from) => {
     let path = "";
     let down = false;
-    for (let i = from + 1; i <= to; i++) {
+    for (let i = first + 1; i <= to; i++) {
       const pressed = Math.max(values[i - 1], values[i]) > PRESSED_PCT;
       if (pressed)
         path += `${down ? "" : `M${point(values, i - 1)}`}L${point(values, i)}`;
       down = pressed;
     }
     return path;
+  };
+  // From where the pedal went down, off the graph or not: dashes count from a
+  // line's start, so cutting it at the edge would make them crawl in playback.
+  const pressedFrom = (values: Float32Array) => {
+    let i = from;
+    while (i > 0 && values[i] > PRESSED_PCT) i--;
+    return i;
   };
   const area = (values: Float32Array) => {
     let path = `M${(grid[from] - start).toFixed(1)} 100`;
@@ -83,8 +90,16 @@ export function PedalTrace({
   };
   const pedals = a &&
     at !== null && [
-      { values: a.channels.throttle, color: CHART_THEME.ahead },
-      { values: a.channels.brake, color: CHART_THEME.behind },
+      {
+        values: a.channels.throttle,
+        other: b?.channels.throttle,
+        color: CHART_THEME.ahead,
+      },
+      {
+        values: a.channels.brake,
+        other: b?.channels.brake,
+        color: CHART_THEME.behind,
+      },
     ];
   return (
     <div className={cn("relative", className)} aria-hidden>
@@ -108,16 +123,23 @@ export function PedalTrace({
               {pedals.map(({ values, color }) => (
                 <path key={color} d={area(values)} fill={color} opacity=".15" />
               ))}
-              {b &&
-                [b.channels.throttle, b.channels.brake].map((values, i) => (
-                  <path
-                    key={i}
-                    d={line(values)}
-                    className="stroke-chart-compare"
-                    style={{ strokeWidth: ".12em" }}
-                    vectorEffect="non-scaling-stroke"
-                  />
-                ))}
+              {pedals.map(
+                ({ other, color }) =>
+                  other && (
+                    <path
+                      key={color}
+                      d={line(other, pressedFrom(other))}
+                      stroke={color}
+                      opacity=".7"
+                      style={{
+                        strokeWidth: ".12em",
+                        strokeDasharray: ".32em .24em",
+                      }}
+                      strokeLinecap="butt"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  ),
+              )}
               {pedals.map(({ values, color }) => (
                 <path
                   key={color}
