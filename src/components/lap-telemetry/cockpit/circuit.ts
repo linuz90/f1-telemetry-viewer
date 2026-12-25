@@ -686,6 +686,12 @@ export function buildCircuit(
     };
   }
   const roofed = underRoof(detail.tunnels);
+  /** How dry a roof keeps paint, up to the 0.4 its kind can carry. */
+  const dry = (m: number) => {
+    const from = Math.floor(m);
+    const [a, b] = [from, from + 1].map((k) => roofed.get(k) ?? 0);
+    return 0.4 * T.MathUtils.lerp(a, b, m - from);
+  };
   const strip = (
     side: Side,
     a: number,
@@ -716,8 +722,6 @@ export function buildCircuit(
       .map(([from, to]) => a + ((b - a) * (2 - from)) / (to - from));
     // Bend where the asphalt's own edge does, at whole metres.
     for (let i = a, j; i < b; i = j) {
-      // Paint under a roof stays dry, by up to this much more.
-      const dry = 0.4 * (roofed.get(Math.floor(i)) ?? 0);
       j = Math.min(
         Math.floor(i) + 1,
         b,
@@ -735,8 +739,8 @@ export function buildCircuit(
           beside(j, side, farEnd, high),
           beside(i, side, far, high),
           ink,
-          ridged ? kind + (i - a) * scale : kind + dry,
-          ridged ? kind + (j - a) * scale : kind + dry,
+          ridged ? kind + (i - a) * scale : kind + dry(i),
+          ridged ? kind + (j - a) * scale : kind + dry(j),
         );
       const here = [along(u, uEnd, i), along(v, vEnd, i)],
         there = [along(u, uEnd, j), along(v, vEnd, j)];

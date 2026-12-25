@@ -85,21 +85,22 @@ function material(
  ${LEAVES}
  ${SKY}
  void main(){
+ float along=abs(vAlong);
  vec3 look=vWorld-cameraPosition; float away=length(look); look/=away;
  vec3 slope=normalize(vWay);
  // Woods give way to meadows towards the valley.
- float open_=noise2d(vec2(vAlong*.0023,vWorld.y*.009))*.5+noise2d(vec2(vAlong*.008,vWorld.y*.026)+9.)*.3+noise2d(vWorld.xz*.036)*.13+noise2d(vWorld.xz*.14)*.07;
+ float open_=noise2d(vec2(along*.0023,vWorld.y*.009))*.5+noise2d(vec2(along*.008,vWorld.y*.026)+9.)*.3+noise2d(vWorld.xz*.036)*.13+noise2d(vWorld.xz*.14)*.07;
  float cleared=smoothstep(0.,.03,open_-.12*bare-mix(.86,.57,smoothstep(.15,.95,vFoot)))*wooded+1.-wooded;
- vec2 tread=vec2(vAlong,vWorld.y);
+ vec2 tread=vec2(along,vWorld.y);
  // Shade of passing clouds.
  float shade=mix(1.,.42,smoothstep(.52,.68,noise2d(vWorld.xz*.0013+31.)*.7+noise2d(vWorld.xz*.0045)*.3)*(1.-cloud));
  vec3 lit=sun*shade;
  #ifdef FRINGE
  // Single trees along the crest, three rows of them.
  vec4 tree=vec4(0.); float grey=1.;
- vec2 dx=vec2(dFdx(vAlong),dFdx(vUp)), dy=vec2(dFdy(vAlong),dFdy(vUp));
+ vec2 dx=vec2(dFdx(along),dFdx(vUp)), dy=vec2(dFdy(along),dFdy(vUp));
  for(int k=0;k<3;k++){
- float x=vAlong/6.4+float(k)*.36, id=floor(x), f=fract(x)-.5;
+ float x=along/6.4+float(k)*.36, id=floor(x), f=fract(x)-.5;
  float r=hash2(vec2(id,float(k)*17.+3.)), s=(.42+.5*r)*(.6+.75*noise2d(vec2(id*.13,float(k)*5.))), q=hash2(vec2(id*3.,float(k)*11.+8.));
  f=(f+(q-.5)*.3)*(q<.5?-1.:1.)*6.4/(${FRINGE_M.toFixed(1)}*s*.86);
  float up=vUp/s;
@@ -137,10 +138,10 @@ function material(
  vec3 turf=field*(lit*max(0.,dot(slope,key))+mix(below,above,.5+.5*slope.y));
  c=mix(c,turf,smoothstep(.35,.65,cleared+(t.r-.6)*.5));
  if(bare>.5){
- float ledge=noise2d(vec2(vAlong*.004,vWorld.y*.03))*.6+noise2d(vec2(vAlong*.021,vWorld.y*.09))*.4;
+ float ledge=noise2d(vec2(along*.004,vWorld.y*.03))*.6+noise2d(vec2(along*.021,vWorld.y*.09))*.4;
  float crag=smoothstep(.42,.55,ledge+.0009*(vWorld.y-120.)+(t.r-.6)*.12);
  // Rock falls in buttresses, each with a lit side and one in shade.
- vec2 e=vec2(.9,0.); vec2 face=vec2(vAlong*.045,vWorld.y*.02);
+ vec2 e=vec2(.9,0.); vec2 face=vec2(along*.045,vWorld.y*.02);
  float r0=noise2d(face)*.6+noise2d(face*3.1)*.3+noise2d(face*9.)*.1;
  float r1=noise2d(face+e.xy*.25)*.6+noise2d((face+e.xy*.25)*3.1)*.3+noise2d(face*9.+2.)*.1;
  vec3 rn=normalize(slope+right*(r0-r1)*2.4+vec3(0.,(r0-.5)*.8,0.));
@@ -236,9 +237,9 @@ export function hills(
           },
     );
     const n = crest.length;
-    /** Counted from halfway round a ring, so what is laid out by it runs on
-     * across the seam instead of starting over. */
-    const laid = (s: number) => (closed ? Math.abs(s - along / 2) : s);
+    /** Counted either way from halfway round a ring, so what is laid out by
+     * its size runs on across the seam instead of starting over. */
+    const laid = (s: number) => (closed ? s - along / 2 : s);
     // How far each column's slope may run in before the circuit's own ground.
     const near = crest.map((p) => nearest(p.x, p.z));
     const inward = crest.map((p) => {
