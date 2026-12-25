@@ -18,6 +18,7 @@
     "scripts/check-lap-telemetry.ts",
     "scripts/dev-port.ts",
     "scripts/dev-server-port.ts",
+    "scripts/generate-landing-cards.ts",
     "scripts/generate-track-geometry.ts",
     "tests/**/*",
     "src/plugin/**/*",

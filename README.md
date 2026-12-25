@@ -38,11 +38,11 @@ Supports recent F1 and F2 telemetry, including the **2026 Season Pack**.
 
 ## Three Ways To Use It
 
-| Mode                                         | Best for                                | How it works                                                                   |
-| -------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------ |
-| [Hosted demo](https://telemetry.fabrizio.so) | Trying it, or a quick look at your data | Sample data loads first; drag in `.json`, `.pngt` or `.zip` files to see yours |
-| Local                                        | Your full telemetry folder              | Set `TELEMETRY_DIR` and run `pnpm dev`                                         |
-| Self-hosted                                  | An always-on machine or NAS             | Build once, then `pnpm start` serves the app and the telemetry API             |
+| Mode                                         | Best for                                | How it works                                                                        |
+| -------------------------------------------- | --------------------------------------- | ----------------------------------------------------------------------------------- |
+| [Hosted demo](https://telemetry.fabrizio.so) | Trying it, or a quick look at your data | Explore the demo sessions, or drag in `.json`, `.pngt` or `.zip` files to see yours |
+| Local                                        | Your full telemetry folder              | Set `TELEMETRY_DIR` and run `pnpm dev`                                              |
+| Self-hosted                                  | An always-on machine or NAS             | Build once, then `pnpm start` serves the app and the telemetry API                  |
 
 It also ships inside Pits n' Giggles as its save viewer.
 
@@ -132,6 +132,7 @@ pnpm build                   # Type-check and build
 pnpm test                    # All focused test suites
 pnpm test:<suite>            # One suite; package.json lists them
 pnpm generate-demo           # Rebuild public/demo/ from real sessions
+pnpm generate-landing        # Rebuild the landing page's cards from public/demo/
 pnpm find-session <slug>     # Resolve a session URL or slug to its JSON file
 ```
 

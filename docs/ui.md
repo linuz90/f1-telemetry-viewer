@@ -23,6 +23,16 @@ Page, chart and styling rules for the viewer. Keep this file current when a rule
 - `src/components/ui/pageTabs.ts` owns the sticky tab bar shared by session and track pages and its tab-switch scroll. A sticky element or scroll target inside a tab panel takes its offset from there so it clears the stuck bar.
 - Lap telemetry is a window of its own over the page, with its own header and Exit instead of the top bar, page header and tabs ([lap-telemetry.md](lap-telemetry.md#picking-and-showing-laps)).
 
+## Landing page
+
+`/` is `LandingPage` while the app runs on the bundled demo (`mode === "demo"`), so only the hosted site has it. Opening telemetry turns `/` into the Sessions page, as it always is with the local API and in Pits n' Giggles.
+
+- Every demo page carries `DemoBar`, with the way back to `/` and the way in with your own files. In the demo the top bar's logo goes to `/` too.
+- The hero is `OnboardBackdrop`: a light still first, then the live lap over it on the same frame. The still stays with reduced motion, data saver, no WebGL or a lost GPU. A button pauses the lap, since it plays beside text. The lap is the Red Bull Ring's built-in reference lap, a hundredth of the size of the demo's own recording.
+- The still is wider and taller than any window and is laid out from the renderer's own camera (`cockpit/view.ts`), so the fade lines up at every size. Take a new one when that circuit, the car, the lighting or `LANDING_START_M` changes: `/ui-debug` → Save the landing still, then `magick onboard.png -resize 2000x -quality 42 src/assets/landing/onboard.avif`, and `-resize 1100x` for `onboard-small.avif`.
+- The cards are pictures of the app drawn by its own charts, so nothing in them is a link: the charts are `inert`, the words around them are not. Their numbers are the demo's, worked out ahead of time into `src/assets/landing/cards.json` by `pnpm generate-landing`, so the page never downloads a session. Nothing mounted there may call `useLapRecordingList()`, which fetches the demo's 3 MB recording. Run it when an analysis they show changes; `pnpm generate-demo` ends with it.
+- Landing cards use `showcaseCardClass`; the app's own cards stay `cardSurface`.
+
 ## Charts
 
 - Anything per lap is drawn by `LapChart`: a line on a normal time axis (quicker laps lower, pit and SC laps in an "off scale" gutter above), the compound strip beneath, SC/VSC as grey washes, pit hairlines, and the driver's own events lane. A faded dot is a lap Race Pace leaves out (`buildDriverLapSeries()`), a flat line a stint average. Stacked panels (position over lap time) are labelled and spaced apart.

@@ -13,6 +13,7 @@ import { Layout } from "./components/Layout";
 import { LoadingRegion } from "./components/ui/Skeleton";
 import { SessionsPage } from "./pages/SessionsPage";
 import { FormPage } from "./pages/FormPage";
+import { LandingPage } from "./pages/LandingPage";
 import { TracksPage } from "./pages/TracksPage";
 import { SessionPage } from "./pages/SessionPage";
 import { TrackProgressPage } from "./pages/TrackProgressPage";
@@ -59,6 +60,7 @@ function AppRoutes() {
   return (
     <>
       <Routes>
+        {mode === "demo" && <Route index element={<LandingPage />} />}
         <Route element={<Layout />}>
           {UiDebugPage && (
             <Route
@@ -70,7 +72,9 @@ function AppRoutes() {
               }
             />
           )}
-          <Route index element={<DefaultScopeRedirect />} />
+          {mode !== "demo" && (
+            <Route index element={<DefaultScopeRedirect />} />
+          )}
           <Route path="sessions/:slug" element={<SessionSlugRedirect />} />
           <Route
             path=":formulaKey"

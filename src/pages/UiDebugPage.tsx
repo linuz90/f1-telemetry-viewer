@@ -1,6 +1,6 @@
 import { wellClass } from "../components/ui/surfaces";
 import { Flag, Gauge, Search, Timer } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Panel } from "../components/ui/Panel";
 import { CompoundStatCard } from "../components/CompoundStatCard";
 import { TyreLifeEvidenceBar } from "../components/track/TyreLifeEvidenceBar";
@@ -41,6 +41,14 @@ import { prepareLap } from "../analysis/lapTelemetryAnalysis";
 import type { WorthItem } from "../analysis/worthALook";
 import type { LapCandidate } from "../analysis/lapTelemetrySelection";
 import { LAP_SLOT_COLORS } from "../constants/colors";
+import {
+  STILL_HALF_HEIGHT,
+  STILL_HALF_WIDTH,
+} from "../components/landing/OnboardBackdrop";
+import {
+  LANDING_START_M,
+  useLandingLap,
+} from "../components/landing/useLandingLap";
 import {
   syntheticLap,
   type SyntheticLapOptions,
@@ -213,6 +221,10 @@ export function UiDebugPage() {
           hunting for the perfect session file.
         </p>
       </header>
+
+      <DebugSection file="OnboardBackdrop.tsx">
+        <LandingStill />
+      </DebugSection>
 
       <DebugSection
         files={[
@@ -723,6 +735,46 @@ const lapTelemetryFixture = (() => {
   });
   return { laps, slots };
 })();
+
+/**
+ * Takes the landing page's still (docs/ui.md, Landing page), on the frame its
+ * live lap starts from. Take a new one when the circuit, the car or the
+ * lighting changes.
+ */
+function LandingStill() {
+  const lap = useLandingLap();
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const take = () => {
+    const el = canvas.current;
+    if (!lap || !el) return;
+    const view = lap.createView(el);
+    // Its best level, so the still has every detail the live view can.
+    view.use(3);
+    view.resize(el.clientWidth, el.clientHeight, STILL_HALF_WIDTH);
+    view.draw(lap.coach.sample(LANDING_START_M, 0), true);
+    el.toBlob((blob) => {
+      view.dispose();
+      if (!blob) return;
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(blob);
+      link.download = "onboard.png";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+    });
+  };
+  return (
+    <div className="space-y-3">
+      <Button onClick={take} disabled={!lap}>
+        Save the landing still
+      </Button>
+      <canvas
+        ref={canvas}
+        className="lap-coach w-275"
+        style={{ aspectRatio: STILL_HALF_WIDTH / STILL_HALF_HEIGHT }}
+      />
+    </div>
+  );
+}
 
 function DebugSection({
   file,

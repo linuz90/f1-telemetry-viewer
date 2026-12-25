@@ -49,6 +49,10 @@ const circuits = import.meta.glob<Circuit>("../../assets/cockpit/*.json", {
 });
 const circuitPath = (id: string) => `../../assets/cockpit/${id}.json`;
 export const hasCockpit = (id: string) => circuitPath(id) in circuits;
+/** Every circuit with a cockpit, reversed layouts left out. */
+export const COCKPIT_CIRCUITS = Object.keys(circuits)
+  .map((path) => path.slice(path.lastIndexOf("/") + 1, -".json".length))
+  .filter((id) => !id.endsWith("-reverse"));
 
 /** A layout's circuit and the WebGL renderer, on demand. */
 export const cockpitQueryOptions = (layout: string) =>
