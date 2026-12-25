@@ -1,6 +1,7 @@
 import type { TelemetrySession } from "../types/telemetry";
 import type { LapTrace } from "../utils/lapRecording/types";
 import { getRaceControlEvents } from "../utils/raceControl";
+import { isRaceSessionType } from "../utils/sessionTypes";
 import { driverRaceClock, type IncidentLap } from "./raceIncidents";
 
 /**
@@ -26,6 +27,10 @@ const CLOCK_SLACK_S = 0.5;
 export type LapSpans = readonly (readonly [from: number, to: number])[];
 
 export const WHOLE_LAP: LapSpans = [[0, Number.POSITIVE_INFINITY]];
+
+/** Outside races it is unlocked throughout, whoever is ahead. */
+export const overtakeAlwaysOn = (sessionType: string) =>
+  !isRaceSessionType(sessionType);
 
 export const inSpans = (spans: LapSpans | undefined, d: number) =>
   !!spans?.some(([from, to]) => d >= from && d < to);

@@ -12,7 +12,8 @@ import {
   isRaceSessionType,
 } from "../utils/sessionTypes";
 import type { TrackCorner } from "../utils/tracks";
-import { BOOST_MODE, ersModeLabel } from "./lapEnergy";
+import { BOOST_MODE, ersModeLabel, shownErsMode } from "./lapEnergy";
+import { overtakeAlwaysOn } from "./overtakeMode";
 import { unwrapAngles, type TrackMapZone } from "./trackMap";
 
 /**
@@ -2053,6 +2054,8 @@ interface BatteryFact {
   fact: string;
   /** It should have made lap A the quicker one. */
   helps: boolean;
+  /** Lap distance it holds from, metres. It explains no time before that. */
+  fromM: number;
 }
 
 /**
@@ -2066,10 +2069,13 @@ function modeFact(
   /** The tip's own stretch, as grid points. */
   [start, to]: readonly [number, number],
   is2026: boolean,
-): BatteryFact & {
-  /** How far Boost differed, 0 when neither lap was on it there. */
-  boostM: number;
-} {
+  boostName: string,
+):
+  | (Omit<BatteryFact, "fromM"> & {
+      /** How far Boost differed, 0 when neither lap was on it there. */
+      boostM: number;
+    })
+  | undefined {
   const modes = [a, b].map((lap) => Math.round(lap[apartAt]));
   const boost = modes.includes(BOOST_MODE);
   if (!boost && modes.every((mode) => mode > 0)) {
@@ -2089,16 +2095,18 @@ function modeFact(
   let extraM = 0;
   for (let i = from; i < to; i++)
     extraM += (Number(on(a, i)) - Number(on(b, i))) * GRID_STEP_M;
-  // One lap switched first; how much further on did the other follow?
+  // One lap switched first; how much further on did the other follow? Only
+  // where both were seen in the same state before it.
   const wasOn = from > 0 && on(a, from - 1);
+  const together = from > 0 && on(b, from - 1) === wasOn;
   const first = on(a, from) !== wasOn;
   let followed = from;
   while (followed < to && on(first ? b : a, followed) === wasOn) followed++;
   const laterM = (followed - from) * GRID_STEP_M;
   // Much the same amount, only moved along the road.
-  if (followed < to && Math.abs(extraM) < laterM / 2) {
+  if (together && followed < to && Math.abs(extraM) < laterM / 2) {
     const verb = boost
-      ? `switched ${ersModeLabel(BOOST_MODE, is2026)} ${wasOn ? "off" : "on"}`
+      ? `switched ${boostName} ${wasOn ? "off" : "on"}`
       : `${wasOn ? "stopped" : "started"} deploying`;
     return {
       fact: `${verb} ${fmtM(laterM)} ${first ? "earlier" : "later"}`,
@@ -2106,11 +2114,27 @@ function modeFact(
       boostM: boost ? laterM : 0,
     };
   }
-  const verb = boost ? `used ${ersModeLabel(BOOST_MODE, is2026)}` : "deployed";
+  if (Math.abs(extraM) < MODE_HOLD_M) return undefined;
+  const verb = boost ? `used ${boostName}` : "deployed";
   return {
     fact: `${verb} for ${fmtM(extraM)} ${extraM > 0 ? "more" : "less"}`,
     helps: extraM > 0,
     boostM: boost ? Math.abs(extraM) : 0,
+  };
+}
+
+/**
+ * What the manual burst is called on both laps. Overtake Mode comes and goes
+ * in a race, so there it goes by the button's own name.
+ */
+function burstName(a: PreparedLap, b: PreparedLap) {
+  const is2026 =
+    getFormulaComparisonKey(a.context.formula) === F1_26_COMPARISON_KEY;
+  const unlocked =
+    is2026 && [a, b].every((lap) => overtakeAlwaysOn(lap.context.sessionType));
+  return {
+    is2026,
+    boostName: ersModeLabel(shownErsMode(BOOST_MODE, unlocked), is2026)!,
   };
 }
 
@@ -2216,46 +2240,62 @@ function energyEvent(
   )
     return;
   const knownMode = split === at;
-  const is2026 =
-    getFormulaComparisonKey(a.context.formula) === F1_26_COMPARISON_KEY;
+  const { is2026, boostName } = burstName(a, b);
   const boost =
     knownMode && (x.ersMode[at] === 3 || y.ersMode[at] === 3) && is2026;
-  // What differed there, clearest first: a good stretch of Boost, a store
-  // running dry, a bigger draw, any mode change. A mode lost for part of the
-  // stretch has no metres to count, and a later change explains nothing yet.
+  // Samples lost in the stretch leave its modes, and so the split, unknown.
+  const modesMeasured = [a, b].every((l) =>
+    measuredThrough(l, u, "modeGaps", to),
+  );
   const modeChange =
-    knownMode && [a, b].every((l) => measuredThrough(l, u, "modeGaps", to))
+    knownMode && modesMeasured
       ? modeFact(
           x.ersMode,
           y.ersMode,
           at,
           [lowerBound(set.grid, u.from), end],
           is2026,
+          boostName,
         )
       : undefined;
+  // What differed, clearest first: a good stretch of Boost, a store running
+  // dry, a bigger draw, any other mode change.
   const facts: BatteryFact[] = [];
-  if (modeChange && modeChange.boostM >= BOOST_SHOWN_M) facts.push(modeChange);
+  const emptyM = Math.min(emptyA, emptyB);
   if (ranDry)
-    facts.push(
-      emptyA < emptyB
-        ? {
-            fact: `ran out of battery ${fmtM(emptyA - emptyB)} sooner`,
-            helps: false,
-          }
-        : {
-            fact: `had battery left for ${fmtM(emptyA - emptyB)} longer`,
-            helps: true,
-          },
-    );
+    facts.push({
+      fact:
+        emptyA < emptyB
+          ? `ran out of battery ${fmtM(emptyA - emptyB)} sooner`
+          : `had battery left for ${fmtM(emptyA - emptyB)} longer`,
+      helps: emptyA > emptyB,
+      fromM: emptyM,
+    });
   if (Math.abs(extra) >= ENERGY_DIFF_J)
     facts.push({
       fact: `used ${fmtBattery(extra, voice)} ${extra < 0 ? "less" : "more"} battery`,
       helps: extra > 0,
+      fromM: d,
     });
-  if (modeChange) facts.push(modeChange);
-  // More Boost can come with less speed when it empties the battery early, so
-  // the fact that agrees with the result speaks first.
-  const cause = facts.find(({ helps }) => helps === after < 0);
+  if (modeChange)
+    facts[modeChange.boostM >= BOOST_SHOWN_M ? "unshift" : "push"]({
+      ...modeChange,
+      fromM: d,
+    });
+  // The first that agrees with the result and came before most of it: more
+  // Boost can cost time when it empties the battery, and a battery that ran
+  // dry late can't have lost what was already gone.
+  const cause = facts
+    .map((entry) => ({
+      ...entry,
+      before: gap(entry.fromM) - gap(u.from),
+      after: gap(to) - gap(entry.fromM),
+    }))
+    .find(
+      (entry) =>
+        entry.helps === entry.after < 0 &&
+        Math.abs(entry.after) >= Math.abs(entry.before),
+    );
   const wing = zones.some((z) =>
     z.startM <= z.endM
       ? z.startM < to && z.endM > d
@@ -2263,7 +2303,9 @@ function energyEvent(
   );
   const bothEmpty = [a, b].every((l) => l.ersJ.at(-1)! <= BATTERY_EMPTY_J);
   const recovery = da.rise - db.rise;
-  const use = boost ? "Boost" : "Battery";
+  const use = boost ? boostName : "Battery";
+  // Nor can it be told apart where the modes that place the split are lost.
+  const placed = !knownMode || modesMeasured;
   const parts = [
     shows(before) && `${lostOrGained(before)} ${fmtS(before)} before that`,
     shows(after) && `${lostOrGained(after)} ${fmtS(after)} after`,
@@ -2271,14 +2313,15 @@ function energyEvent(
     .filter(Boolean)
     .join(" and ");
   const detail = sentences([
-    at === start && start > 0
-      ? `${use} use already differed when both laps were flat out at ${km(d)} km.`
-      : `${use} use differed from ${km(d)} km on.`,
-    parts && `${subject} ${parts}.`,
-    ranDry &&
-      `${emptyA < emptyB ? subject : "Lap B"} ran out of battery ${fmtM(emptyA - emptyB)} sooner.`,
+    placed &&
+      (at === start && start > 0
+        ? `From ${km(d)} km, where both laps were flat out, ${boost ? use : use.toLowerCase()} use differed.`
+        : `${use} use differed from ${km(d)} km on.`),
+    placed && parts && `${subject} ${parts}.`,
     Math.abs(extra) >= ENERGY_DIFF_J &&
-      `${subject} used ${fmtBattery(extra, voice)} ${extra < 0 ? "less" : "more"} battery from there.`,
+      `${subject} used ${fmtBattery(extra, voice)} ${extra < 0 ? "less" : "more"} battery from ${placed ? "there" : `${km(d)} km`}.`,
+    ranDry &&
+      `${emptyA < emptyB ? subject : "Lap B"} ran out of battery ${fmtM(emptyA - emptyB)} sooner, at ${km(emptyM)} km.`,
     Math.abs(recovery) >= ENERGY_DIFF_J &&
       `${subject} recovered ${fmtBattery(recovery, voice)} ${recovery < 0 ? "less" : "more"} battery.`,
     wing &&
@@ -2303,18 +2346,23 @@ function energyEvent(
   return {
     category: "Battery",
     // Without a cause `aside` leaves it to the driving facts.
-    summary: factLine(subject, [
-      cause && `${cause.fact} and ${lostOrGained(after)} ${fmtS(after)}`,
-      // With it the two add up to the time beside the summary.
-      Math.abs(before) >= SPLIT_SHOWN_S &&
-        `${lostOrGained(before)} ${fmtS(before)} before that`,
-    ]),
-    aside: !cause || Math.abs(before) > Math.abs(after),
+    summary: factLine(
+      subject,
+      cause
+        ? [
+            `${cause.fact} and ${lostOrGained(cause.after)} ${fmtS(cause.after)}`,
+            // With it the two add up to the time beside the summary.
+            Math.abs(cause.before) >= SPLIT_SHOWN_S &&
+              `${lostOrGained(cause.before)} ${fmtS(cause.before)} before that`,
+          ]
+        : [],
+    ),
+    aside: !cause,
     detail,
     costJ: Math.max(0, -extra),
     move:
       supports && knownMode
-        ? `matching lap B’s ${boost ? "Boost" : "deployment"} timing`
+        ? `matching lap B’s ${boost ? boostName : "deployment"} timing`
         : undefined,
   };
 }
@@ -2576,7 +2624,9 @@ function verdict(
       boostApartM < BATTERY_STRETCH_MIN_M;
     const holdsHigher = higher.held && lower.last === higher.held;
     const winnerHigher = (h.first - g.first) * sign > 0;
-    const timing = boosted ? " with the same Boost timing" : "";
+    const timing = boosted
+      ? ` with the same ${burstName(a, b).boostName} timing`
+      : "";
     const taller =
       !cancelled &&
       stronger &&
@@ -2633,6 +2683,8 @@ function verdict(
   }
   if (changedLine || cancelled) return fallback;
   const slowerLap = sign > 0 ? subject : "Lap B";
+  const turning =
+    rotation === undefined ? "unwound the steering" : "turned the car";
   if (sameMark && (minLoss || exitLoss)) {
     const harvest =
       loser.ersRecorded.store &&
@@ -2642,8 +2694,11 @@ function verdict(
         ENERGY_DIFF_J;
     if (harvest)
       return {
-        category: "Battery",
-        summary: `${slowerLap} recovered more battery through the corner`,
+        ...fallback,
+        detail: sentences([
+          fallback.detail,
+          `${slowerLap} recovered more battery through the corner.`,
+        ]),
       };
     if (
       p.overlap - q.overlap >= TAIL_S &&
@@ -2663,7 +2718,7 @@ function verdict(
     )
       return {
         category: "Braking",
-        summary: `${slowerLap} released the brake faster and turned later`,
+        summary: `${slowerLap} released the brake faster and ${turning} later`,
         move: "a gentler brake release",
       };
     if (
@@ -2682,7 +2737,7 @@ function verdict(
       return {
         category: "Exit",
         summary: `${slowerLap} ${[
-          rotation === undefined ? "unwound the steering" : "turned the car",
+          turning,
           pickup >= THROTTLE_POINT_DIFF_M
             ? "got on the throttle"
             : delayedPickup && "reached full throttle",
