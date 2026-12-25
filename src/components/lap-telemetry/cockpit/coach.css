@@ -100,13 +100,13 @@
   --light: var(--color-boost);
   background: radial-gradient(
     22em 9em at 69% 100%,
-    rgb(from var(--light) r g b / 0.34),
+    rgb(from var(--light) r g b / 0.42),
     transparent 70%
   );
   box-shadow:
-    inset 0 0 0 1px rgb(from var(--light) r g b / 0.75),
-    0 0 0.45em rgb(from var(--light) r g b / 0.55),
-    0 0 1.8em rgb(from var(--light) r g b / 0.35);
+    inset 0 0 0 1px rgb(from var(--light) r g b / 0.9),
+    0 0 0.5em rgb(from var(--light) r g b / 0.75),
+    0 0 2.2em rgb(from var(--light) r g b / 0.5);
 }
 .coach-hud[data-boost]::before {
   opacity: 1;

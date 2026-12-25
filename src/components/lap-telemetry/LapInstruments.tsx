@@ -229,7 +229,7 @@ export function Battery({
         className={cn(
           "absolute inset-0 overflow-hidden rounded-[.4em]",
           boost
-            ? "bg-[color-mix(in_srgb,var(--color-boost)_62%,#1c1f00)]"
+            ? "bg-[color-mix(in_srgb,var(--color-boost)_72%,#00202b)]"
             : "bg-sky-950",
         )}
         style={{
