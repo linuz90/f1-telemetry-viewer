@@ -1,4 +1,5 @@
 import * as T from "three";
+import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { painted, type Finish } from "./finish";
 
 type Section = [offset: number, height: number, paint: string][];
@@ -243,6 +244,31 @@ export function winglet(accent: string) {
     // Satin, or a blade this flat shows nothing but sky.
     [0.42, 0.9],
   );
+}
+
+/** Two mounting points, then how thick and how deep the arm between them is. */
+export type Strut = [
+  from: [number, number, number],
+  to: [number, number, number],
+  thickness: number,
+  chord: number,
+];
+
+/** A flattened wishbone or mirror stay. */
+export function strut([from, to, thickness, chord]: Strut, rounding = 2) {
+  const start = new T.Vector3(...from),
+    along = new T.Vector3(...to).sub(start);
+  const { x, y, z } = along;
+  return new RoundedBoxGeometry(
+    along.length(),
+    thickness,
+    chord,
+    rounding,
+    thickness * 0.46,
+  )
+    .rotateZ(Math.atan2(y, Math.hypot(x, z)))
+    .rotateY(-Math.atan2(z, x))
+    .translate(start.x + x / 2, start.y + y / 2, start.z + z / 2);
 }
 
 // Project paint onto the curved surface in local coordinates so the stripe
