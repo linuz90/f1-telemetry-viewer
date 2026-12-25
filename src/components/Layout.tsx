@@ -1,9 +1,18 @@
 import { pageGutterClass } from "./ui/page";
 import { ChevronRight } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { Outlet, useLocation, useNavigationType } from "react-router-dom";
 import changelog from "virtual:changelog";
-import { CHANGELOG_SEEN_STORAGE_KEY } from "../constants/storage";
+import {
+  CHANGELOG_SEEN_STORAGE_KEY,
+  SCROLL_POSITIONS_STORAGE_KEY,
+} from "../constants/storage";
 import { useTelemetry } from "../context/TelemetryContext";
 import { cn } from "../utils/cn";
 import { readStoredString, writeStoredString } from "../utils/storage";
@@ -17,35 +26,78 @@ import { TopBar } from "./shell/TopBar";
 /**
  * Window scroll positions by history entry, so Back from a session lands on
  * the same spot in the log. The browser's own restoration runs before React
- * renders the previous page, so it is switched off and done here.
+ * renders the previous page, so it is switched off and done here. A reload
+ * keeps them: the page under Lap telemetry still has its place on Exit.
  */
-const scrollPositions = new Map<string, number>();
+const scrollPositions = readScrollPositions();
+
+function readScrollPositions() {
+  try {
+    return new Map<string, number>(
+      JSON.parse(
+        readStoredString(SCROLL_POSITIONS_STORAGE_KEY, "session") ?? "[]",
+      ),
+    );
+  } catch {
+    return new Map<string, number>();
+  }
+}
 
 function useScrollMemory() {
   const location = useLocation();
   const navigationType = useNavigationType();
+  const loaded = useRef(false);
 
   useEffect(() => {
     if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+    const save = () =>
+      writeStoredString(
+        SCROLL_POSITIONS_STORAGE_KEY,
+        JSON.stringify([...scrollPositions]),
+        "session",
+      );
+    window.addEventListener("pagehide", save);
+    return () => window.removeEventListener("pagehide", save);
   }, []);
 
+  // A layout effect, so the entry being left stops listening before the
+  // scroll to the top below could overwrite its place.
   useLayoutEffect(() => {
+    const remember = () => scrollPositions.set(location.key, window.scrollY);
     const saved = scrollPositions.get(location.key);
-    if (navigationType === "POP" && saved != null) {
+    let frame = 0;
+    let release = () => {};
+    if (loaded.current && navigationType === "POP" && saved != null) {
+      // The page may still be loading, as after a reload inside Lap telemetry:
+      // it goes back to its place once it is tall enough, unless the reader
+      // has moved on by then.
+      const growth = new ResizeObserver(() => {
+        window.scrollTo(0, saved);
+        if (Math.abs(window.scrollY - saved) < 1) release();
+      });
+      const taken = ["wheel", "touchstart", "keydown", "pointerdown"] as const;
+      release = () => {
+        growth.disconnect();
+        for (const type of taken) window.removeEventListener(type, release);
+      };
+      for (const type of taken)
+        window.addEventListener(type, release, { passive: true });
       // Two frames: the restored page may grow its log after the first paint.
-      requestAnimationFrame(() =>
-        requestAnimationFrame(() => window.scrollTo(0, saved)),
-      );
-    } else if (navigationType !== "REPLACE") {
-      window.scrollTo(0, 0);
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => growth.observe(document.body));
+      });
+    } else {
+      if (navigationType !== "REPLACE") window.scrollTo(0, 0);
+      remember();
     }
+    loaded.current = true;
+    window.addEventListener("scroll", remember, { passive: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      release();
+      window.removeEventListener("scroll", remember);
+    };
   }, [location.key, navigationType]);
-
-  useEffect(() => {
-    const onScroll = () => scrollPositions.set(location.key, window.scrollY);
-    window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
-  }, [location.key]);
 }
 
 export function Layout() {

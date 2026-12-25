@@ -23,6 +23,8 @@ Commit subjects feed the in-app What's new modal (`src/plugin/changelog.ts`), an
 - Only `feat`, `fix` and `docs` appear there, so their subjects describe what a user sees: `feat(ui): show tyre compounds in qualifying lap breakdown`, not `feat: refactor TyreChart to use compound map lookup`.
 - Internal-only work uses `chore` or `refactor`; agent docs (`AGENTS.md`, `docs/`) use `chore(agents)`.
 
+A feature keeps one branch and one PR until it merges. Follow-ups, fixes and parallel threads commit to that branch, each staging only its own files, and add to it without rewriting its commits. A second or stacked PR needs the maintainer to ask for the split.
+
 ## Docs
 
 - Telemetry fields, identity and exporter quirks: `docs/telemetry-data.md`

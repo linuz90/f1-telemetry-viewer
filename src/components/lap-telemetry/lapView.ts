@@ -17,14 +17,18 @@ let layer: MapLayer =
   MAP_LAYERS.find((entry) => entry.value === storedLayer)?.value ?? "time";
 
 /**
- * The Tips and Track panels. A panel never toggled follows the window (`null`
- * per panel); `last` is the one opened most recently, which stays when the
- * window has room for only one beside the traces.
+ * The Tips and Track panels and the Onboard stage. Until toggled (`null`),
+ * Track follows the window and Tips stays closed; `last` is the one opened most
+ * recently, which stays when the window has room for only one beside the
+ * traces. The stage opens wherever there is a cockpit until it is folded.
  */
 export interface LapPanels {
   tips: boolean | null;
   track: boolean | null;
   last: "tips" | "track" | null;
+  onboard: boolean | null;
+  /** The cockpit's share of the middle column, 0 to 1; null for the default. */
+  split: number | null;
 }
 let panels: LapPanels = readPanels();
 
@@ -40,9 +44,11 @@ function readPanels(): LapPanels {
         stored?.last === "tips" || stored?.last === "track"
           ? stored.last
           : null,
+      onboard: flag(stored?.onboard),
+      split: typeof stored?.split === "number" ? stored.split : null,
     };
   } catch {
-    return { tips: null, track: null, last: null };
+    return { tips: null, track: null, last: null, onboard: null, split: null };
   }
 }
 

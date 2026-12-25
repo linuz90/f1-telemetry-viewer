@@ -14,6 +14,7 @@
     "server.ts",
     "vite.config.ts",
     "scripts/benchmark-session-index.ts",
+    "scripts/build-reference-laps.ts",
     "scripts/check-lap-telemetry.ts",
     "scripts/dev-port.ts",
     "scripts/dev-server-port.ts",

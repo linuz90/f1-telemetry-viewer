@@ -1,8 +1,9 @@
 import { ChartSpline } from "lucide-react";
 import { Link } from "react-router-dom";
 import { cn } from "../../utils/cn";
+import { LAP_TELEMETRY_ENTRY } from "./LapTelemetryFrame";
 
-/** Lap-row entry point: opens the lap as A in the Lap Telemetry section. */
+/** Lap-row entry point: opens the lap as A in Lap telemetry, over the page. */
 export function LapTraceLink({
   href,
   className,
@@ -15,8 +16,7 @@ export function LapTraceLink({
   return (
     <Link
       to={href}
-      preventScrollReset
-      replace
+      state={LAP_TELEMETRY_ENTRY}
       title={title}
       aria-label={title}
       className={cn(

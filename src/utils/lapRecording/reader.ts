@@ -110,6 +110,7 @@ interface PairableSession {
     "sector-2-lap-distance-start"?: unknown;
     "sector-3-lap-distance-start"?: unknown;
     weather?: unknown;
+    "time-of-day"?: unknown;
   };
   "classification-data"?: {
     index: number;
@@ -156,6 +157,8 @@ export function buildRecordingPairing(
     sectorStartsM:
       sector2 && sector3 && sector3 > sector2 ? [sector2, sector3] : undefined,
     weather: typeof info.weather === "string" ? info.weather : undefined,
+    // Zero in older exports and offline events that never set it.
+    timeOfDay: finitePositive(info["time-of-day"]),
     // Every car runs the same store, so the first car that reports it will do.
     ersMaxCapacityJ: drivers
       ?.map((d) => finitePositive(d["car-status"]?.["ers-max-capacity"]))
@@ -172,6 +175,31 @@ export function buildRecordingPairing(
           ]),
         )
       : undefined,
+  };
+}
+
+/**
+ * Fills the weather and clock a lap API left out, from its environment samples
+ * and the paired session. What the manifest already has is kept.
+ */
+export function withRecordingConditions<
+  T extends Pick<
+    LapRecordingManifest,
+    "weather" | "timeOfDay" | "weatherLog" | "clockLog"
+  >,
+>(
+  manifest: T,
+  environment?: RecordedEnvironment,
+  session?: PairableSession,
+): T {
+  const paired = session && buildRecordingPairing("", session);
+  const logs = environment && environmentLogs(environment);
+  return {
+    ...manifest,
+    weather: manifest.weather ?? paired?.weather,
+    timeOfDay: manifest.timeOfDay ?? paired?.timeOfDay,
+    weatherLog: manifest.weatherLog ?? logs?.weatherLog,
+    clockLog: manifest.clockLog ?? logs?.clockLog,
   };
 }
 
@@ -439,7 +467,7 @@ export async function openLapArchive(
  * the manifest, completeness rules, pairing, or anything else a manifest is
  * computed from changes.
  */
-export const LAP_MANIFEST_CACHE_VERSION = 4;
+export const LAP_MANIFEST_CACHE_VERSION = 8;
 
 /**
  * Open a `.pngt` and build its manifest: session metadata, drivers, and every
@@ -571,7 +599,12 @@ export async function openLapRecording(
     playerIndex: pairing?.playerIndex,
     sectorStartsM: pairing?.sectorStartsM,
     weather: pairing?.weather,
+    ...readEnvironmentLogs(file),
+    timeOfDay: pairing?.timeOfDay,
     ersMaxCapacityJ: pairing?.ersMaxCapacityJ,
+    position:
+      "motion.position.x" in file.sensors &&
+      "motion.position.z" in file.sensors,
     drivers,
   };
 
@@ -580,6 +613,85 @@ export async function openLapRecording(
     readLap: async (driverIndex, lapNumber) =>
       readFileLap(file, driverIndex, lapNumber, LAP_CHANNELS),
   };
+}
+
+/** The game's weather codes, named as its session JSON names them. */
+const WEATHER_NAMES = [
+  "Clear",
+  "Light Cloud",
+  "Overcast",
+  "Light Rain",
+  "Heavy Rain",
+  "Storm",
+  "Thunderstorm",
+];
+
+/**
+ * Environment samples by key, as recorded: a `.pngt`'s own arrays, or the lap
+ * API's JSON with null for a missing sample. Empty without any.
+ */
+export interface RecordedEnvironment {
+  frame_id?: ArrayLike<number | null>;
+  weather?: ArrayLike<number | null>;
+  time_of_day?: ArrayLike<number | null>;
+}
+
+/** One entry per change of a sensor's value, or undefined without any. */
+function valueChanges<T>(
+  samples: ArrayLike<number | null> | undefined,
+  frames: ArrayLike<number | null> | undefined,
+  read: (sample: number) => T | undefined,
+): [frame: number, value: T][] | undefined {
+  if (!samples || !frames) return undefined;
+  const log: [number, T][] = [];
+  Array.from(samples).forEach((sample, i) => {
+    const value = sample === null ? undefined : read(sample);
+    const frame = frames[i];
+    if (value !== undefined && frame !== null && value !== log.at(-1)?.[1])
+      log.push([frame, value]);
+  });
+  return log.length ? log : undefined;
+}
+
+/** The weather and the game's clock through the session, as far as recorded. */
+function environmentLogs({
+  frame_id: frames,
+  weather,
+  time_of_day: clock,
+}: RecordedEnvironment): Pick<LapRecordingManifest, "weatherLog" | "clockLog"> {
+  const times = valueChanges(clock, frames, (minutes) =>
+    Number.isFinite(minutes) ? minutes : undefined,
+  );
+  // Zero for the first two seconds, before the game describes the session, and
+  // throughout offline events that never set the clock. A race's lap 1 starts
+  // in those seconds, so it takes the first real time.
+  const set = times?.findIndex(([, minutes]) => minutes > 0) ?? -1;
+  return {
+    weatherLog: valueChanges(
+      weather,
+      frames,
+      (code) => WEATHER_NAMES[code],
+    )?.map(([frame, name]) => ({ frame, weather: name })),
+    clockLog:
+      set < 0
+        ? undefined
+        : times?.slice(set).map(([frame, timeOfDay]) => ({ frame, timeOfDay })),
+  };
+}
+
+function readEnvironmentLogs(file: PngtFile) {
+  try {
+    const read = (key: string) =>
+      file.environmentTelemetry.getSensor(key) ?? undefined;
+    return environmentLogs({
+      frame_id: read("frame_id"),
+      weather: read("weather"),
+      time_of_day: read("time_of_day"),
+    });
+  } catch {
+    // Damaged environment data leaves the laps readable, under the save's own.
+    return undefined;
+  }
 }
 
 /**
@@ -693,6 +805,8 @@ export function summarizeLapRecording(
     playerIndex: manifest.playerIndex,
     imported: manifest.imported,
     friendIndex: manifest.friendIndex,
+    position: manifest.position,
+    reference: manifest.reference,
     completeLapCount,
     drivers,
   };

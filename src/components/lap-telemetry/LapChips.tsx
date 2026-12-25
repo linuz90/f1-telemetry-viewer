@@ -1,5 +1,5 @@
 import { insetTileClass } from "../ui/surfaces";
-import { ChevronDown, Plus, X } from "lucide-react";
+import { ChevronDown, X } from "lucide-react";
 import { cn } from "../../utils/cn";
 import { msToLapTime } from "../../utils/format";
 import type { SlotLap } from "./types";
@@ -7,25 +7,23 @@ import type { SlotLap } from "./types";
 export function LapChips({
   slots,
   fastestKey,
-  canAdd,
   onOpenPicker,
   onRemove,
 }: {
   slots: readonly SlotLap[];
   /** Purple marks only the fastest selected lap's time. */
   fastestKey?: string;
-  canAdd: boolean;
   onOpenPicker: (slotIndex: number) => void;
   onRemove: (slotIndex: number) => void;
 }) {
   return (
-    <div className="flex flex-wrap items-stretch gap-2">
+    <div className="flex min-w-0 flex-wrap items-stretch gap-2 lg:flex-nowrap">
       {slots.map((slot, index) => (
         <div
           key={slot.key}
           className={cn(
             insetTileClass,
-            "flex min-w-0 max-w-full items-stretch",
+            "flex min-w-0 max-w-full items-stretch lg:max-w-52 xl:max-w-68 2xl:max-w-96",
           )}
         >
           <button
@@ -72,16 +70,6 @@ export function LapChips({
           )}
         </div>
       ))}
-      {canAdd && (
-        <button
-          type="button"
-          onClick={() => onOpenPicker(slots.length)}
-          className="flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-tone-400 border border-dashed border-tone-700 transition-colors hover:bg-tone-800/50 hover:text-tone-200"
-        >
-          <Plus className="size-3.5" />
-          Compare with a lap
-        </button>
-      )}
     </div>
   );
 }

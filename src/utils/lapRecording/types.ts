@@ -29,8 +29,8 @@ export type LapChannel =
   | "tyre_wear.fr"
   | "tyre_wear.rl"
   | "tyre_wear.rr"
-  // Off by default in Pits n' Giggles' Lap analyzer settings; a recording
-  // has them only when the driver turned them on.
+  // Off by default in Pits n' Giggles' Lap analyzer settings up to
+  // 5.0.0-beta.5; the next one records position and yaw unless turned off.
   | "motion.position.x"
   | "motion.position.z"
   | "motion.yaw"
@@ -87,6 +87,8 @@ export interface RecordingPairing {
   /** Lap distances where sectors 2 and 3 start. */
   sectorStartsM?: [number, number];
   weather?: string;
+  /** The game's local time of day for the session, minutes since midnight. */
+  timeOfDay?: number;
   /** Battery store size; 5.0.0-beta.2 records the store only as a percentage of it. */
   ersMaxCapacityJ?: number;
   /** Each driver's official timing by lap (index 0 = lap 1), keyed by driver index. */
@@ -115,12 +117,27 @@ export interface LapRecordingManifest {
   sessionSlug?: string;
   playerIndex?: number;
   sectorStartsM?: [number, number];
+  /** The weather when the session was saved. */
   weather?: string;
+  /**
+   * Each change of weather through the session, by the game's frame, as the
+   * laps' `frame_id` counts it. Pits n' Giggles records it since late December
+   * 2026. Its server sends the samples from its environment route instead.
+   */
+  weatherLog?: { frame: number; weather: string }[];
+  /** Each change of the game's clock, in minutes since midnight, by frame. */
+  clockLog?: { frame: number; timeOfDay: number }[];
+  /** The game's local time of day at the save, minutes since midnight. */
+  timeOfDay?: number;
   ersMaxCapacityJ?: number;
   /** Imported into this browser (a friend's file), not read from the telemetry folder. */
   imported?: boolean;
   /** The friend's car in an import; the other cars are the rest of their session. */
   friendIndex?: number;
+  /** Its laps recorded where the car was. Absent where the server predates it. */
+  position?: boolean;
+  /** A built-in reference lap (`referenceLap.ts`), which nobody drove. */
+  reference?: boolean;
   drivers: RecordedDriver[];
 }
 
@@ -143,6 +160,10 @@ export interface LapRecordingSummary {
   playerIndex?: number;
   imported?: boolean;
   friendIndex?: number;
+  /** Its laps recorded where the car was. Absent where the server predates it. */
+  position?: boolean;
+  /** A built-in reference lap (`referenceLap.ts`), which nobody drove. */
+  reference?: boolean;
   completeLapCount: number;
   drivers: {
     index: number;

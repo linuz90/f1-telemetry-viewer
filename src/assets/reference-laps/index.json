@@ -1,0 +1,18 @@
+{
+  "catalunya": {
+    "lapTimeMs": 72597,
+    "trackLengthM": 4664
+  },
+  "imola": {
+    "lapTimeMs": 74278,
+    "trackLengthM": 4910
+  },
+  "spa": {
+    "lapTimeMs": 103459,
+    "trackLengthM": 7007
+  },
+  "spielberg": {
+    "lapTimeMs": 64106,
+    "trackLengthM": 4323
+  }
+}

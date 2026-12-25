@@ -16,11 +16,10 @@ import { TRACK_KIND_META } from "../sessionTypeMeta";
 /**
  * Session and track pages switch tabs in place, under a tall hero. The tab
  * bar sticks under the top bar (`h-14`), so a long tab can switch without
- * scrolling back up. Its background runs out to the window's edges, since a
- * tab can be wider than the page column (Lap telemetry at full width).
+ * scrolling back up.
  */
 export const pageTabBarClass =
-  "sticky top-14 z-30 bg-canvas/90 pt-3 shadow-[0_0_0_100vmax_var(--color-canvas)] backdrop-blur-md [clip-path:inset(0_-100vmax)]";
+  "sticky top-14 z-30 bg-canvas/90 pt-3 backdrop-blur-md";
 
 /**
  * The row of tabs scrolls sideways on narrow screens. The tabs' underline

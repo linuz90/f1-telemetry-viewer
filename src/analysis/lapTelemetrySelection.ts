@@ -3,13 +3,15 @@ import {
   isEligibleBestLap,
   isStandingStart,
 } from "../utils/lapRecording/reader";
+import { REFERENCE_LAPS } from "../utils/lapRecording/referenceLap";
 import type {
   LapRecordingManifest,
   LapRecordingSummary,
 } from "../utils/lapRecording/types";
 import { trackTabForSessionType } from "../utils/routes";
 import { getFormulaComparisonKey } from "../utils/sessionTypes";
-import { isSameTrack } from "../utils/tracks";
+import { getTrackId, isSameTrack, sortTracksByCalendar } from "../utils/tracks";
+import { TRACK_SESSION_TABS } from "../constants/routes";
 
 /**
  * Which laps the Lap Telemetry section shows, and the candidates it offers.
@@ -28,8 +30,6 @@ export const LAPS_QUERY_PARAM = "laps";
  * just A but want a default B, so a bare single ref cannot mean "no B".
  */
 const SOLO_MARKER = "solo";
-/** Element id the section mounts on, so entry-point links can scroll to it. */
-export const LAP_TELEMETRY_ANCHOR = "lap-telemetry";
 /**
  * Lap distance in metres the linked laps open on, such as where a
  * race-control incident happened. It belongs to the laps `?laps=` names, so
@@ -67,7 +67,7 @@ export function parseLapRefs(param: string | null): LapRef[] {
     const [recordingSlug, driver, lap] = fields;
     if (
       fields.length !== 3 ||
-      !/^[a-z0-9-]+$/.test(recordingSlug) ||
+      !/^(reference:)?[a-z0-9-]+$/.test(recordingSlug) ||
       !/^\d+$/.test(driver) ||
       !/^\d+$/.test(lap)
     ) {
@@ -95,7 +95,8 @@ export function serializeLapRefs(refs: readonly LapRef[]): string {
 /**
  * Opens these laps in the Pits n' Giggles lap analyzer (same `?laps=` refs, A
  * first). Null outside a Pits n' Giggles build (`analyzerBase` unset), or when
- * no lap can be shown there: imported recordings live only in this browser.
+ * no lap can be shown there: imported recordings live only in this browser,
+ * and reference laps only in this app.
  */
 export function lapAnalyzerUrl(
   candidates: readonly LapCandidate[],
@@ -103,7 +104,7 @@ export function lapAnalyzerUrl(
 ): string | null {
   if (!analyzerBase) return null;
   const refs = candidates
-    .filter((candidate) => !candidate.recording.imported)
+    .filter(({ recording }) => !recording.imported && !recording.reference)
     .map((candidate) => lapRefKey(candidate.ref));
   return refs.length === 0
     ? null
@@ -162,6 +163,45 @@ export function familyOf(recording: LapRecordingSummary): LapFamily {
   };
 }
 
+/**
+ * The tracks Lap telemetry has something to show at. One can have imported
+ * laps without any sessions in the calendar, and one with no laps at all still
+ * has its reference lap, listed under qualifying.
+ */
+export function recordedLapTracks(
+  recordings: readonly LapRecordingSummary[],
+  formulaKey: string | undefined,
+  references: readonly LapRecordingSummary[] = REFERENCE_LAPS,
+) {
+  const byTrack = new Map<string, Set<TrackSessionKind>>();
+  for (const recording of recordings) {
+    if (
+      recordingFormulaKey(recording) !== formulaKey ||
+      !recording.drivers.some((driver) => driver.best)
+    )
+      continue;
+    const id = getTrackId(recording.trackName);
+    if (!id) continue;
+    const kinds = byTrack.get(id) ?? new Set<TrackSessionKind>();
+    kinds.add(trackTabForSessionType(recording.type));
+    byTrack.set(id, kinds);
+  }
+  const referenceOnly = new Set<string>();
+  for (const reference of references) {
+    const id = getTrackId(reference.trackName);
+    if (recordingFormulaKey(reference) !== formulaKey || byTrack.has(id))
+      continue;
+    referenceOnly.add(id);
+    byTrack.set(id, new Set([trackTabForSessionType(reference.type)]));
+  }
+  return sortTracksByCalendar([...byTrack.keys()], formulaKey).map((id) => ({
+    id,
+    kinds: TRACK_SESSION_TABS.filter((kind) => byTrack.get(id)!.has(kind)),
+    /** Nobody has driven a recorded lap here; there is only the reference. */
+    referenceOnly: referenceOnly.has(id),
+  }));
+}
+
 export function isInFamily(
   recording: LapRecordingSummary,
   family: Omit<LapFamily, "kind"> & { kind?: TrackSessionKind },
@@ -204,6 +244,19 @@ export function bestLapCandidates(
         : [],
     ),
   );
+}
+
+/** The built-in reference lap for a circuit and formula, where there is one. */
+export function referenceCandidate(
+  track: string,
+  formulaKey: string,
+  references: readonly LapRecordingSummary[] = REFERENCE_LAPS,
+): LapCandidate | undefined {
+  return bestLapCandidates(
+    references.filter((recording) =>
+      isInFamily(recording, { track, formulaKey }),
+    ),
+  )[0];
 }
 
 /** Every complete lap of one recording, from its full manifest. */
@@ -261,7 +314,8 @@ export type LapPresetId =
   | "session-best"
   | "my-best"
   | "my-other-run"
-  | "fastest-here";
+  | "fastest-here"
+  | "reference";
 
 export interface LapPreset {
   id: LapPresetId;
@@ -278,12 +332,13 @@ export interface LapPreset {
  * the reason rather than quietly picking the next-best lap, and
  * one that lands on a lap an earlier preset already offers is dropped: the
  * session best is often the fastest lap anywhere, and two buttons for one lap
- * read as two choices.
+ * read as two choices. The reference lap comes last, after every driven one.
  */
 export function resolvePresets(
   a: LapCandidate,
   pool: readonly LapCandidate[],
   anchorSlot = "A",
+  reference?: LapCandidate,
 ): LapPreset[] {
   const taken = `already lap ${anchorSlot}`;
   const eligible = pool.filter((candidate) => candidate.eligible);
@@ -329,7 +384,7 @@ export function resolvePresets(
   ];
   const lapOf = (preset: LapPreset) =>
     preset.candidate ?? (preset.reason === taken ? a : undefined);
-  return presets.filter((preset, index) => {
+  const driven = presets.filter((preset, index) => {
     // Most players have one run here: say nothing rather than "none".
     if (preset.id === "my-other-run" && !preset.candidate) return false;
     const lap = lapOf(preset);
@@ -341,6 +396,12 @@ export function resolvePresets(
       })
     );
   });
+  return reference && !isSameLap(reference, a)
+    ? [
+        ...driven,
+        { id: "reference", label: "Reference lap", candidate: reference },
+      ]
+    : driven;
 }
 
 /**
@@ -381,10 +442,17 @@ export function importedLapRefs(
   return [a?.ref, theirs].filter((ref): ref is LapRef => !!ref);
 }
 
-/** Lap A with zero clicks. */
+/**
+ * Lap A with zero clicks. The reference lap stands in only where the player
+ * has no lap of their own.
+ */
 export function defaultLapA(
   pool: readonly LapCandidate[],
-  options: { recordingSlug?: string; driverIndex?: number },
+  options: {
+    recordingSlug?: string;
+    driverIndex?: number;
+    reference?: LapCandidate;
+  },
 ): LapCandidate | undefined {
   const inRecording = options.recordingSlug
     ? pool.filter((c) => c.ref.recordingSlug === options.recordingSlug)
@@ -398,7 +466,11 @@ export function defaultLapA(
     );
     if (focused) return focused;
   }
-  return fastest(choices.filter((c) => c.isPlayer)) ?? fastest(choices);
+  return (
+    fastest(choices.filter((c) => c.isPlayer)) ??
+    options.reference ??
+    fastest(choices)
+  );
 }
 
 /**

@@ -1,0 +1,357 @@
+import {
+  buildTipGapAt,
+  type LapTip,
+  lowerBound,
+  valueAt,
+  type LapSeriesSet,
+  type LapComparison,
+} from "./lapTelemetryAnalysis";
+import { curveThrough, eased } from "./carMotion";
+import { unwrapAngles, type LapLine } from "./trackMap";
+
+/** Which laps drove the line they have. */
+export const tracedLaps = (lines: readonly LapLine[]) =>
+  lines.flatMap((line, i) => (line.recorded && !line.borrowed ? [i] : []));
+
+export type RoadEdges = readonly (readonly number[])[];
+const clamp = (v: number, min: number, max: number) =>
+  Math.max(min, Math.min(max, v));
+
+/** One gate per official metre. World axes here are map x, elevation, map y. */
+export function roadSection(edges: RoadEdges, m: number) {
+  const n = edges.length;
+  const d = ((m % n) + n) % n,
+    i = Math.floor(d);
+  const a = edges[i],
+    b = edges[(i + 1) % n];
+  const [lx, ly, lz, rx, ry, rz] = a.map(
+    (v, k) => (v + (b[k] - v) * (d - i)) / 1000,
+  );
+  const width = Math.hypot(lx - rx, lz - rz);
+  return {
+    x: (lx + rx) / 2,
+    y: (ly + ry) / 2,
+    z: (lz + rz) / 2,
+    nx: (lx - rx) / width,
+    nz: (lz - rz) / width,
+    bank: (ly - ry) / width,
+    width,
+  };
+}
+
+export function tipDistance(tip: LapTip, units: LapComparison["units"]) {
+  const unit = units.find((u) => u.index === tip.unitIndex);
+  return unit?.kind === "corner" ? unit.apexD : (tip.from + tip.to) / 2;
+}
+
+export function coachStops(comparison: LapComparison | null) {
+  if (!comparison) return [];
+  return [...comparison.tips]
+    .sort(
+      (a, b) =>
+        Number(a.strength === "observation") -
+          Number(b.strength === "observation") ||
+        Math.abs(b.timeS) - Math.abs(a.timeS),
+    )
+    .slice(0, 3)
+    .map((tip) => ({ tip, distance: tipDistance(tip, comparison.units) }))
+    .sort((a, b) => a.distance - b.distance);
+}
+
+export interface CoachCheck {
+  label: string;
+  /** Target minus the running gap change, in the label's own frame: positive
+   * is time in hand, negative is how much the gain still falls short. */
+  marginS: number;
+  met: boolean;
+  complete: boolean;
+}
+
+/** Checks use every actionable stretch, including those outside the three
+ * stops. Reading in lap order gives the closing stretch its final sample
+ * when two checks share a gate. Recompute on seek, never latch an early gain. */
+export function buildCoachChecks(
+  series: LapSeriesSet,
+  tips: readonly LapTip[],
+) {
+  const checks = tips.flatMap((tip) => (tip.check ? [tip.check] : []));
+  if (!series.gaps.length || !checks.length)
+    return { ends: [], at: () => null };
+  const gapAt = buildTipGapAt(series);
+  function at(distance: number): CoachCheck | null {
+    const check = checks.find((c) => distance >= c.fromM && distance <= c.toM);
+    if (!check) return null;
+    const marginS = check.value - (gapAt(distance) - gapAt(check.fromM));
+    return {
+      label: check.label,
+      marginS,
+      met: marginS >= 0,
+      complete: distance === check.toM,
+    };
+  }
+  return { ends: checks.map((check) => check.toM), at };
+}
+
+/** Closer than this, two gear numbers under a pedal trace would touch. */
+const SHIFT_LABEL_M = 12;
+
+/**
+ * Where a lap changed gear, to number a trace of it. Of two shifts too close
+ * to label, the later one stays: the gear the corner is taken in. Worked out
+ * once for the lap, so numbers never come and go as the trace scrolls.
+ */
+export function gearShifts(grid: Float64Array, gears: Float32Array) {
+  const shifts: { distance: number; gear: number }[] = [];
+  let last = gears[0];
+  for (let i = 1; i < grid.length; i++) {
+    const gear = gears[i];
+    // The game passes through neutral on the way to the next gear.
+    if (gear <= 0 || gear === last) continue;
+    last = gear;
+    const distance = grid[i];
+    if (distance - (shifts.at(-1)?.distance ?? -Infinity) < SHIFT_LABEL_M)
+      shifts.pop();
+    shifts.push({ distance, gear });
+  }
+  return shifts;
+}
+
+/** Where each tyre meets the road, in metres right and ahead of the eye. */
+export const TYRES = [
+  [-0.795, 2.45],
+  [0.795, 2.45],
+  [-0.76, -1.1],
+  [0.76, -1.1],
+] as const;
+const CAR_LENGTH_M = 5.4;
+const CAR_WIDTH_M = 1.9;
+/** The ghost starts to fade this share of a car away from yours. */
+const FADE_OVERLAP = 0.4;
+/** Eases a car's rattle over kerbs, and keeps every steering move. */
+const RATTLE_EASE_S = 0.06;
+
+/**
+ * The replay of lap A, along its own recorded position or a borrowed line
+ * (`LapLine.borrowed`). Lap B is a car only with its own; without one it is a
+ * distance along the lap (`marker`), never a place on the road.
+ */
+export function buildLapCoach(
+  series: LapSeriesSet,
+  lines: LapLine[],
+  edges: RoadEdges,
+  batteryMj: number,
+) {
+  const { grid, laps, trackLengthM, gaps } = series;
+  const [a, b] = laps;
+  const scale = edges.length / trackLengthM;
+  /** The drawn road under a map point, searched from a nearby gate. */
+  function roadUnder(x: number, z: number, station: number) {
+    let road = roadSection(edges, station);
+    // Distance and gate fraction can disagree by several metres. Project along
+    // the local tangent before sampling bank, especially on the steep climb.
+    for (let k = 0; k < 2; k++) {
+      station += (z - road.z) * road.nx - (x - road.x) * road.nz;
+      road = roadSection(edges, station);
+    }
+    const offset = (x - road.x) * road.nx + (z - road.z) * road.nz;
+    return { ...road, x, y: road.y + offset * road.bank, z, offset, station };
+  }
+  /** Where a lap's car was at `d`, on the surface of the drawn road. */
+  const point = (index: number, d: number) =>
+    roadUnder(
+      valueAt(grid, lines[index].x, d),
+      valueAt(grid, lines[index].y, d),
+      d * scale,
+    );
+  /** Which way a lap's car points at `d`, from the direction it moves in. */
+  function direction(index: number, d: number) {
+    const speed = valueAt(grid, laps[index].channels.speed, d);
+    // Equivalent rear slip look-ahead fitted to the Austria onboard.
+    const ahead = d + clamp(0.003 * (speed / 3.6) ** 2 - 1.6, 0, 6);
+    const aim = clamp(ahead, 3, trackLengthM - 3);
+    const prev = point(index, aim - 3),
+      next = point(index, aim + 3);
+    if (Math.hypot(next.z - prev.z, next.x - prev.x) > 1)
+      return Math.atan2(next.z - prev.z, next.x - prev.x);
+    const p = point(index, d);
+    return Math.atan2(p.nx, -p.nz);
+  }
+  // Each car's whole lap, eased over time on its own clock.
+  const motions = laps.map(({ clock, channels }, index) => {
+    const { recorded, heading } = lines[index];
+    if (!recorded) return null;
+    const points = Array.from(grid, (d) => point(index, d));
+    const heights = points.map((p) => p.y);
+    const calm = (values: ArrayLike<number>) =>
+      eased(values, clock, RATTLE_EASE_S);
+    const ease = (values: ArrayLike<number>) =>
+      curveThrough(clock, calm(values));
+    const bank = calm(points.map((p) => p.bank));
+    const facing = calm(
+      heading ??
+        unwrapAngles(Float64Array.from(grid, (d) => direction(index, d))),
+    );
+    const pitch = calm(
+      Array.from(grid, (d) => {
+        const lo = Math.max(0, d - 10),
+          hi = Math.min(trackLengthM, d + 10);
+        return Math.atan2(
+          valueAt(grid, heights, hi) - valueAt(grid, heights, lo),
+          hi - lo,
+        );
+      }),
+    );
+    // The car rests on the drawn road by whichever tyre meets it first, so
+    // none sinks into a dip. The recorded height can't place it: the game's
+    // gates float up to 20 cm over its own asphalt.
+    const resting = points.map((p, i) => {
+      const cos = Math.cos(facing[i]),
+        sin = Math.sin(facing[i]);
+      const roll = Math.atan(bank[i]);
+      return Math.max(
+        ...TYRES.map(([right, ahead]) => {
+          const across = right * Math.cos(roll),
+            along = ahead * Math.cos(pitch[i]);
+          const under = roadUnder(
+            p.x + along * cos - across * sin,
+            p.z + along * sin + across * cos,
+            p.station + along,
+          );
+          return (
+            under.y -
+            ahead * Math.sin(pitch[i]) +
+            right * Math.sin(roll) * Math.cos(pitch[i])
+          );
+        }),
+      );
+    });
+    return {
+      x: ease(points.map((p) => p.x)),
+      y: ease(resting),
+      z: ease(points.map((p) => p.z)),
+      bank: curveThrough(clock, bank),
+      heading: curveThrough(clock, facing),
+      pitch: curveThrough(clock, pitch),
+      steer: ease(channels.steering.map((v) => v / 100)),
+    };
+  });
+  function pose(index: number, d: number) {
+    const { clock, channels } = laps[index];
+    const motion = motions[index]!;
+    const t = valueAt(grid, clock, d);
+    return {
+      x: motion.x(t),
+      y: motion.y(t),
+      z: motion.z(t),
+      bank: motion.bank(t),
+      heading: motion.heading(t),
+      pitch: motion.pitch(t),
+      speed: valueAt(grid, channels.speed, d),
+      steer: motion.steer(t),
+    };
+  }
+  function sample(d: number, lead: number) {
+    const car = pose(0, d);
+    const time = valueAt(grid, a.clock, d);
+    const duration = b?.clock.at(-1) ?? 0;
+    const ghostD =
+      duration > 0 ? valueAt(b.clock, grid, (time + lead) % duration) : null;
+    const other = ghostD === null || !motions[1] ? null : pose(1, ghostD);
+    // Without a position B is only a distance: the cross-section of the road
+    // where your own car is at that lap distance.
+    const gate =
+      ghostD === null || motions[1] ? null : point(0, ghostD).station;
+    const gapM = gate === null ? 0 : gate - point(0, d).station;
+    // The ghost's place in your car's frame. It fades only once most of the
+    // two cars overlaps, and goes only where they coincide.
+    const dx = other ? other.x - car.x : 0,
+      dz = other ? other.z - car.z : 0;
+    const cos = Math.cos(car.heading),
+      sin = Math.sin(car.heading);
+    const ahead = dx * cos + dz * sin,
+      aside = dz * cos - dx * sin;
+    const apart = clamp(
+      Math.max(Math.abs(ahead) / CAR_LENGTH_M, Math.abs(aside) / CAR_WIDTH_M) /
+        FADE_OVERLAP,
+      0,
+      1,
+    );
+    // Later than you and clear of your car; until then its nose is in view.
+    // Far off, only the clock tells: the track may double back past you.
+    const behind =
+      !!b &&
+      time + lead < valueAt(grid, b.clock, d) - 0.005 &&
+      (ahead < -CAR_LENGTH_M / 2 || Math.hypot(dx, dz) > CAR_LENGTH_M);
+    const i = Math.min(lowerBound(grid, d), grid.length - 1);
+    const rpm = valueAt(grid, a.channels.rpm, d);
+    const pedals = (lap: typeof a) => ({
+      throttle: valueAt(grid, lap.channels.throttle, d) / 100,
+      brake: valueAt(grid, lap.channels.brake, d) / 100,
+    });
+    return {
+      car,
+      ghost: other && {
+        ...other,
+        behind,
+        opacity: apart * apart * (3 - 2 * apart),
+      },
+      marker:
+        gate === null
+          ? null
+          : {
+              ...roadSection(edges, gate),
+              aheadM: gapM - Math.round(gapM / edges.length) * edges.length,
+            },
+      time,
+      rpm,
+      /** Of 15 shift lights, how many are lit; null when revs weren't recorded. */
+      lights: rpm > 0 ? clamp(Math.round((rpm - 9000) / 200), 0, 15) : null,
+      gear: a.channels.gear[i],
+      battery: a.ersRecorded.store
+        ? clamp(valueAt(grid, a.channels.ersMj, d) / batteryMj, 0, 1)
+        : null,
+      /** The game's deploy mode (`ersModeLabel`), null when not recorded. */
+      ersMode: a.ersRecorded.mode ? a.channels.ersMode[i] : null,
+      pedals: pedals(a),
+      reference: b ? pedals(b) : null,
+      delta: gaps[0] ? valueAt(grid, gaps[0].gapS, d) : null,
+    };
+  }
+  // Bake a faint pair of tyre tracks into the road around the available
+  // driven lines. Pressure averaged over 30 m, heading change over 14 m.
+  function wear(m: number) {
+    const d = m / scale;
+    const recorded = lines.flatMap((line, i) =>
+      line.recorded ? [point(i, d).offset] : [],
+    );
+    const offset = recorded.reduce((sum, v) => sum + v, 0) / recorded.length;
+    const first = roadSection(edges, m - 7),
+      last = roadSection(edges, m + 7);
+    const curve = Math.hypot(last.nx - first.nx, last.nz - first.nz);
+    let pressure = 0;
+    for (const lap of laps)
+      for (let k = -15; k <= 15; k += 5)
+        pressure += valueAt(
+          grid,
+          lap.channels.brake,
+          (d + k + trackLengthM) % trackLengthM,
+        );
+    return {
+      offset,
+      strength: Math.min(
+        1,
+        (pressure / (700 * laps.length)) * 1.25 + curve * 3.4,
+      ),
+    };
+  }
+  return {
+    sample,
+    wear,
+    trackLengthM,
+    /** Laps whose own driven line can be painted; a borrowed one is not theirs. */
+    traced: tracedLaps(lines),
+    trace: point,
+  };
+}
+export type CoachModel = ReturnType<typeof buildLapCoach>;
+export type CoachFrame = ReturnType<CoachModel["sample"]>;

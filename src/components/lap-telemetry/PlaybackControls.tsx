@@ -2,7 +2,8 @@ import { Pause, Play, RotateCcw } from "lucide-react";
 import { cn } from "../../utils/cn";
 import type { LapPlayback } from "./useLapPlayback";
 
-const iconButton =
+/** The playback row's icon button, shared with Lap Coach's controls. */
+export const iconButton =
   "inline-flex size-6 items-center justify-center rounded-md text-tone-400 transition-colors hover:bg-tone-800 hover:text-tone-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-tone-600";
 
 /** Play/pause, restart and speed for the lap cursor. */
@@ -10,7 +11,10 @@ export function PlaybackControls({
   playback,
   playLabel = "Play lap",
 }: {
-  playback: LapPlayback;
+  playback: Pick<
+    LapPlayback,
+    "playing" | "speed" | "toggle" | "restart" | "cycleSpeed"
+  >;
   playLabel?: string;
 }) {
   const { playing, speed, toggle, restart, cycleSpeed } = playback;

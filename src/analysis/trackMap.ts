@@ -424,6 +424,11 @@ function onCrossSection(
  */
 export interface LapLine {
   recorded: boolean;
+  /**
+   * The line is another lap's, lent to one saved without a position so the
+   * Onboard can show it. Nothing else may draw it as that lap's own.
+   */
+  borrowed?: boolean;
   /** Map-frame position at each grid point. */
   x: Float32Array;
   y: Float32Array;

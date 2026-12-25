@@ -27,6 +27,7 @@ import {
   resolvePairKey,
   stringifyLapTrace,
   summarizeLapRecording,
+  withRecordingConditions,
 } from "../src/utils/lapRecording/reader";
 import type {
   LapRecordingManifest,
@@ -38,6 +39,8 @@ import {
   manifestCandidates,
   parseLapRefs,
 } from "../src/analysis/lapTelemetrySelection";
+import { lapConditions } from "../src/analysis/lapConditions";
+import { fetchApiConditions } from "../src/queries/apiConditions";
 import { openDroppedFile } from "../src/context/lapImports";
 import { loadEmbeddedSessions } from "../src/context/zipLoader";
 import { toSlug } from "../src/utils/parseFilename";
@@ -402,6 +405,7 @@ test("a recording pairs with its Just_in_case session JSON", () => {
         "sector-2-lap-distance-start": "1757.05",
         "sector-3-lap-distance-start": "3178.6",
         weather: "Clear",
+        "time-of-day": 977,
       },
       "classification-data": [
         {
@@ -440,6 +444,7 @@ test("a recording pairs with its Just_in_case session JSON", () => {
     trackLengthM: 5276,
     sectorStartsM: [1757.05, 3178.6],
     weather: "Clear",
+    timeOfDay: 977,
     ersMaxCapacityJ: 4_000_000,
     lapTimings: {
       3: [
@@ -599,6 +604,10 @@ test("the API lists, describes and serves recorded laps from a telemetry folder"
   // A sensor the viewer doesn't draw is still served, as Pits n' Giggles' API does.
   const channels: Record<string, number[]> = {
     ...fullLap.channels,
+    "motion.position.x": fullLap.channels.lap_distance.map(
+      (_, i) => -42 + i / 16,
+    ),
+    "motion.yaw": fullLap.channels.lap_distance.map((_, i) => Math.sin(i / 50)),
     fuel_in_tank: Array.from(fullLap.channels.lap_distance, (_, i) => i / 8),
   };
   const root = await mkdtemp(path.join(tmpdir(), "lap-recording-index-"));
@@ -700,6 +709,8 @@ test("the API lists, describes and serves recorded laps from a telemetry folder"
   // The viewer keeps the channels it draws.
   const trace = parseLapTrace(served);
   assert.equal(trace.fuel_in_tank, undefined);
+  for (const name of ["motion.position.x", "motion.yaw"] as const)
+    assert.deepEqual(trace[name], Float32Array.from(channels[name]));
   assert.deepEqual([...trace.speed!], [...Float32Array.from(channels.speed)]);
 
   for (const missing of [
@@ -717,6 +728,169 @@ test("the API lists, describes and serves recorded laps from a telemetry folder"
       missing,
     );
   }
+});
+
+test("each lap has the weather recorded while it was driven, and the clock when it began", async () => {
+  const count = fullLap.channels.lap_distance.length;
+  const lap = (lapNumber: number) => ({
+    lapNumber,
+    lapTimeMs: 90_000,
+    channels: {
+      ...fullLap.channels,
+      // Laps back to back, a frame a sample.
+      frame_id: Array.from(
+        { length: count },
+        (_, i) => 500 + (lapNumber - 1) * count + i,
+      ),
+    },
+  });
+  const recording = await openLapRecording(
+    await buildPngt({
+      sessionType: "Race",
+      drivers: [{ index: 21, name: "ME", laps: [lap(1), lap(2), lap(3)] }],
+      weather: {
+        // Rain starts early in lap 2, a storm long after the last lap.
+        frame_id: [400, 500, 500 + count, 510 + count, 520 + count, 9e6],
+        weather: [0, 0, 0, 3, 3, 6],
+      },
+    }),
+    {
+      fileName: "Race_Melbourne_2026_12_24_20_00_00.pngt",
+      pairing: { sessionSlug: "race", weather: "Clear", timeOfDay: 902 },
+    },
+  );
+  const at = async (lapNumber: number) => {
+    const ref = { driverIndex: 21, lapNumber };
+    const trace = await recording.readLap(21, lapNumber);
+    return lapConditions(recording.manifest, ref, trace?.frame_id);
+  };
+  assert.deepEqual(await at(1), { timeOfDay: 897.5, weather: "Clear" });
+  assert.deepEqual(await at(2), { timeOfDay: 899, weather: "Light Rain" });
+  assert.deepEqual(await at(3), { timeOfDay: 900.5, weather: "Light Rain" });
+});
+
+test("a recorded clock times each lap, unless the event never set it", async () => {
+  const count = fullLap.channels.lap_distance.length;
+  const open_ = async (time_of_day: number[]) => {
+    const recording = await openLapRecording(
+      await buildPngt({
+        drivers: [
+          {
+            index: 21,
+            name: "ME",
+            laps: [
+              {
+                lapNumber: 1,
+                lapTimeMs: 90_000,
+                channels: {
+                  ...fullLap.channels,
+                  frame_id: Array.from({ length: count }, (_, i) => 500 + i),
+                },
+              },
+            ],
+          },
+        ],
+        weather: { frame_id: [400, 500, 501], weather: [0, 0, 0], time_of_day },
+      }),
+      {
+        fileName: "Race_Melbourne_2026_12_24_20_00_00.pngt",
+        pairing: { sessionSlug: "race", timeOfDay: 902 },
+      },
+    );
+    const trace = await recording.readLap(21, 1);
+    return lapConditions(
+      recording.manifest,
+      { driverIndex: 21, lapNumber: 1 },
+      trace?.frame_id,
+      trace?.lap_distance,
+    );
+  };
+  // The sample in force at the lap's first frame.
+  const recorded = await open_([720, 721, 722]);
+  assert.equal(recorded.timeOfDay, 721);
+  // The clock moves on where the next minute began.
+  assert.deepEqual(
+    recorded.clockMarks?.map((mark) => mark.timeOfDay),
+    [720, 721, 722],
+  );
+  assert.ok(
+    recorded.clockMarks![2].distance > recorded.clockMarks![1].distance,
+  );
+  // Zero until the game describes the session: the first real time instead.
+  const early = await open_([0, 0, 722]);
+  assert.equal(early.timeOfDay, 722);
+  assert.deepEqual(
+    early.clockMarks?.map((mark) => mark.timeOfDay),
+    [722],
+  );
+  // All zero: worked back from the save instead.
+  assert.equal((await open_([0, 0, 0])).timeOfDay, 900.5);
+});
+
+test("a retired car's laps are timed from the start it shared, not from the end of the race", () => {
+  const driver = (index: number, count: number) => ({
+    index,
+    name: `D${index}`,
+    laps: Array.from(
+      { length: count },
+      (_, i) =>
+        ({
+          lapNumber: i + 1,
+          lapTime: 90_000,
+        }) as LapRecordingManifest["drivers"][number]["laps"][number],
+    ),
+  });
+  const at = (type: string, driverIndex: number, lapNumber: number) =>
+    lapConditions(
+      { type, timeOfDay: 960, drivers: [driver(0, 2), driver(1, 40)] },
+      { driverIndex, lapNumber },
+    ).timeOfDay;
+  assert.equal(at("Race", 0, 1), 900);
+  assert.equal(at("Race", 1, 1), 900);
+  assert.equal(at("Race", 0, 2), 901.5);
+  // A recording that missed a car's early laps doesn't mean it retired.
+  const late = driver(2, 40);
+  late.laps = late.laps.slice(20);
+  assert.equal(
+    lapConditions(
+      { type: "Race", timeOfDay: 960, drivers: [driver(1, 40), late] },
+      { driverIndex: 2, lapNumber: 40 },
+    ).timeOfDay,
+    958.5,
+  );
+  // In qualifying each car sets off on its own.
+  assert.equal(at("Short Qualifying", 0, 1), 957);
+});
+
+test("tyres for the other kind of road leave a lap's weather unknown", () => {
+  const conditions = (weather: string | undefined, tyreCompound: string) =>
+    lapConditions(
+      {
+        type: "Race",
+        weather,
+        drivers: [
+          {
+            index: 0,
+            name: "ME",
+            laps: [
+              {
+                lapNumber: 1,
+                lapTime: 90_000,
+                tyreCompound,
+              } as LapRecordingManifest["drivers"][number]["laps"][number],
+            ],
+          },
+        ],
+      },
+      { driverIndex: 0, lapNumber: 1 },
+    ).weather;
+  // Shanghai, October 2026: six laps on Inters, saved once it had cleared.
+  assert.equal(conditions("Clear", "Inters"), undefined);
+  assert.equal(conditions("Light Rain", "Hard"), undefined);
+  assert.equal(conditions("Overcast", "Hard"), "Overcast");
+  assert.equal(conditions("Thunderstorm", "Wet"), "Thunderstorm");
+  assert.equal(conditions("Clear", "Unknown"), "Clear");
+  assert.equal(conditions(undefined, "Soft"), undefined);
 });
 
 test("judgeLapCoverage matches the shared completeness cases", async () => {
@@ -741,5 +915,111 @@ test("judgeLapCoverage matches the shared completeness cases", async () => {
     );
     assert.equal(verdict.complete, c.complete, JSON.stringify(c));
     assert.equal(verdict.incompleteReason ?? null, c.reason, JSON.stringify(c));
+  }
+});
+
+test("a lap API without conditions gets them from its samples and the paired session", () => {
+  const session = {
+    "session-info": { weather: "Light Rain", "time-of-day": 840 },
+  };
+  const filled = withRecordingConditions<
+    Pick<
+      LapRecordingManifest,
+      "weather" | "timeOfDay" | "weatherLog" | "clockLog"
+    >
+  >(
+    {},
+    {
+      frame_id: [10, 20, 30, 40],
+      weather: [0, 0, null, 3],
+      time_of_day: [838, 838, 839, null],
+    },
+    session,
+  );
+  assert.deepEqual(filled, {
+    weather: "Light Rain",
+    timeOfDay: 840,
+    weatherLog: [
+      { frame: 10, weather: "Clear" },
+      { frame: 40, weather: "Light Rain" },
+    ],
+    clockLog: [
+      { frame: 10, timeOfDay: 838 },
+      { frame: 30, timeOfDay: 839 },
+    ],
+  });
+  // A host without the route or without environment sensors leaves no log.
+  assert.equal(withRecordingConditions(filled, {}).weatherLog?.length, 2);
+  assert.equal(
+    withRecordingConditions<typeof sent | Record<string, never>>({}, {})
+      .weatherLog,
+    undefined,
+  );
+  // What the server sent is kept.
+  const sent = {
+    weather: "Storm",
+    timeOfDay: 60,
+    weatherLog: [],
+    clockLog: [],
+  };
+  assert.deepEqual(
+    withRecordingConditions(sent, { frame_id: [10], weather: [0] }, session),
+    sent,
+  );
+});
+
+test("the lap API's conditions are requested only where the session lacks them", async (t) => {
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json" },
+    });
+  let routes: Record<string, () => Response> = {};
+  const requested: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    requested.push(url);
+    return routes[url]();
+  });
+  const get = async (session: Partial<LapRecordingManifest>) => {
+    requested.length = 0;
+    const filled = await fetchApiConditions(
+      { sessionSlug: "race", ...session } as LapRecordingManifest,
+      "/environment",
+      async (slug) => (await fetch(`/sessions/${slug}`)).json(),
+    );
+    return [filled.weather, filled.weatherLog?.length, requested] as const;
+  };
+  const saved = () =>
+    json({ "session-info": { weather: "Overcast", "time-of-day": 840 } });
+  const samples = () => json({ frame_id: [10], weather: [0] });
+  const both = ["/environment", "/sessions/race"];
+
+  routes = { "/environment": samples, "/sessions/race": saved };
+  assert.deepEqual(await get({}), ["Overcast", 1, both]);
+  // A server that sent everything is not asked again.
+  assert.deepEqual(
+    await get({ weather: "Storm", timeOfDay: 60, weatherLog: [] }),
+    ["Storm", 0, []],
+  );
+  // The viewer's own server, for a recording from before environment sensors.
+  assert.deepEqual(await get({ weather: "Storm" }), ["Storm", undefined, []]);
+  // No paired session to ask for.
+  assert.deepEqual(await get({ sessionSlug: undefined }), [
+    undefined,
+    1,
+    ["/environment"],
+  ]);
+  // A host without the route answers 404 or its SPA page, or the request fails.
+  for (const missing of [
+    () => json({ error: "no" }, 404),
+    () => new Response("<html>", { headers: { "content-type": "text/html" } }),
+    () => {
+      throw new TypeError("offline");
+    },
+  ]) {
+    routes = { "/environment": missing, "/sessions/race": saved };
+    assert.deepEqual(await get({}), ["Overcast", undefined, both]);
+    routes = { "/environment": samples, "/sessions/race": missing };
+    assert.deepEqual(await get({}), [undefined, 1, both]);
   }
 });

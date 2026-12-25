@@ -1,0 +1,258 @@
+/* The instruments stay dark in either theme and all session lighting. */
+.lap-coach {
+  --color-tone-100: var(--color-zinc-100);
+  --color-tone-300: var(--color-zinc-300);
+  --color-tone-400: var(--color-zinc-400);
+  --color-tone-500: var(--color-zinc-300);
+  --color-tone-800: var(--color-zinc-800);
+  --color-tone-900: var(--color-zinc-950);
+  --color-brand: #e70000;
+  --color-compound-hard: #e5e7eb;
+  --color-chart-you: #0aa2c6;
+  --color-ahead: #4ade80;
+  --color-behind: #f87171;
+  /* Coaching text grows with the view, as the HUD does. */
+  --coach-text: clamp(12px, 1.25cqw, 16px);
+  color-scheme: dark;
+  container-type: inline-size;
+}
+/* One glass for the HUD, the check chip and the pause card. */
+.coach-panel {
+  background: linear-gradient(rgb(21 23 28 / 0.9), rgb(7 8 10 / 0.94));
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 0.13),
+    0 1px 5px #0005;
+}
+.coach-top {
+  padding: clamp(6px, 1.3cqw, 20px);
+}
+.coach-controls {
+  min-height: 40px;
+}
+/* Browsers darken an accented slider's track in the light theme. */
+.coach-scrub {
+  --thumb: 14px;
+  --track: linear-gradient(
+    to right,
+    var(--color-chart-you)
+      calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--at)),
+    color-mix(in oklab, currentColor 16%, transparent) 0
+  );
+  appearance: none;
+  background: transparent;
+}
+.coach-scrub::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--track);
+}
+.coach-scrub::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--track);
+}
+.coach-scrub::-webkit-slider-thumb {
+  appearance: none;
+  width: var(--thumb);
+  height: var(--thumb);
+  margin-top: -5px;
+  border-radius: 50%;
+  background: var(--color-chart-you);
+}
+.coach-scrub::-moz-range-thumb {
+  width: var(--thumb);
+  height: var(--thumb);
+  border: 0;
+  border-radius: 50%;
+  background: var(--color-chart-you);
+}
+.coach-hud {
+  font-size: clamp(10px, 1.43cqw, 20px);
+  gap: 1em;
+  padding: 0.75em 0.9em;
+  left: 50%;
+  bottom: 4%;
+  translate: -50%;
+  cursor: grab;
+  touch-action: none;
+  transition: box-shadow 150ms;
+}
+@media (hover: hover) {
+  .coach-hud:hover {
+    box-shadow:
+      inset 0 0 0 1px rgb(255 255 255 / 0.3),
+      0 1px 5px #0005;
+  }
+}
+.coach-hud:active {
+  cursor: grabbing;
+}
+/* Boost: the lit battery's light falls on the panel and out past its edge. One
+ * layer a colour, so each fades out in its own. */
+.coach-hud::before,
+.coach-hud::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 120ms;
+  --light: var(--color-boost);
+  background: radial-gradient(
+    22em 9em at 69% 100%,
+    rgb(from var(--light) r g b / 0.42),
+    transparent 70%
+  );
+  box-shadow:
+    inset 0 0 0 1px rgb(from var(--light) r g b / 0.9),
+    0 0 0.5em rgb(from var(--light) r g b / 0.75),
+    0 0 2.2em rgb(from var(--light) r g b / 0.5);
+}
+.coach-hud::after {
+  --light: var(--color-overtake);
+}
+.coach-hud[data-boost="boost"]::before,
+.coach-hud[data-boost="overtake"]::after {
+  opacity: 1;
+}
+.coach-hud-trace {
+  width: 17.8em;
+  height: 5em;
+}
+/* The check sits on the HUD's side with more of the view. */
+.coach-check {
+  font-size: var(--coach-text);
+  line-height: 1.2;
+  gap: 0.9em;
+  bottom: 100%;
+  margin-block: 0.45em;
+  padding: 0.45em 0.85em;
+}
+.coach-hud[data-placed="high"] .coach-check {
+  top: 100%;
+  bottom: auto;
+}
+/* The onboard instruments sit on the halo. Small or tall views keep the
+   HUD at the foot of the screen, clear of the mirrors and the road. */
+.coach-view {
+  container-type: size;
+}
+@container (min-width: 600px) and (min-aspect-ratio: 6/5) and (min-height: 170px) {
+  .coach-hud {
+    /* Match the halo as the camera widens to keep the mirrors in view. */
+    top: calc(50% + min(10cqw, 18cqh));
+    bottom: auto;
+    translate: -50% -50%;
+    font-size: clamp(11px, min(1.25cqw, 2.45cqh), 20px);
+  }
+  .coach-hud:not([data-placed]) .coach-check {
+    top: 100%;
+    bottom: auto;
+  }
+}
+/* Dragged: `LapHud` gives its place as shares of the room around it. */
+.coach-hud[data-placed] {
+  left: calc(var(--hud-edge) + (100% - 2 * var(--hud-edge)) * var(--hud-x));
+  top: calc(var(--hud-edge) + (100% - 2 * var(--hud-edge)) * var(--hud-y));
+  bottom: auto;
+  translate: calc(-100% * var(--hud-x)) calc(-100% * var(--hud-y));
+}
+/* Wide enough for "✕ 0.000 s short", so swapping words never moves it. */
+.coach-check-value {
+  min-width: 7.9em;
+}
+.coach-tip {
+  /* Solid: the HUD may have been dragged under it. */
+  background: linear-gradient(rgb(21 23 28), rgb(7 8 10));
+  font-size: var(--coach-text);
+  line-height: 1.35;
+  padding: 0.85em 1.15em;
+  max-width: min(30em, 78cqw);
+  text-wrap: pretty;
+}
+/* Coaching arrives while the lap plays, so it fades in rather than popping;
+   it leaves at once, with the Space press that dismissed it. */
+.coach-tip,
+.coach-check {
+  transition: opacity 180ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+@starting-style {
+  .coach-tip,
+  .coach-check {
+    opacity: 0;
+  }
+}
+.coach-tag:before {
+  content: "";
+  display: inline-block;
+  width: 3px;
+  height: 0.8em;
+  margin-right: 5px;
+  border-radius: 1px;
+  background: var(--color-chart-compare);
+}
+@media (pointer: coarse) {
+  .lap-coach button {
+    min-height: 36px;
+    min-width: 36px;
+  }
+  .coach-help {
+    display: none;
+  }
+}
+@container (max-width:520px) {
+  .coach-view {
+    aspect-ratio: 1.55;
+    max-height: none;
+  }
+  .lap-coach.fixed .coach-view {
+    aspect-ratio: auto;
+  }
+  .coach-help {
+    display: none;
+  }
+  /* The scrubber takes its own row so it stays long enough to aim. */
+  .coach-controls {
+    flex-wrap: wrap;
+    gap: 0;
+    padding: 0 4px 2px;
+  }
+  .coach-scrub {
+    order: -1;
+    flex-basis: 100%;
+    margin-inline: 4px;
+  }
+  .coach-readout {
+    margin-left: auto;
+    padding-right: 6px;
+  }
+  .coach-hud {
+    font-size: min(10px, 3cqw);
+  }
+}
+/* The HUD is wider than the gap between mirrors in a phone preview. Give it
+   its own row outside the picture, where it stays put, until Drive opens. */
+@container (max-width: 450px) {
+  .coach-view:not(.lap-coach.fixed *) {
+    --hud-height: 66px;
+    margin-bottom: var(--hud-height);
+    .coach-hud {
+      inset: 100% 0 auto;
+      height: var(--hud-height);
+      translate: none;
+      background: none;
+      box-shadow: none;
+      pointer-events: none;
+    }
+    .coach-hud-trace {
+      flex: 1;
+      height: auto;
+    }
+    .coach-hud .coach-check {
+      top: auto;
+      bottom: 100%;
+    }
+  }
+}

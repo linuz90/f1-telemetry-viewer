@@ -1,35 +1,51 @@
-import { CircleHelp, X } from "lucide-react";
+import { CircleHelp, PanelTop, Route, Video, VideoOff, X } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  coachStops,
+  tipDistance,
+  buildCoachChecks,
+} from "../../analysis/lapCoach";
 import { buildEnergyLedger } from "../../analysis/lapEnergy";
 import {
   buildLapSeries,
   ersCapacityJ,
   compareLaps,
+  positionOn,
   sectorGaps,
   type LapTip,
   type PreparedLap,
 } from "../../analysis/lapTelemetryAnalysis";
-import { buildLapLine, buildTrackMarkers } from "../../analysis/trackMap";
+import {
+  buildLapLine,
+  buildTrackMarkers,
+  type LapLine,
+} from "../../analysis/trackMap";
 import { LAP_POSITION_HINT_STORAGE_KEY } from "../../constants/storage";
+import type { LapCandidate } from "../../analysis/lapTelemetrySelection";
+import { useOvertakeMode } from "../../hooks/useOvertakeMode";
 import { useTrackMap } from "../../hooks/useTrackMap";
 import { cn } from "../../utils/cn";
+import { msToLapTime } from "../../utils/format";
 import { readStoredBoolean, writeStoredBoolean } from "../../utils/storage";
-import { getTrackCorners } from "../../utils/tracks";
+import { getTrackCorners, getTrackId } from "../../utils/tracks";
+import { buttonVariants } from "../ui/Button";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { Skeleton } from "../ui/Skeleton";
 import { wellClass } from "../ui/surfaces";
 import { EnergyLedger } from "./EnergyLedger";
-import { isF126 } from "./ers";
+import { boostLight, isF126 } from "./ers";
 import { createHoverStore } from "./hoverStore";
-import { LapPanels } from "./LapPanels";
+import { LapPanels, PanelToggle } from "./LapPanels";
+import { LapStage, hasCockpit } from "./LapStage";
 import { LapReadout } from "./LapReadout";
 import { LapGapHeadline, LapTipsList, signed, timeClass } from "./LapTipsList";
 import { LapTraceCharts } from "./LapTraceCharts";
 import { LapTrackMap } from "./LapTrackMap";
-import { useMapLayer } from "./lapView";
+import { recordingLabel } from "./labels";
+import { useLapPanels, useMapLayer } from "./lapView";
 import { MAP_LAYERS, type MapLayer } from "./mapLayers";
-import { DEFAULT_PANE_VISIBILITY, PANE_IDS, usePaneVisibility } from "./panes";
-import { RoadMap } from "./RoadMap";
+import { PANE_IDS, shownPanes, usePaneVisibility } from "./panes";
+import { panelMapAspect, RoadMap } from "./RoadMap";
 import { TracePaneMenu } from "./TracePaneMenu";
 import type { TraceExtras } from "./traceLayout";
 import type { SlotLap } from "./types";
@@ -65,6 +81,86 @@ function incidentRunUpStart(
   return Math.max(0, incidentM - INCIDENT_MAX_RUNUP_M, turnBefore);
 }
 
+/**
+ * The player's quickest lap here with a position, else the reference lap, and
+ * whether any save has one.
+ */
+export interface OnboardOffer {
+  lap?: LapCandidate;
+  /** That lap's trace, whose line lap A can borrow; absent until it loads. */
+  prepared?: PreparedLap;
+  /** Still loading, so nothing is said about it yet. */
+  pending?: boolean;
+  recording: boolean;
+}
+
+/** "your 1:14.057", "the reference lap": the lap an Onboard can turn to. */
+const offerName = (lap: LapCandidate) =>
+  lap.recording.reference
+    ? "the reference lap"
+    : `your ${msToLapTime(lap.lapTimeMs)}`;
+
+/**
+ * For a lap A that never recorded where the car was. Over the cockpit it says
+ * whose line the car follows; with no line to borrow, it stands in the
+ * cockpit's place and says what gets one.
+ */
+export function OnboardNotice({
+  lap,
+  recording,
+  borrowed,
+  onShow,
+}: OnboardOffer & {
+  borrowed: boolean;
+  onShow: (lap: LapCandidate) => void;
+}) {
+  const Icon = borrowed ? Route : VideoOff;
+  return (
+    <div className="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-tone-950/40 px-3 py-1.5 text-xs text-tone-400">
+      <Icon
+        className={cn(
+          "size-3.5 shrink-0",
+          borrowed ? "text-amber-300" : "text-tone-500",
+        )}
+      />
+      <p className="min-w-0 grow basis-64">
+        <span className="text-tone-200">
+          {borrowed ? "Borrowed line." : "No onboard for this lap."}
+        </span>{" "}
+        {borrowed && lap ? (
+          `This lap was saved without the car's position, so it follows ${offerName(lap)}. Speed, pedals and timing are its own.`
+        ) : lap ? (
+          "It was saved without the car's position."
+        ) : recording ? (
+          "It was saved without the car's position. Your newer saves have it: drive one lap here and this one can borrow its line."
+        ) : (
+          <>
+            It was saved without the car's position. For your next laps, turn on
+            Position X, Position Z and Yaw in Pits n' Giggles, under Lap
+            analyzer sensors.
+          </>
+        )}
+      </p>
+      {lap && (
+        <button
+          type="button"
+          onClick={() => onShow(lap)}
+          className={cn(
+            buttonVariants({ variant: "secondary", size: "sm" }),
+            "shrink-0",
+          )}
+        >
+          <Video className="size-3.5 text-chart-you" />
+          Watch {offerName(lap)}
+          <span className="text-tone-500">
+            {recordingLabel(lap.recording, lap.ref.driverIndex)}
+          </span>
+        </button>
+      )}
+    </div>
+  );
+}
+
 type ZoomPreset = "all" | "s1" | "s2" | "s3";
 
 /**
@@ -75,19 +171,24 @@ type ZoomPreset = "all" | "s1" | "s2" | "s3";
 export function LapComparisonView({
   slots,
   laps,
+  loadedLaps,
   sectorStarts,
   track,
-  chips,
   incidentAtM,
   hideGap = false,
+  footer,
+  onboard,
+  onShowOnboard,
 }: {
+  /** The lap to turn to when lap A has no position of its own. */
+  onboard?: OnboardOffer;
+  onShowOnboard?: (lap: LapCandidate) => void;
   slots: readonly SlotLap[];
   laps: readonly PreparedLap[];
+  loadedLaps?: readonly PreparedLap[];
   sectorStarts?: [number, number];
   /** Exporter track name, for the outline map. */
   track?: string;
-  /** The section's lap chips, set here beside the gap at the line; absent with one lap. */
-  chips?: ReactNode;
   /** Lap distance of a linked race-control incident, opened zoomed on. */
   incidentAtM?: number;
   /**
@@ -95,6 +196,8 @@ export function LapComparisonView({
    * lapping it: their laps began a lap apart, so the gap between them is not.
    */
   hideGap?: boolean;
+  /** Under the traces, such as the imported lap files. */
+  footer?: ReactNode;
 }) {
   const [hoverStore] = useState(createHoverStore);
   const [paneVisibility, setPaneVisibility] = usePaneVisibility();
@@ -103,7 +206,8 @@ export function LapComparisonView({
     incidentAtM === undefined
       ? undefined
       : Math.min(lapLengthM, Math.max(0, incidentAtM));
-  const [zoom, setZoom] = useState<[number, number] | null>(() =>
+  const [loop, setLoop] = useState<[number, number] | null>(null);
+  const [zoom, updateZoom] = useState<[number, number] | null>(() =>
     incidentD === undefined
       ? null
       : [
@@ -128,8 +232,8 @@ export function LapComparisonView({
 
   useEffect(() => {
     if (!zoom) return;
-    // Skips Esc already claimed by an open menu or dialog, and claims it so
-    // full screen stays on (`LapTelemetryFrame`).
+    // Skips Esc already claimed by an open menu or dialog, or by Drive, which
+    // it leaves first.
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       event.preventDefault();
@@ -147,19 +251,6 @@ export function LapComparisonView({
     () => (hideGap ? { ...fullSeries, gaps: [] } : fullSeries),
     [fullSeries, hideGap],
   );
-  const comparison = useMemo(
-    () =>
-      laps.length >= 2
-        ? compareLaps(laps[0], laps[1], {
-            sectorStarts,
-            corners: track
-              ? getTrackCorners(track, laps[0].trackLengthM)
-              : undefined,
-          })
-        : null,
-    [laps, sectorStarts, track],
-  );
-
   // Cars without ERS record a flat or missing battery trace.
   const hasBattery = useMemo(
     () =>
@@ -189,6 +280,49 @@ export function LapComparisonView({
         : undefined,
     [trackMap, is2026, series.trackLengthM],
   );
+  const overtakeLines = useMemo(() => {
+    const at = (kind: "detection" | "activation") =>
+      is2026 && markers?.points.find((point) => point.kind === kind)?.atM;
+    const detectionM = at("detection");
+    const activationM = at("activation");
+    return typeof detectionM === "number" && typeof activationM === "number"
+      ? { detectionM, activationM }
+      : undefined;
+  }, [markers, is2026]);
+  const overtake = useOvertakeMode(
+    useMemo(
+      () =>
+        slots.map(({ key, candidate }) =>
+          isF126(candidate.recording) &&
+          laps
+            .find((lap) => lap.context.key === key)
+            ?.ersMode.some((mode) => boostLight(mode, false))
+            ? {
+                ref: candidate.ref,
+                sessionType: candidate.recording.type,
+                sessionSlug: candidate.recording.sessionSlug,
+              }
+            : undefined,
+        ),
+      [slots, laps],
+    ),
+    overtakeLines,
+  );
+  const comparison = useMemo(
+    () =>
+      laps.length >= 2
+        ? compareLaps(laps[0], laps[1], {
+            sectorStarts,
+            loadedLaps: loadedLaps ?? laps,
+            wingZones: markers?.wingZones,
+            corners: track
+              ? getTrackCorners(track, laps[0].trackLengthM)
+              : undefined,
+          })
+        : null,
+    [laps, loadedLaps, markers, sectorStarts, track],
+  );
+
   const lines = useMemo(
     () =>
       trackMap
@@ -245,17 +379,70 @@ export function LapComparisonView({
     (): [number, number] => zoom ?? [0, trackLengthM],
     [zoom, trackLengthM],
   );
+  const layout = track ? getTrackId(track) : "";
+  const [ready, setReady] = useState(false);
+  // The Onboard stage opens wherever the layout has a cockpit, until folded.
+  const [panels, setPanels] = useLapPanels();
+  const hasStage = !!lines && hasCockpit(layout);
+  const wantStage = hasStage && (panels.onboard ?? true);
+  // Without its own position lap A can follow another lap's real line, said
+  // wherever it shows. No lap here with one, no onboard: a line is never made up.
+  const lender = onboard?.prepared;
+  const borrowedLine = useMemo((): LapLine | undefined => {
+    const position = lender && positionOn(lender, series.grid);
+    if (!trackMap || !position || lines?.[0].recorded) return undefined;
+    return {
+      ...buildLapLine(trackMap, series.grid, series.trackLengthM, position),
+      borrowed: true,
+    };
+  }, [trackMap, lender, series, lines]);
+  const cockpit = wantStage && (lines[0].recorded || !!borrowedLine);
+  const [mode, setMode] = useState<"Coach" | "Free">("Coach");
+
+  const stops = useMemo(
+    () => coachStops(cockpit ? comparison : null),
+    [cockpit, comparison],
+  );
+  const checks = useMemo(
+    () => buildCoachChecks(series, cockpit ? (comparison?.tips ?? []) : []),
+    [series, comparison, cockpit],
+  );
+  // Where nobody publishes turns (Madring, the reverse layouts), the road's
+  // own corners still give the transport somewhere to jump.
+  const corners = useMemo(() => {
+    const published = track ? getTrackCorners(track, trackLengthM) : [];
+    if (published.length) return published;
+    return (markers?.corners ?? []).map(({ number, startM, endM }) => ({
+      number,
+      distanceM: (startM + endM) / 2,
+    }));
+  }, [track, trackLengthM, markers]);
+  // Laps that began a lap apart share no clock, so the other car has no place
+  // in this one's replay.
+  const replay = useMemo(() => {
+    const driven =
+      lines && borrowedLine ? [borrowedLine, ...lines.slice(1)] : lines;
+    return hideGap
+      ? {
+          series: { ...series, laps: series.laps.slice(0, 1) },
+          lines: driven?.slice(0, 1),
+        }
+      : { series, lines: driven };
+  }, [hideGap, series, lines, borrowedLine]);
+  function setZoom(next: [number, number] | null) {
+    setLoop(null);
+    updateZoom(next);
+  }
   const playback = useLapPlayback({
     store: hoverStore,
     grid: series.grid,
-    time: series.laps[0].time,
+    time: series.laps[0].clock,
     range: domain,
+    loop,
+    stops: ready && mode === "Coach" ? stops : undefined,
+    checkEnds: ready ? checks.ends : undefined,
   });
-  // A stored preference can hide every pane these laps can draw, e.g. Gap
-  // alone and then a single lap; fall back to the defaults.
-  const visibility = availablePanes.some((id) => paneVisibility[id])
-    ? paneVisibility
-    : DEFAULT_PANE_VISIBILITY;
+  const visibility = shownPanes(availablePanes, paneVisibility);
   const panes = availablePanes.filter((id) => visibility[id]);
   const selectedTip = comparison?.tips.find((tip) => tip.id === selectedTipId);
   const hoveredTip = comparison?.tips.find((tip) => tip.id === hoveredTipId);
@@ -272,26 +459,26 @@ export function LapComparisonView({
     [selectedTip, incidentD],
   );
   // Without a hover the cursor rests on the tip in focus, else the one worth
-  // most, so the readouts and the cars on the map open on a moment that
-  // matters, not on dashes. It rests at the corner's slowest point, inside
-  // what the map frames, or halfway down a straight. Zoomed to a sector,
-  // only tips in view count, and the resting point stays inside it.
+  // most (an observation only when nothing else is in view), so the readouts
+  // and the cars on the map open on a moment that matters, not on dashes. It
+  // rests at the corner's slowest point, inside what the map frames, or
+  // halfway down a straight. Zoomed to a sector, only tips in view count, and
+  // the resting point stays inside it.
   const [viewFrom, viewTo] = zoom ?? [0, trackLengthM];
   const restTip =
     selectedTip ??
     comparison?.tips.reduce<LapTip | undefined>(
       (best, tip) =>
-        tip.kind !== "note" &&
         tip.to > viewFrom &&
         tip.from < viewTo &&
-        (!best || Math.abs(tip.timeS) > Math.abs(best.timeS))
+        (!best ||
+          ((tip.kind === "note") === (best.kind === "note")
+            ? Math.abs(tip.timeS) > Math.abs(best.timeS)
+            : best.kind === "note"))
           ? tip
           : best,
       undefined,
     );
-  const restUnit = comparison?.units.find(
-    (unit) => unit.index === restTip?.unitIndex,
-  );
   // A linked incident in view holds the cursor until a tip is picked.
   const restOnIncident =
     incidentD !== undefined &&
@@ -300,17 +487,12 @@ export function LapComparisonView({
     incidentD <= viewTo;
   const restDistance = restOnIncident
     ? incidentD
-    : !restTip
-      ? null
-      : Math.min(
+    : restTip && comparison
+      ? Math.min(
           viewTo,
-          Math.max(
-            viewFrom,
-            restUnit?.kind === "corner"
-              ? restUnit.apexD
-              : (restTip.from + restTip.to) / 2,
-          ),
-        );
+          Math.max(viewFrom, tipDistance(restTip, comparison.units)),
+        )
+      : null;
   useEffect(() => hoverStore.setRest(restDistance), [hoverStore, restDistance]);
   const comparisonSlot = slots[1];
   const comparisonName = !comparisonSlot
@@ -335,7 +517,12 @@ export function LapComparisonView({
     // until the pointer moves again, such as the click on a map pill that
     // the map then glides away from.
     hoverStore.set(null);
-    if (!hoverStore.isPlaying()) hoverStore.seek(null);
+    if (cockpit && tip && comparison) {
+      // A manual selection can be outside the three automatic stops. Park
+      // the shared head even when playback was already running.
+      hoverStore.setPlaying(false);
+      hoverStore.seek(tipDistance(tip, comparison.units));
+    } else if (!hoverStore.isPlaying()) hoverStore.seek(null);
     if (!tip) {
       setZoom(null);
       return;
@@ -394,10 +581,7 @@ export function LapComparisonView({
   const timeLayer = !!comparison && !hideGap;
   const shownLayer: MapLayer =
     !timeLayer && mapLayer === "time" ? "laps" : mapLayer;
-  // The circuit's own shape, within what the Track panel holds well.
-  const mapAspect = trackMap
-    ? Math.min(1.6, Math.max(1.1, trackMap.bounds[2] / trackMap.bounds[3]))
-    : 1.5;
+  const mapAspect = trackMap ? panelMapAspect(trackMap) : 1.5;
 
   const tips = comparison && comparisonSlot && (
     <>
@@ -485,6 +669,14 @@ export function LapComparisonView({
           ]}
         />
       )}
+      {hasStage && (
+        <PanelToggle
+          icon={PanelTop}
+          label="Onboard"
+          open={wantStage}
+          onClick={() => setPanels({ ...panels, onboard: !wantStage })}
+        />
+      )}
       <TracePaneMenu
         available={availablePanes}
         visibility={visibility}
@@ -502,28 +694,88 @@ export function LapComparisonView({
     </>
   );
 
-  const positionHint = trackMap && !hasLine && !positionHintDismissed && (
-    <p className="flex items-start justify-between gap-3 rounded-lg bg-tone-800/40 px-3 py-2 text-xs text-tone-400">
-      <span>
-        To compare racing lines, record the car's position: turn on{" "}
-        <span className="text-tone-200">Position X</span>,{" "}
-        <span className="text-tone-200">Position Z</span> and{" "}
-        <span className="text-tone-200">Yaw</span> in the Lap analyzer's sensors
-        in Pits n' Giggles. Yaw turns each car on the map to show its slip
-        through corners.
-      </span>
-      <button
-        type="button"
-        aria-label="Dismiss"
-        onClick={() => {
-          setPositionHintDismissed(true);
-          writeStoredBoolean(LAP_POSITION_HINT_STORAGE_KEY, true);
-        }}
-        className="-m-1 shrink-0 rounded-md p-1 text-tone-500 transition-colors hover:bg-tone-800 hover:text-tone-200"
-      >
-        <X className="size-3.5" />
-      </button>
-    </p>
+  const positionHint = trackMap &&
+    !hasStage &&
+    !hasLine &&
+    !positionHintDismissed && (
+      <p className="flex items-start justify-between gap-3 rounded-lg bg-tone-800/40 px-3 py-2 text-xs text-tone-400">
+        <span>
+          To compare racing lines, record the car's position: turn on{" "}
+          <span className="text-tone-200">Position X</span>,{" "}
+          <span className="text-tone-200">Position Z</span> and{" "}
+          <span className="text-tone-200">Yaw</span> in the Lap analyzer's
+          sensors in Pits n' Giggles. Yaw turns each car on the map to show its
+          slip through corners.
+        </span>
+        <button
+          type="button"
+          aria-label="Dismiss"
+          onClick={() => {
+            setPositionHintDismissed(true);
+            writeStoredBoolean(LAP_POSITION_HINT_STORAGE_KEY, true);
+          }}
+          className="-m-1 shrink-0 rounded-md p-1 text-tone-500 transition-colors hover:bg-tone-800 hover:text-tone-200"
+        >
+          <X className="size-3.5" />
+        </button>
+      </p>
+    );
+
+  // The one transport for the lap, under the cockpit where there is one.
+  const stage = (
+    <LapStage
+      open={cockpit}
+      layout={layout}
+      timeOfDay={laps[0].context.timeOfDay}
+      clockMarks={laps[0].context.clockMarks}
+      weather={laps[0].context.weather}
+      compound={laps[0].context.compound}
+      onReady={setReady}
+      lineFrom={
+        borrowedLine && onboard?.lap ? offerName(onboard.lap) : undefined
+      }
+      notice={
+        wantStage &&
+        !lines[0].recorded &&
+        !onboard?.pending && (
+          <OnboardNotice
+            {...(onboard ?? { recording: false })}
+            borrowed={!!borrowedLine}
+            onShow={(lap) => onShowOnboard?.(lap)}
+          />
+        )
+      }
+      series={replay.series}
+      lines={replay.lines ?? []}
+      batteryMj={ersCapacityJ(laps[0].context) / 1_000_000}
+      is2026={is2026}
+      overtake={overtake[0]}
+      name={
+        // Another driver's ghost carries their name; one of the same
+        // driver's laps, its lap number.
+        !comparisonSlot || hideGap
+          ? ""
+          : comparisonSlot.label !== slots[0].label
+            ? comparisonSlot.label
+            : `L${comparisonSlot.candidate.ref.lapNumber}`
+      }
+      store={hoverStore}
+      playback={playback}
+      range={domain}
+      mode={mode}
+      setMode={setMode}
+      loop={loop}
+      setLoop={setLoop}
+      stops={stops}
+      checkAt={checks.at}
+      picked={
+        selectedTip && restDistance !== null
+          ? { tip: selectedTip, distance: restDistance }
+          : null
+      }
+      corners={corners}
+      onLeaveZoom={() => setZoomPreset("all")}
+    />
   );
 
   const traces = (
@@ -544,6 +796,7 @@ export function LapComparisonView({
         extras={extras}
       />
       {positionHint}
+      {footer}
     </>
   );
 
@@ -618,21 +871,20 @@ export function LapComparisonView({
   return (
     <LapPanels
       summary={
-        (chips || (comparison && comparisonSlot && !hideGap)) && (
-          <>
-            {chips && <div className="min-w-0 max-w-full">{chips}</div>}
-            {comparison && comparisonSlot && !hideGap && (
-              <LapGapHeadline
-                comparison={comparison}
-                comparisonName={comparisonName}
-              />
-            )}
-          </>
+        comparison &&
+        comparisonSlot &&
+        !hideGap && (
+          <LapGapHeadline
+            comparison={comparison}
+            comparisonName={comparisonName}
+          />
         )
       }
       tips={tips || null}
       tipCount={comparison?.tips.length ?? 0}
       tools={tools}
+      stage={stage}
+      cockpit={cockpit}
       traces={traces}
       track={
         <>
@@ -641,10 +893,10 @@ export function LapComparisonView({
             series={series}
             slots={slots}
             hoverStore={hoverStore}
-            playback={playback}
             sectorStarts={sectorStarts}
             track={track}
             showBattery={hasBattery}
+            overtake={overtake}
             restLabel={restOnIncident ? "Incident" : restTip?.title}
           />
         </>

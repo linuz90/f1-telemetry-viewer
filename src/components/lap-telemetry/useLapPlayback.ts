@@ -19,12 +19,18 @@ export function useLapPlayback({
   grid,
   time,
   range,
+  stops,
+  checkEnds,
+  loop,
 }: {
   store: HoverStore;
   grid: Float64Array;
   /** Lap A's elapsed seconds at each grid point. */
   time: Float32Array;
   range: [number, number];
+  stops?: readonly { distance: number }[];
+  checkEnds?: readonly number[];
+  loop?: [number, number] | null;
 }) {
   const playing = useSyncExternalStore(
     store.subscribe,
@@ -32,7 +38,7 @@ export function useLapPlayback({
     store.isPlaying,
   );
   const [speed, setSpeed] = useState<PlaybackSpeed>(1);
-  const [from, to] = range;
+  const [from, to] = loop ?? range;
 
   // A new zoom that leaves the head outside takes it along: playing, the lap
   // carries on from the zoom's start; paused, the head lets go and the cursor
@@ -56,9 +62,24 @@ export function useLapPlayback({
       // Distance -> lap time -> advance -> distance; both maps are the same
       // monotonic piecewise-linear clock, so the round trip is exact enough.
       const t = valueAt(grid, time, head) + dt * speed;
-      const next = Math.min(valueAt(time, grid, t), to);
-      store.seek(next);
-      if (next >= to) {
+      const target = Math.min(valueAt(time, grid, t), to);
+      // A frame can step over the exact gate that decides a check. Show
+      // that sample, then carry unused time into the next frame.
+      const gate = checkEnds?.find((d) => d > head && d < target);
+      const next = gate ?? target;
+      if (gate !== undefined)
+        last -= ((t - valueAt(grid, time, gate)) * 1000) / speed;
+      const stop = stops?.find(
+        ({ distance }) => distance > head && distance <= next,
+      );
+      if (stop) {
+        store.set(null);
+        store.seek(stop.distance);
+        store.setPlaying(false);
+        return;
+      }
+      store.seek(next >= to && loop ? from : next);
+      if (next >= to && !loop) {
         store.setPlaying(false);
         return;
       }
@@ -66,7 +87,7 @@ export function useLapPlayback({
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [playing, speed, store, grid, time, from, to]);
+  }, [playing, speed, store, grid, time, from, to, stops, checkEnds, loop]);
 
   return {
     playing,
@@ -84,6 +105,21 @@ export function useLapPlayback({
     restart() {
       store.seek(from);
       store.setPlaying(true);
+    },
+    skip(seconds: number) {
+      const t = valueAt(grid, time, store.get() ?? from) + seconds;
+      store.set(null);
+      store.seek(Math.min(to, Math.max(from, valueAt(time, grid, t))));
+    },
+    stepSpeed(by: number) {
+      const index = Math.max(
+        0,
+        Math.min(
+          PLAYBACK_SPEEDS.length - 1,
+          PLAYBACK_SPEEDS.indexOf(speed) + by,
+        ),
+      );
+      setSpeed(PLAYBACK_SPEEDS[index]);
     },
     cycleSpeed() {
       const index = PLAYBACK_SPEEDS.indexOf(speed);

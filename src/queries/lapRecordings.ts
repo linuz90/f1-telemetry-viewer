@@ -1,4 +1,4 @@
-import { queryOptions } from "@tanstack/react-query";
+import { queryOptions, type QueryClient } from "@tanstack/react-query";
 import {
   buildRecordingPairing,
   openLapRecording,
@@ -6,6 +6,11 @@ import {
   summarizeLapRecording,
   type OpenedLapRecording,
 } from "../utils/lapRecording/reader";
+import {
+  openReferenceLap,
+  referenceTrackId,
+  type ReferenceLapData,
+} from "../utils/lapRecording/referenceLap";
 import type { TelemetrySession } from "../types/telemetry";
 import { toSlug } from "../utils/parseFilename";
 import type {
@@ -14,7 +19,8 @@ import type {
   LapTrace,
   RecordedLap,
 } from "../utils/lapRecording/types";
-import type { Mode } from "./telemetry";
+import { fetchApiConditions } from "./apiConditions";
+import { sessionDetailQueryOptions, type Mode } from "./telemetry";
 
 /**
  * Opened recordings held in memory, keyed by recording slug: upload mode's
@@ -51,9 +57,13 @@ async function fetchApiJson<T>(path: string): Promise<T | undefined> {
 type ApiSession = Omit<LapRecordingManifest, "drivers">;
 type ApiDriver = Omit<LapRecordingManifest["drivers"][number], "laps">;
 
-/** Three requests, however many drivers: the session, its drivers, all their laps. */
+/**
+ * The session, its drivers and all their laps, however many drivers, then
+ * whatever conditions the session left out.
+ */
 async function fetchApiManifest(
   slug: string,
+  client: QueryClient,
 ): Promise<LapRecordingManifest | undefined> {
   const id = encodeURIComponent(slug);
   const [session, drivers, laps] = await Promise.all([
@@ -66,12 +76,33 @@ async function fetchApiManifest(
   // failing and retrying.
   if (!session || !drivers || !laps) return undefined;
   return {
-    ...session,
+    ...(await fetchApiConditions(
+      session,
+      `${API_BASE}/sessions/${id}/environment`,
+      // The page behind usually holds this session already.
+      (paired) =>
+        client.fetchQuery(sessionDetailQueryOptions("api", paired, new Map())),
+    )),
     drivers: drivers.map((driver) => ({
       ...driver,
       laps: laps[driver.index] ?? [],
     })),
   };
+}
+
+const referenceLaps = import.meta.glob<ReferenceLapData>(
+  ["../assets/reference-laps/*.json", "!../assets/reference-laps/index.json"],
+  { import: "default" },
+);
+
+/** A built-in reference lap; undefined for a recording's slug. */
+async function loadReferenceLap(
+  slug: string,
+): Promise<OpenedLapRecording | undefined> {
+  const trackId = referenceTrackId(slug);
+  if (!trackId) return undefined;
+  const load = referenceLaps[`../assets/reference-laps/${trackId}.json`];
+  return load && openReferenceLap(trackId, await load());
 }
 
 const demoLoads = new WeakMap<LapRecordingStore, Promise<void>>();
@@ -134,6 +165,9 @@ export function lapRecordingListQueryOptions(
     },
     enabled: importsReady && mode !== "detecting",
     staleTime: 10_000,
+    // A track page swaps what it shows on failure, and whatever mounts next
+    // asks for the list too: retrying there would never end.
+    retryOnMount: false,
   });
 }
 
@@ -144,11 +178,11 @@ export function lapRecordingManifestQueryOptions(
 ) {
   return queryOptions({
     queryKey: lapRecordingKeys.manifest(mode, slug),
-    queryFn: async (): Promise<LapRecordingManifest> => {
-      const held = store.get(slug);
+    queryFn: async ({ client }): Promise<LapRecordingManifest> => {
+      const held = store.get(slug) ?? (await loadReferenceLap(slug));
       if (held) return held.manifest;
       if (mode !== "api") throw new Error(`Lap recording not found: ${slug}`);
-      const manifest = await fetchApiManifest(slug);
+      const manifest = await fetchApiManifest(slug, client);
       if (!manifest) throw new Error(`Failed to load lap recording: ${slug}`);
       return manifest;
     },
@@ -167,7 +201,7 @@ export function lapTraceQueryOptions(
     queryKey: lapRecordingKeys.lap(mode, slug, driverIndex, lapNumber),
     queryFn: async (): Promise<LapTrace> => {
       let trace: LapTrace | undefined;
-      const held = store.get(slug);
+      const held = store.get(slug) ?? (await loadReferenceLap(slug));
       if (held) {
         trace = await held.readLap(driverIndex, lapNumber);
       } else if (mode === "api") {

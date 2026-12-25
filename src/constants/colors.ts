@@ -19,8 +19,7 @@ export const COMPOUND_COLORS: Record<string, string> = {
 /**
  * ERS deploy modes in Pits n' Giggles' own palette, so the lap readout's
  * battery gauge matches its HUD. Keyed by `ers.deploy_mode` (0 None,
- * 1 Medium, 2 Hotlap, 3 Boost, called Overtake on 2025 cars). PnG gives Boost
- * with Overtake Mode unlocked #41bff3; recordings cannot tell that apart yet.
+ * 1 Medium, 2 Hotlap, 3 Boost, called Overtake on 2025 cars).
  */
 export const ERS_MODE_COLORS: Record<number, string> = {
   0: "#444444",
@@ -28,6 +27,9 @@ export const ERS_MODE_COLORS: Record<number, string> = {
   2: "#00e676",
   3: "#ff1744",
 };
+
+/** The steering wheel's shift lights, five of each from the left. */
+export const SHIFT_LIGHT_COLORS = ["#6ded9b", "#ff5960", "#988bff"] as const;
 
 /** F1 team colors, including numeric IDs from newer telemetry exports. */
 export const TEAM_COLORS: Record<string, string> = {

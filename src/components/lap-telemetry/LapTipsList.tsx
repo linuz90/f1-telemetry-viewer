@@ -76,37 +76,35 @@ export function LapGapHeadline({
   const same = comparability.filter((item) => item.tone === "same");
   return (
     <div className="min-w-0">
-      <p className="flex flex-wrap items-baseline gap-x-2.5">
+      <p className="flex items-baseline gap-x-2.5 max-lg:flex-wrap">
         <span
           className={cn(
-            "font-mono text-2xl font-semibold tabular-nums tracking-tight",
+            "shrink-0 font-mono text-xl leading-6 font-semibold tabular-nums tracking-tight",
             timeClass(totalS),
           )}
         >
           {signed(totalS, " s")}
         </span>
-        <span className="text-sm text-tone-400">
+        <span className="min-w-0 truncate text-sm text-tone-400">
           {totalS > 0 ? "behind" : totalS < 0 ? "ahead of" : "level with"}{" "}
           {comparisonName} at the line
         </span>
       </p>
       {comparability.length > 0 && (
         <p
-          className="mt-1 flex items-start gap-1.5 text-xs text-tone-500"
-          title={
-            differs.length > 0 && same.length > 0
-              ? same.map((item) => item.label).join(" · ")
-              : undefined
-          }
+          className="flex items-center gap-1.5 text-2xs text-tone-500"
+          title={[...differs, ...same].map((item) => item.label).join(" · ")}
         >
           {differs.length > 0 ? (
-            <CircleAlert className="mt-0.5 size-3 shrink-0 text-amber-300" />
+            <CircleAlert className="size-3 shrink-0 text-amber-300" />
           ) : (
-            <CircleCheck className="mt-0.5 size-3 shrink-0 text-tone-600" />
+            <CircleCheck className="size-3 shrink-0 text-tone-600" />
           )}
-          {(differs.length > 0 ? differs : same)
-            .map((item) => item.label)
-            .join(" · ")}
+          <span className="min-w-0 truncate">
+            {(differs.length > 0 ? differs : same)
+              .map((item) => item.label)
+              .join(" · ")}
+          </span>
         </p>
       )}
     </div>
@@ -251,9 +249,6 @@ function TipRow({
 }: TipRowProps) {
   const selected = tip.id === selectedTipId;
   const hovered = tip.id === hoveredTipId;
-  // Battery deployment moves the gap without any driving to copy, so those
-  // rows say so and their bar steps back.
-  const notDriving = tip.category === "Battery" && tip.kind === "note";
   const Icon = CATEGORY_ICONS[tip.category];
   return (
     <li ref={ref}>
@@ -282,35 +277,25 @@ function TipRow({
           {tip.marker || "·"}
         </span>
         <span className="min-w-0">
-          <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="inline-flex items-center gap-1.5">
-              <Icon
-                className="size-3.5 shrink-0 text-tone-500"
-                aria-label={tip.category}
-              >
-                <title>{tip.category}</title>
-              </Icon>
-              <span className="text-sm font-medium text-tone-100">
-                {tip.title}
-              </span>
+          <span className="flex items-center gap-1.5">
+            <Icon
+              className="size-3.5 shrink-0 text-tone-500"
+              aria-label={tip.category}
+            >
+              <title>{tip.category}</title>
+            </Icon>
+            <span className="text-sm font-medium text-tone-100">
+              {tip.title}
             </span>
-            {notDriving && (
-              <span className="rounded-md px-1.5 text-2xs text-tone-500 ring-1 ring-inset ring-tone-800">
-                not driving
-              </span>
-            )}
           </span>
           <span className="mt-0.5 block text-xs text-tone-500">
             {tip.summary}
           </span>
-          {selected && (
-            <span className="mt-2 block text-sm/relaxed text-tone-300">
-              {tip.advice && (
-                <span className="font-medium text-tone-100">
-                  {tip.advice}.{" "}
-                </span>
-              )}
-              {tip.evidence}
+          {/* In the text column, so it follows the summary instead of
+              waiting below the taller time column. */}
+          {tip.check && (
+            <span className="mt-1 block text-xs text-tone-300 tabular-nums">
+              {tip.check.label}
             </span>
           )}
         </span>
@@ -331,14 +316,25 @@ function TipRow({
               className={cn(
                 "block h-full rounded-full",
                 tipTone(tip) === "behind" ? "bg-behind" : "bg-ahead",
-                notDriving ? "opacity-35" : "opacity-70",
+                tip.strength === "observation" ? "opacity-50" : "opacity-70",
               )}
               style={{
                 width: `${Math.max(8, (Math.abs(tip.timeS) / (largest || 1)) * 100)}%`,
               }}
             />
           </span>
+          <span className="text-2xs capitalize text-tone-500">
+            {tip.strength}
+          </span>
         </span>
+        {selected && (
+          <span className="col-start-2 col-end-4 mt-2 block text-sm/relaxed text-tone-300">
+            {tip.advice && (
+              <span className="font-medium text-tone-100">{tip.advice}. </span>
+            )}
+            {tip.evidence}
+          </span>
+        )}
       </button>
     </li>
   );

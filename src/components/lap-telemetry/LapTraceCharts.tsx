@@ -1,7 +1,8 @@
 import { chartTickClass } from "../charts/chartStyles";
+import { useElementWidth } from "../charts/useElementWidth";
 import {
   memo,
-  useEffect,
+  useContext,
   useId,
   useRef,
   useState,
@@ -15,17 +16,22 @@ import {
 import { CHART_THEME } from "../../constants/colors";
 import { cn } from "../../utils/cn";
 import { formatSignedSeconds } from "../../utils/format";
+import { Skeleton } from "../ui/Skeleton";
 import { useHoverDistance, type HoverStore } from "./hoverStore";
 import {
   PANE_MAX_HEIGHT,
   PANE_MIN_HEIGHT,
   PANE_SPECS,
+  fitPaneHeight,
   paneHeight,
+  shownPanes,
   usePaneHeights,
+  usePaneVisibility,
   type PaneId,
   type PaneSpec,
 } from "./panes";
 import { DeployPane, deployPaneHeight } from "./DeployLanes";
+import { TracesRoomContext } from "./LapPanels";
 import { LinePane } from "./LinePane";
 import {
   BoardHairlines,
@@ -44,21 +50,6 @@ const RESIZE_KEY_STEP = 8;
 /** Room the pane's own label takes in the top-left corner. */
 const PANE_LABEL_PX = 64;
 const SECTOR_DELTA_HALF_PX = 30;
-
-function useElementWidth<T extends HTMLElement>() {
-  const ref = useRef<T>(null);
-  const [width, setWidth] = useState(0);
-  useEffect(() => {
-    const element = ref.current;
-    if (!element) return;
-    const observer = new ResizeObserver(([entry]) => {
-      setWidth(Math.round(entry.contentRect.width));
-    });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
-  return [ref, width] as const;
-}
 
 function visibleRange(
   grid: Float64Array,
@@ -589,11 +580,71 @@ export interface LapTraceChartsProps {
   extras: TraceExtras;
 }
 
+/** Each pane's height, and how to set it: those nobody resized share the room
+ *  `LapPanels` gives the traces. */
+function useTraceLayout(panes: readonly PaneId[], lapCount: number) {
+  const [heights, setPaneHeight] = usePaneHeights();
+  const room = useContext(TracesRoomContext);
+  const defaultHeight =
+    room === null
+      ? undefined
+      : fitPaneHeight(
+          room -
+            AXIS_HEIGHT -
+            (panes[0] === "track" ? TRACK_STRIP_HEIGHT + PANE_GAP : 0),
+          PANE_GAP,
+          panes.filter((pane) => pane !== "track").length,
+        );
+  const paneHeights = panes.map((pane) =>
+    pane === "track"
+      ? TRACK_STRIP_HEIGHT
+      : pane === "deploy"
+        ? deployPaneHeight(lapCount)
+        : paneHeight(heights, pane, defaultHeight),
+  );
+  return [paneHeights, setPaneHeight] as const;
+}
+
+/** The traces' panes before their laps are here, each at its own height. */
+export function LapTracesSkeleton({
+  available,
+  lapCount,
+}: {
+  available: readonly PaneId[];
+  lapCount: number;
+}) {
+  const [visibility] = usePaneVisibility();
+  const shown = shownPanes(available, visibility);
+  const panes = available.filter((id) => shown[id]);
+  const [paneHeights] = useTraceLayout(panes, lapCount);
+  return (
+    <div
+      className="flex flex-col"
+      style={{
+        gap: PANE_GAP,
+        paddingLeft: GUTTER_LEFT,
+        paddingRight: GUTTER_RIGHT,
+        paddingBottom: AXIS_HEIGHT,
+      }}
+    >
+      {panes.map((pane, index) => (
+        <Skeleton
+          key={pane}
+          className="shrink-0 rounded-md bg-tone-800/35"
+          style={{ height: paneHeights[index] }}
+        />
+      ))}
+    </div>
+  );
+}
+
 /**
  * Stacked distance-aligned traces drawn as plain SVG. Recharts re-renders
  * every synced chart on pointer moves, which lags with six panes of two
  * 2,600-point laps, so traces are static paths and the crosshair is an
- * overlay fed by the hover store.
+ * overlay fed by the hover store. Where the traces scroll on their own
+ * (`data-split` in `LapPanels`), the corner strip and the distance axis stay
+ * in view.
  */
 export function LapTraceCharts({
   series,
@@ -606,8 +657,11 @@ export function LapTraceCharts({
   hoverStore,
   extras,
 }: LapTraceChartsProps) {
-  const [containerRef, width] = useElementWidth<HTMLDivElement>();
-  const [heights, setPaneHeight] = usePaneHeights();
+  const [containerRef, width] = useElementWidth<HTMLDivElement>(0, 0);
+  const [paneHeights, setPaneHeight] = useTraceLayout(
+    panes,
+    series.laps.length,
+  );
   const [drag, setDrag] = useState<{ start: number; current: number } | null>(
     null,
   );
@@ -641,14 +695,6 @@ export function LapTraceCharts({
     }
   };
 
-  const lapCount = series.laps.length;
-  const paneHeights = panes.map((pane) =>
-    pane === "track"
-      ? TRACK_STRIP_HEIGHT
-      : pane === "deploy"
-        ? deployPaneHeight(lapCount)
-        : paneHeight(heights, pane),
-  );
   const paneBottoms = paneHeights.map(
     (_, index) =>
       paneHeights.slice(0, index + 1).reduce((sum, h) => sum + h, 0) +
@@ -672,7 +718,14 @@ export function LapTraceCharts({
                 sectorStarts,
               };
               if (pane === "track")
-                return <TrackStripPane key={pane} {...frame} extras={extras} />;
+                return (
+                  <div
+                    key={pane}
+                    className="bg-tone-900 in-data-split:sticky in-data-split:top-0"
+                  >
+                    <TrackStripPane {...frame} extras={extras} />
+                  </div>
+                );
               if (pane === "deploy")
                 return (
                   <DeployPane
@@ -705,11 +758,13 @@ export function LapTraceCharts({
               );
             })}
           </div>
-          <DistanceAxis
-            width={width}
-            domain={domain}
-            sectorStarts={sectorStarts}
-          />
+          <div className="bg-tone-900 in-data-split:sticky in-data-split:bottom-0">
+            <DistanceAxis
+              width={width}
+              domain={domain}
+              sectorStarts={sectorStarts}
+            />
+          </div>
           <div
             className={cn(
               "absolute left-0 top-0 cursor-crosshair",
@@ -756,7 +811,7 @@ export function LapTraceCharts({
                 // Centre the grab area on the gap below the pane, not its edge.
                 top={paneBottoms[index] + PANE_GAP / 2}
                 width={width}
-                height={paneHeight(heights, pane)}
+                height={paneHeights[index]}
                 onResize={(height) => setPaneHeight(pane, height)}
               />
             ),

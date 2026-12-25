@@ -1,4 +1,7 @@
+import { Video } from "lucide-react";
 import { listItemClass } from "../ui/surfaces";
+import { hasCockpit } from "./LapStage";
+import { getTrackId } from "../../utils/tracks";
 import { lapColorBarClass } from "./lapColorBar";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -46,6 +49,7 @@ const PRESET_COLUMNS = [
   "sm:grid-cols-2",
   "sm:grid-cols-3",
   "sm:grid-cols-2",
+  "sm:grid-cols-3",
 ];
 
 interface PickerRow {
@@ -116,6 +120,16 @@ function RowButton({
         </span>
       </span>
       <span className="flex items-center gap-1.5">
+        {hasCockpit(getTrackId(row.candidate.recording.trackName) ?? "") &&
+          row.candidate.recording.position && (
+            <span
+              title="Has an onboard on its own line"
+              aria-label="Has an onboard on its own line"
+              className="text-chart-you"
+            >
+              <Video className="size-3.5" />
+            </span>
+          )}
         {row.candidate.compound && (
           <CompoundSwatchLabel
             compound={row.candidate.compound}
@@ -310,7 +324,7 @@ export function LapPicker({
     <Modal
       onClose={onClose}
       title={`Choose lap ${slotName}`}
-      description="Only laps recorded start to finish are listed."
+      description="Recorded laps are listed only when they are whole, start to finish."
       className="max-h-[85vh] max-w-2xl overflow-hidden"
     >
       <div ref={bodyRef} className="flex min-h-0 flex-col gap-3 px-5 pb-5">
@@ -351,13 +365,16 @@ export function LapPicker({
                         }}
                       />
                       <span className="truncate text-sm text-tone-200">
-                        {driverLabel(lap.driverName, lap.isPlayer)}
+                        {lap.recording.reference
+                          ? recordingLabel(lap.recording)
+                          : driverLabel(lap.driverName, lap.isPlayer)}
                       </span>
                       <span
                         className={cn(
                           "ml-auto font-mono text-sm tabular-nums",
                           preset.id === "my-best" ||
-                            preset.id === "my-other-run"
+                            preset.id === "my-other-run" ||
+                            preset.id === "reference"
                             ? "text-tone-100"
                             : "text-best",
                         )}

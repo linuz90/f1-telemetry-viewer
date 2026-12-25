@@ -27,9 +27,16 @@ import {
   TIP_FLOOR_S,
   valueAt,
   type PreparedLap,
+  type LapTip,
 } from "../src/analysis/lapTelemetryAnalysis.ts";
+import { lapConditions } from "../src/analysis/lapConditions.ts";
 import { createLapRecordingIndex } from "../src/plugin/lap-recording-index.ts";
 import type { LapRecordingManifest } from "../src/utils/lapRecording/types.ts";
+import { isStandingStart } from "../src/utils/lapRecording/reader.ts";
+import {
+  isQualifyingSessionType,
+  isTimeTrialSessionType,
+} from "../src/utils/sessionTypes.ts";
 import { getTrackCorners } from "../src/utils/tracks.ts";
 
 /** Half-widths of the gap average to compare, in metres. */
@@ -69,7 +76,8 @@ const rms = (values: number[]) =>
   Math.sqrt(values.reduce((sum, v) => sum + v * v, 0) / values.length);
 const mean = (values: number[]) =>
   values.reduce((sum, v) => sum + v, 0) / values.length;
-const maxAbs = (values: number[]) => Math.max(...values.map(Math.abs));
+const maxAbs = (values: number[]) =>
+  values.reduce((max, v) => Math.max(max, Math.abs(v)), 0);
 const ms = (seconds: number) => `${(seconds * 1000).toFixed(1)} ms`;
 
 function tally(counts: Map<string, number>, key: string): void {
@@ -81,6 +89,25 @@ function printTally(title: string, counts: Map<string, number>): void {
   for (const [key, count] of [...counts].sort((x, y) => y[1] - x[1])) {
     console.log(`  ${String(count).padStart(4)}  ${key}`);
   }
+}
+
+// The standard census sorts on whole-lap time. A faster lap can lose
+// a particular corner. Check direction against that stretch's own sign.
+function directionAudit() {
+  let experiments = 0,
+    backwards = 0;
+  return {
+    count(tip: LapTip) {
+      if (tip.strength !== "experiment") return;
+      experiments++;
+      if (tip.timeS < TIP_FLOOR_S) backwards++;
+    },
+    report(sample: string) {
+      console.log(
+        `  ${sample}: ${backwards} experiments on gains or washes out of ${experiments}`,
+      );
+    },
+  };
 }
 
 async function main(): Promise<void> {
@@ -95,6 +122,7 @@ async function main(): Promise<void> {
   );
   const corpus = new Map<string, { recordings: number; laps: number }>();
   const byRecording: CheckedLap[][] = [];
+  const attempts = new Map<string, PreparedLap[]>();
   for (const summary of summaries) {
     const manifest = await index.manifest(summary.id);
     if (!manifest) continue;
@@ -109,28 +137,72 @@ async function main(): Promise<void> {
             recorded.lapNumber,
           );
           if (!trace) continue;
+          const context = {
+            key: `${manifest.id}~${driver.index}~${recorded.lapNumber}`,
+            driverName: driver.name,
+            team: driver.team,
+            isPlayer: manifest.playerIndex === driver.index,
+            sessionType: manifest.type,
+            lapNumber: recorded.lapNumber,
+            formula: manifest.formula,
+            trackName: manifest.trackName,
+            valid: recorded.valid,
+            pitInLap: recorded.pitInLap,
+            pitOutLap: recorded.pitOutLap,
+            standingStart: recorded.standingStart ?? undefined,
+            lapTimeMs: recorded.lapTime,
+            compound: recorded.tyreCompound,
+            ...lapConditions(
+              manifest,
+              { driverIndex: driver.index, lapNumber: recorded.lapNumber },
+              trace.frame_id,
+            ),
+            ersMaxCapacityJ: manifest.ersMaxCapacityJ,
+          };
           laps.push({
             manifest,
             lap: prepareLap(
               trace,
-              {
-                key: `${manifest.id}~${driver.index}~${recorded.lapNumber}`,
-                driverName: driver.name,
-                team: driver.team,
-                isPlayer: manifest.playerIndex === driver.index,
-                sessionType: manifest.type,
-                lapNumber: recorded.lapNumber,
-                lapTimeMs: recorded.lapTime,
-                compound: recorded.tyreCompound,
-                weather: manifest.weather,
-                ersMaxCapacityJ: manifest.ersMaxCapacityJ,
-              },
+              context,
               manifest.trackLengthM,
               manifest.sectorStartsM,
             ),
-            // From the paired session: a sidecar or the save's own.
             officialMs: recorded.sectorEndsMs,
           });
+          if (
+            !context.isPlayer ||
+            !recorded.valid ||
+            recorded.pitInLap ||
+            recorded.pitOutLap ||
+            !(
+              isQualifyingSessionType(manifest.type) ||
+              isTimeTrialSessionType(manifest.type)
+            )
+          )
+            continue;
+          const key = [
+            manifest.trackName,
+            manifest.formula,
+            manifest.type,
+          ].join("|");
+          const group = attempts.get(key) ?? [];
+          if (
+            group.some(
+              (other) =>
+                other.context.lapNumber === recorded.lapNumber &&
+                other.context.lapTimeMs === recorded.lapTime,
+            )
+          )
+            continue;
+          group.push(
+            prepareLap(
+              trace,
+              { ...context, sectorEndsMs: recorded.sectorEndsMs },
+              manifest.trackLengthM,
+              manifest.sectorStartsM,
+            ),
+          );
+          attempts.set(key, group);
         } catch {
           // A lap that cannot be read or prepared is not evidence either way.
         }
@@ -171,6 +243,9 @@ async function main(): Promise<void> {
   }
   const gapErrors = new Map<number, number[]>(WINDOWS_M.map((w) => [w, []]));
   const kinds = new Map<string, number>();
+  const strengths = new Map<string, number>();
+  const standard = directionAudit();
+  let merged = 0;
   let comparisons = 0;
   let unitCount = 0;
   let tipCount = 0;
@@ -182,7 +257,9 @@ async function main(): Promise<void> {
     // Like with like: a race's standing-start lap only against another.
     const groups = new Map<number, CheckedLap[]>();
     for (const entry of laps) {
-      const key = entry.lap.context.lapNumber === 1 ? 1 : 2;
+      const key = isStandingStart(entry.lap.context, entry.manifest.type)
+        ? 1
+        : 2;
       groups.set(key, [...(groups.get(key) ?? []), entry]);
     }
     for (const group of groups.values()) {
@@ -228,9 +305,26 @@ async function main(): Promise<void> {
             Math.abs(sum - comparison.totalS),
           );
           for (const tip of comparison.tips) {
+            standard.count(tip);
             const size = Math.abs(tip.timeS);
             if (size < TIP_FLOOR_S) washes += 1;
             else if (size < TIP_FLOOR_S + 0.01) nearFloor += 1;
+            const pair = [a.lap, b.lap];
+            const drivers = pair.every((l) => l.context.isPlayer)
+              ? "self"
+              : "rival";
+            const ers = pair.every(
+              (l) => l.ersRecorded.mode && l.ersRecorded.store,
+            )
+              ? "ERS"
+              : "partial or no ERS";
+            tally(
+              strengths,
+              [a.manifest.formula ?? "?", drivers, ers, tip.strength].join(
+                " · ",
+              ),
+            );
+            if (tip.to > comparison.units[tip.unitIndex].to) merged++;
             tally(kinds, `${tip.kind.padEnd(4)} ${tip.category}`);
           }
         }
@@ -274,6 +368,25 @@ async function main(): Promise<void> {
     `  tips + remainder vs the official gap: worst mismatch ${(worstSumError * 1e6).toFixed(1)} µs`,
   );
   printTally("  by kind and category:", kinds);
+  printTally("  by formula, driver, sensor coverage and strength:", strengths);
+  console.log(`  ${merged} tips span multiple units`);
+  standard.report("Standard census");
+  // The picker can compare two runs saved separately. Exercise both orders
+  // across the player's qualifying and time trial saves, with split anchors
+  // restored just as they are in the viewer.
+  const paired = directionAudit();
+  let orders = 0;
+  for (const group of attempts.values()) {
+    for (const a of group)
+      for (const b of group) {
+        if (a === b) continue;
+        orders++;
+        compareLaps(a, b).tips.forEach(paired.count);
+      }
+  }
+  paired.report(
+    `Player attempts across saves in both orders (${orders} comparisons)`,
+  );
 }
 
 await main();

@@ -180,6 +180,13 @@ function readPaneVisibility(): PaneVisibility {
   ) as PaneVisibility;
 }
 
+/** What shows of the panes these laps can draw. A stored preference can hide
+ *  every one, e.g. Gap alone and then a single lap: back to the defaults. */
+export const shownPanes = (
+  available: readonly PaneId[],
+  stored: PaneVisibility,
+) => (available.some((id) => stored[id]) ? stored : DEFAULT_PANE_VISIBILITY);
+
 /** Visible trace panes, remembered across lap selections and visits. */
 export function usePaneVisibility() {
   const [visibility, setVisibility] = useState(readPaneVisibility);
@@ -228,8 +235,34 @@ function readPaneHeights(): PaneHeights {
   ) as PaneHeights;
 }
 
-export function paneHeight(heights: PaneHeights, id: PaneId): number {
-  return heights[id] ?? PANE_DEFAULT_HEIGHT;
+export function paneHeight(
+  heights: PaneHeights,
+  id: PaneId,
+  defaultHeight = PANE_DEFAULT_HEIGHT,
+): number {
+  return heights[id] ?? defaultHeight;
+}
+
+const FIT_PANES_MIN = 3;
+const FIT_PANE_MIN_HEIGHT = 76;
+/** Shows the next pane's label, so a full view still says there is more. */
+const FIT_PEEK_PX = 20;
+
+/**
+ * The default height that fits whole panes, three or more, in `room` pixels,
+ * with the next of `total` panes peeking in below them.
+ */
+export function fitPaneHeight(
+  room: number,
+  gap: number,
+  total: number,
+): number {
+  const count = Math.max(
+    FIT_PANES_MIN,
+    Math.floor(room / (PANE_DEFAULT_HEIGHT + gap)),
+  );
+  const space = total > count ? room - FIT_PEEK_PX : room;
+  return Math.max(FIT_PANE_MIN_HEIGHT, Math.floor(space / count) - gap);
 }
 
 /** Per-pane trace heights, remembered across lap selections and visits. */
@@ -242,8 +275,7 @@ export function usePaneHeights() {
   const setPaneHeight = (id: PaneId, height: number | null) => {
     setHeights((current) => {
       const next = { ...current };
-      if (height === null || clampHeight(height) === PANE_DEFAULT_HEIGHT)
-        delete next[id];
+      if (height === null) delete next[id];
       else next[id] = clampHeight(height);
       return next;
     });
