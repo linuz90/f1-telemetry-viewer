@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { describeStrategy } from "../../analysis/fieldStrategy";
 import data from "../../assets/landing/cards.json";
 import { LAP_SLOT_COLORS } from "../../constants/colors";
 import { cn } from "../../utils/cn";
@@ -190,9 +191,12 @@ function StrategyCard() {
               </span>
               <span className="truncate">{isPlayer ? "You" : name}</span>
             </span>
-            <Picture>
-              <StrategyStrip race={race} laps={laps} />
-            </Picture>
+            <div>
+              <span className="sr-only">{describeStrategy(race)}</span>
+              <Picture>
+                <StrategyStrip race={race} laps={laps} />
+              </Picture>
+            </div>
           </div>
         ))}
       </div>
