@@ -17,7 +17,6 @@ import {
 } from "../src/analysis/lapTelemetryAnalysis";
 import { buildRaceHeadline, buildRaceStory } from "../src/analysis/raceStory";
 import { sessionKind } from "../src/analysis/sessionKind";
-import { formatSetupText } from "../src/analysis/shareText";
 import {
   buildPlayerStintLaps,
   comparableStints,
@@ -31,7 +30,6 @@ import {
   getDefaultRaceAnalysisBucket,
 } from "../src/analysis/trackAnalysis";
 import { buildTrackRaceRecommendation } from "../src/analysis/trackRaceRecommendation";
-import { buildTrackSetups } from "../src/analysis/trackSetups";
 import {
   buildRacePaceRank,
   buildRaceWorthALook,
@@ -41,6 +39,7 @@ import type { SessionSummary, TelemetrySession } from "../src/types/telemetry";
 import {
   buildRecordingPairing,
   openLapRecording,
+  summarizeLapRecording,
 } from "../src/utils/lapRecording/reader";
 import { normalizeSession } from "../src/utils/normalizeSession";
 import { findPlayer } from "../src/utils/stats/drivers";
@@ -50,15 +49,15 @@ const ROOT = path.resolve(import.meta.dirname, "..");
 const DEMO = path.join(ROOT, "public/demo");
 const OUT = path.join(ROOT, "src/assets/landing/cards.json");
 
-const RACE = "race-sakhir-2026-10-26-22-36-52";
-const QUALI = "short-qualifying-sakhir-2026-10-26-21-29-32";
+const RACE = "race-austria-2026-12-21-22-19-29";
+const QUALI = "short-qualifying-austria-2026-12-21-21-29-49";
 const RUN = "race-miami-manual-2026-10-30-18-38-16";
 const EARLIER_RUN = "race-miami-manual-2026-10-30-18-24-39";
 
 /** Drivers on the strategy card, from the winner down. */
 const STRATEGY_ROWS = 8;
-/** The run into Turn 1 and out of it, metres. */
-const COMPARED: [number, number] = [480, 1050];
+/** Turn 3 (Remus), from before the brakes to back on the throttle, metres. */
+const COMPARED: [number, number] = [1230, 1640];
 /** One trace sample in this many metres is plenty for a card. */
 const TRACE_STEP_M = 6;
 
@@ -127,12 +126,10 @@ async function comparison(): Promise<LandingCards["comparison"]> {
   );
   const { manifest } = recording;
   const trackLengthM = found(manifest.trackLengthM);
-  const best = manifest.drivers.flatMap((driver) => {
-    const [lap] = driver.laps
-      .filter((l) => l.complete && l.lapTime)
-      .sort((a, b) => a.lapTime! - b.lapTime!);
-    return lap ? [{ driver, lap }] : [];
-  });
+  // The app's own bests, which leave invalid laps out.
+  const best = summarizeLapRecording(manifest).drivers.flatMap((driver) =>
+    driver.best ? [{ driver, lap: driver.best }] : [],
+  );
   const you = found(best.find((b) => b.driver.index === manifest.playerIndex));
   const [rival] = best
     .filter((b) => b !== you)
@@ -152,17 +149,26 @@ async function comparison(): Promise<LandingCards["comparison"]> {
           lapNumber: lap.lapNumber,
           lapTimeMs: lap.lapTime!,
           compound: lap.tyreCompound,
+          sectorEndsMs: manifest.drivers
+            .find(({ index }) => index === driver.index)
+            ?.laps.find(({ lapNumber }) => lapNumber === lap.lapNumber)
+            ?.sectorEndsMs,
         },
         trackLengthM,
+        manifest.sectorStartsM,
       ),
     ),
   );
   const { tips } = compareLaps(laps[0], laps[1], {
     loadedLaps: laps,
+    sectorStarts: manifest.sectorStartsM,
     corners: getTrackCorners(manifest.trackName, trackLengthM),
   });
   const { title, timeS, summary } = found(
-    tips.find((tip) => tip.timeS > 0 && tip.from < COMPARED[1]),
+    tips.find(
+      (tip) =>
+        tip.timeS > 0 && tip.from >= COMPARED[0] && tip.from < COMPARED[1],
+    ),
   );
   const series = buildLapSeries(laps);
   const samples: number[] = [];
@@ -181,7 +187,12 @@ async function comparison(): Promise<LandingCards["comparison"]> {
       speed: sample(channels.speed),
       brake: sample(channels.brake),
     })),
-    tip: { title, timeS: Number(timeS.toFixed(3)), summary },
+    tip: {
+      title,
+      timeS: Number(timeS.toFixed(3)),
+      // A card has room for the first two facts.
+      summary: summary.split(" · ").slice(0, 2).join(" · "),
+    },
   };
 }
 
@@ -236,7 +247,6 @@ function plan(): LandingCards["plan"] {
     ),
   );
   const { compounds, stintLaps, pitWindows } = found(recommended);
-  const { setup } = found(buildTrackSetups(data).dry?.race);
   return {
     track: String(track),
     laps: totalLaps,
@@ -251,7 +261,6 @@ function plan(): LandingCards["plan"] {
       compound,
       laps: estMaxLife,
     })),
-    wings: formatSetupText(setup).split("\n")[0].replace("Aerodynamics: ", ""),
   };
 }
 

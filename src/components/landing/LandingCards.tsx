@@ -248,11 +248,11 @@ function LongRunCard() {
 }
 
 function PlanCard() {
-  const { track, laps, stints, pit, fuelDeltaLaps, life, wings } = cards.plan;
+  const { track, laps, stints, pit, fuelDeltaLaps, life } = cards.plan;
   return (
     <Card
       title="Race plan"
-      text="Stops, start fuel and setup for your next one."
+      text="Stops, start fuel and tyre life for your next one."
     >
       <div className="flex items-center justify-between gap-4">
         <div>
@@ -288,14 +288,13 @@ function PlanCard() {
           ))}
         </div>
       </div>
-      <dl className="grid grid-cols-[1fr_auto_auto] gap-x-5 border-t border-tone-0/[0.07] pt-4 text-sm">
+      <dl className="grid grid-cols-[1fr_auto] gap-x-5 border-t border-tone-0/[0.07] pt-4 text-sm">
         {[
           [
             `Laps to ${PUNCTURE_THRESHOLD}% wear`,
             life.map((c) => `${c.compound[0]} ${c.laps}`).join("  "),
           ],
           ["Start fuel", `${formatLapDelta(fuelDeltaLaps)} laps`],
-          ["Wings", wings],
         ].map(([label, value]) => (
           <div key={label}>
             <dt className="text-xs text-tone-500">{label}</dt>

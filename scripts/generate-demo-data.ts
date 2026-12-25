@@ -1,7 +1,7 @@
 /**
- * Generates the public demo from real sessions: one online race weekend at
- * Sakhir with a lap recording, and three long runs at Miami for stint
- * comparison. Every human name becomes a fictional handle, so nothing in
+ * Generates the public demo from real sessions: one online race evening at
+ * the Red Bull Ring with a lap recording, and three long runs at Miami for
+ * stint comparison. Every human name becomes a fictional handle, so nothing in
  * `public/demo/` identifies a real player, and the script fails if one survives.
  *
  * Usage: TELEMETRY_DIR=/path/to/data pnpm generate-demo
@@ -17,6 +17,11 @@ import type {
   SessionSummary,
   TelemetrySession,
 } from "../src/types/telemetry.ts";
+import {
+  buildRecordingPairing,
+  openLapRecording,
+  summarizeLapRecording,
+} from "../src/utils/lapRecording/reader.ts";
 import { toSlug } from "../src/utils/parseFilename.ts";
 import { buildSessionSummary } from "../src/utils/sessionSummary.ts";
 import { buildSyntheticOnlineRaces } from "./generate-demo-synthetic.ts";
@@ -44,23 +49,26 @@ function readTelemetryDir(): string {
 const TELEMETRY_DIR = readTelemetryDir();
 
 interface DemoSource {
+  /** A session's `.json`, or the all-in-one `.pngt` that holds it. */
   path: string;
   /** Drivers to keep; the race and the recorded quali keep the full field. */
   keep?: number;
-  /** The session's `.pngt`, bundled so the demo has Lap telemetry. */
-  recording?: string;
+  /**
+   * Bundle its `.pngt`, so the demo has Lap telemetry. Pick one saved with the
+   * car's position, or it has no onboard.
+   */
+  recorded?: boolean;
 }
 
 const SOURCES: DemoSource[] = [
-  { path: "2026_10_26/race-info/Race_Sakhir_2026_10_26_22_36_52.json" },
+  { path: "2026_12_21/Race_Austria_2026_12_21_22_19_29.pngt" },
   {
-    path: "2026_10_26/race-info/Short_Qualifying_Sakhir_2026_10_26_21_29_32.json",
-    recording:
-      "2026_10_26/telemetry/Short_Qualifying_Sakhir_2026_10_26_21_29_32.pngt",
+    path: "2026_12_21/Short_Qualifying_Austria_Just_in_case_2026_12_21_21_29_49.pngt",
+    recorded: true,
   },
   // An earlier run on the race's tyres, for the Tyres tab's comparison.
   {
-    path: "2026_10_26/race-info/Race_Sakhir_Manual_2026_10_26_18_29_18.json",
+    path: "2026_12_21/Race_Austria_Manual_2026_12_21_18_54_18.pngt",
     keep: 6,
   },
   {
@@ -230,12 +238,67 @@ function nameReplacer(names: readonly string[]) {
     text.replace(pattern, (name) => handles.get(name.toLowerCase())!);
 }
 
-/** A recording with every name in its JSON entries replaced. */
-async function anonymiseRecording(
+/** A source's session as text, from the `.pngt` around it where there is one. */
+async function readSource(source: DemoSource) {
+  const file = path.join(TELEMETRY_DIR, source.path);
+  // An auto-save here is its session's only save, so it goes by the plain name.
+  const filename = `${path.parse(file).name.replace("_Just_in_case", "")}.json`;
+  const data = fs.readFileSync(file);
+  if (!file.endsWith(".pngt"))
+    return {
+      ...source,
+      filename,
+      text: data.toString("utf-8"),
+      data: undefined,
+    };
+  const zip = await JSZip.loadAsync(data);
+  const [session] = zip.file(/^session_data\/.+\.json$/);
+  if (!session) throw new Error(`${source.path} holds no session`);
+  return { ...source, filename, text: await session.async("text"), data };
+}
+
+/**
+ * A recording to publish: every name in its JSON entries replaced, and cut to
+ * your complete laps and each rival's best, about a third of the file, since a
+ * visitor downloads all of it.
+ */
+async function publishRecording(
   source: Buffer,
+  fileName: string,
+  session: TelemetrySession,
   replaceNames: (text: string) => string,
 ): Promise<Buffer> {
+  const { manifest } = await openLapRecording(source, {
+    fileName,
+    pairing: buildRecordingPairing(fileName, session),
+  });
+  const bests = new Map(
+    summarizeLapRecording(manifest).drivers.map((d) => [d.index, d.best]),
+  );
   const zip = await JSZip.loadAsync(source);
+  for (const { index, laps } of manifest.drivers) {
+    const folder = `drivers/${String(index).padStart(2, "0")}`;
+    const list = zip.file(`${folder}/laps.json`);
+    if (!list) throw new Error(`${fileName} has no ${folder}/laps.json`);
+    const stored = JSON.parse(await list.async("text")) as {
+      laps: { lap_number: number }[];
+    };
+    const best = bests.get(index)?.lapNumber;
+    const keep = new Set(
+      laps
+        .filter((lap) =>
+          index === manifest.playerIndex
+            ? lap.complete
+            : lap.lapNumber === best,
+        )
+        .map((lap) => lap.lapNumber),
+    );
+    const kept = stored.laps.filter((lap) => keep.has(lap.lap_number));
+    zip.file(list.name, JSON.stringify({ ...stored, laps: kept }));
+    for (const { name } of zip.file(new RegExp(`^${folder}/lap_\\d+\\.npz$`))) {
+      if (!keep.has(Number(name.match(/lap_(\d+)/)![1]))) zip.remove(name);
+    }
+  }
   for (const entry of Object.values(zip.files)) {
     if (entry.dir || !entry.name.endsWith(".json")) continue;
     zip.file(entry.name, replaceNames(await entry.async("text")));
@@ -248,11 +311,7 @@ async function anonymiseRecording(
 fs.rmSync(OUT_DIR, { recursive: true, force: true });
 fs.mkdirSync(path.join(OUT_DIR, "recordings"), { recursive: true });
 
-const sources = SOURCES.map((source) => ({
-  ...source,
-  filename: path.basename(source.path),
-  text: fs.readFileSync(path.join(TELEMETRY_DIR, source.path), "utf-8"),
-}));
+const sources = await Promise.all(SOURCES.map(readSource));
 const realNames = [
   ...new Set(
     sources.flatMap((s) => humanNames(JSON.parse(s.text) as TelemetrySession)),
@@ -263,7 +322,7 @@ const replaceNames = nameReplacer(realNames);
 const manifest = [];
 const recordings: { file: string; session: string }[] = [];
 
-for (const { filename, keep, recording, text } of sources) {
+for (const { filename, keep, recorded, text, data } of sources) {
   console.log(`Processing ${filename}...`);
   const raw = JSON.parse(replaceNames(text)) as TelemetrySession;
   const rawSummary = buildSessionSummary(
@@ -288,14 +347,11 @@ for (const { filename, keep, recording, text } of sources) {
 
   manifest.push(rawSummary);
 
-  if (recording) {
-    const file = path.basename(recording);
+  if (recorded && data) {
+    const file = filename.replace(".json", ".pngt");
     fs.writeFileSync(
       path.join(OUT_DIR, "recordings", file),
-      await anonymiseRecording(
-        fs.readFileSync(path.join(TELEMETRY_DIR, recording)),
-        replaceNames,
-      ),
+      await publishRecording(data, file, raw, replaceNames),
     );
     recordings.push({ file, session: filename });
   }

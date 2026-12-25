@@ -48,7 +48,5 @@ export interface LandingCards {
     fuelDeltaLaps: number;
     /** Laps to the puncture threshold on each tyre. */
     life: { compound: string; laps: number }[];
-    /** Front and rear wing: "48-21". */
-    wings: string;
   };
 }
