@@ -3,7 +3,16 @@ import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.j
 
 // A single panorama of the circuit behind the car. The two glasses look
 // outwards, with a little overlap straight back at the inner ends.
-export function addMirrors(car: T.Group) {
+export function addMirrors(
+  car: T.Group,
+  {
+    x: offset,
+    y: heightM,
+    z: depth,
+    width,
+    height,
+  }: { x: number; y: number; z: number; width: number; height: number },
+) {
   const view = new T.WebGLRenderTarget(640, 80, {
     samples: 4,
     type: T.HalfFloatType,
@@ -31,13 +40,11 @@ export function addMirrors(car: T.Group) {
     color: "#10141c",
     roughness: 0.4,
   });
-  const width = 0.253,
-    height = 0.052,
-    r = 0.007;
+  const r = 0.007;
   for (const side of [-1, 1]) {
     const pod = new T.Group();
     pod.scale.x = side;
-    pod.position.set(side * 0.609, 0.693, -1.228);
+    pod.position.set(side * offset, heightM, depth);
     pod.rotation.y = -side * 0.31;
     car.add(pod);
     // The painted fairing tapers down to the outside of the black bezel.

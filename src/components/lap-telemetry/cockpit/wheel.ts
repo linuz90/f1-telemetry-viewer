@@ -5,8 +5,7 @@ import { addScreen, type ScreenLap } from "./wheelScreen";
 import type { CoachFrame } from "../../../analysis/lapCoach";
 
 // Everything here is in wheel millimetres: x to the right, y up the wheel, z
-// towards the driver. The layout follows the wheel the game shows in its
-// garage, without the sponsors.
+// towards the driver. The grips and paddles fit the same hands on both cars.
 type Point = [x: number, y: number];
 
 const DARK = "#14161a",
@@ -143,6 +142,62 @@ const PODS: Point[][] = [
     [68, -44],
   ],
 ];
+interface Wheel {
+  plate: Point[];
+  pods: Point[][];
+  buttons: typeof BUTTONS;
+  thumbwheels: typeof THUMBWHEELS;
+  rotaries: typeof ROTARIES;
+  screen: "xap" | "game";
+}
+export const gameWheel: Wheel = {
+  plate: PLATE,
+  pods: PODS,
+  buttons: BUTTONS,
+  thumbwheels: THUMBWHEELS,
+  rotaries: ROTARIES,
+  screen: "game",
+};
+
+/** XAP's double hand openings, six buttons below the display and two red selectors. */
+export const xapWheel: Wheel = {
+  plate: mirrored([
+    [0, 69],
+    [62, 69],
+    [87, 78],
+    [127, 78],
+    [141, 67],
+    [141, 54],
+    [101, 55],
+    [86, 42],
+    [79, 12],
+    [88, 1],
+    [142, 1],
+    [141, -22],
+    [96, -23],
+    [87, -34],
+    [86, -54],
+    [101, -68],
+    [134, -70],
+    [133, -83],
+    [0, -82],
+  ]),
+  pods: [],
+  thumbwheels: [],
+  screen: "xap",
+  buttons: [
+    [-89, -10, 8, BLUE, "DRS", WHITE],
+    [-71, -34, 7, WHITE, "N", DARK],
+    [-64, -58, 7, YELLOW, "PL", DARK],
+    [89, -10, 8, BLUE, "RAD", WHITE],
+    [71, -34, 7, "#da2b20", "+", WHITE],
+    [64, -58, 7, "#30bc54", "-", WHITE],
+  ],
+  rotaries: [
+    [-26, "#e32c23", 0.52, [CAP]],
+    [26, "#e32c23", -0.84, [CAP]],
+  ],
+};
 const flip = (points: Point[]) =>
   points.map(([x, y]): Point => [-x, y]).reverse();
 const outline = (points: Point[]) =>
@@ -157,7 +212,7 @@ const PX = 5;
  * wrapped in it straight from the front (`onto`), so a button's sides take the
  * colour of its edge and the face is a single draw.
  */
-function print() {
+function print(wheel: Wheel) {
   const canvas = document.createElement("canvas");
   canvas.width = PRINT.width * PX;
   canvas.height = PRINT.height * PX;
@@ -223,7 +278,7 @@ function print() {
       if ((i + j) % 4 < 2) ctx.fillRect(i * tow, j * tow, tow, tow);
 
   ctx.lineJoin = "round";
-  for (const pod of PODS)
+  for (const pod of wheel.pods)
     for (const points of [pod, flip(pod)]) {
       trace(points);
       ctx.fillStyle = POD;
@@ -233,32 +288,47 @@ function print() {
       ctx.stroke();
     }
 
-  words("LAP TELEMETRY", 6, 70.6, 4.6, WHITE);
-  for (const s of [-1, 1]) {
-    for (const [x, y] of [
-      [89, 53.5],
-      [81.5, 48.5],
-    ]) {
-      dot(s * x, y, 2.6, "#0c0d0f");
-      dot(s * x, y, 1.9, "#1b1d20");
+  if (wheel.screen === "game") {
+    words("LAP TELEMETRY", 6, 70.6, 4.6, WHITE);
+    for (const s of [-1, 1]) {
+      for (const [x, y] of [
+        [89, 53.5],
+        [81.5, 48.5],
+      ]) {
+        dot(s * x, y, 2.6, "#0c0d0f");
+        dot(s * x, y, 1.9, "#1b1d20");
+      }
+      dot(s * 100, 71, 3.4, "#9ba0a4");
+      dot(s * 68, -72, 3.4, "#9ba0a4");
+      for (const [x, y] of [
+        [s * 100, 71],
+        [s * 68, -72],
+      ]) {
+        tape("", x, y, 4.2, 0.9, "#1b1d20", DARK, 0.6);
+        tape("", x, y, 4.2, 0.9, "#1b1d20", DARK, 0.6 + Math.PI / 2);
+      }
     }
-    dot(s * 100, 71, 3.4, "#9ba0a4");
-    dot(s * 68, -72, 3.4, "#9ba0a4");
-    for (const [x, y] of [
-      [s * 100, 71],
-      [s * 68, -72],
-    ]) {
-      tape("", x, y, 4.2, 0.9, "#1b1d20", DARK, 0.6);
-      tape("", x, y, 4.2, 0.9, "#1b1d20", DARK, 0.6 + Math.PI / 2);
+    words("BBAL", -72.4, 11, 4, WHITE, 0, 10.5);
+    words("BMIG", 72.4, 11, 4, WHITE, 0, 10.5);
+    words("MID", -77, -26, 4, WHITE);
+    words("ENTRY", -128, 21.5, 4.2, WHITE, 0.4);
+    words("HI SPEED", 128, 21.5, 4.2, WHITE, -0.4, 17);
+  } else {
+    for (const s of [-1, 1]) {
+      for (const [x, y] of [
+        [100, 71],
+        [68, -72],
+        [72, 14],
+      ]) {
+        dot(s * x, y, 4.3, "#090a0d");
+        dot(s * x, y, 2.7, "#91979c");
+        dot(s * x, y, 1.3, DARK);
+      }
     }
+    words("PAGE", -26, -34, 4, WHITE);
+    words("MAP", 26, -34, 4, WHITE);
   }
-  words("BBAL", -72.4, 11, 4, WHITE, 0, 10.5);
-  words("BMIG", 72.4, 11, 4, WHITE, 0, 10.5);
-  words("MID", -77, -26, 4, WHITE);
-  words("ENTRY", -128, 21.5, 4.2, WHITE, 0.4);
-  words("HI SPEED", 128, 21.5, 4.2, WHITE, -0.4, 17);
-
-  for (const [x, y, tilt, width, r, paint, digits] of THUMBWHEELS) {
+  for (const [x, y, tilt, width, r, paint, digits] of wheel.thumbwheels) {
     ctx.save();
     ctx.translate(X(x), Y(y));
     ctx.rotate(-tilt);
@@ -300,7 +370,7 @@ function print() {
     });
   }
 
-  for (const [x, paint, turn, ring] of ROTARIES) {
+  for (const [x, paint, turn, ring] of wheel.rotaries) {
     dot(x, ROTARY_Y, 15.6, "#0e0f11");
     for (let i = 0; i < 16; i++) {
       const a = (i / 16) * 2 * Math.PI;
@@ -338,23 +408,24 @@ function print() {
     ctx.fill();
     ctx.restore();
   }
-  MENU.forEach((names, side) =>
-    names.forEach((name, i) =>
-      tape(
-        name,
-        (side ? 1 : -1) * 21.4,
-        ROTARY_Y + 11 - i * 7.2,
-        9.6,
-        4.4,
-        ["#1c3fc0", "#1c3fc0", side ? "#c8a21c" : "#1c3fc0", "#1c3fc0"][i],
-        side && i === 2 ? DARK : WHITE,
+  if (wheel.screen === "game") {
+    MENU.forEach((names, side) =>
+      names.forEach((name, i) =>
+        tape(
+          name,
+          (side ? 1 : -1) * 21.4,
+          ROTARY_Y + 11 - i * 7.2,
+          9.6,
+          4.4,
+          ["#1c3fc0", "#1c3fc0", side ? "#c8a21c" : "#1c3fc0", "#1c3fc0"][i],
+          side && i === 2 ? DARK : WHITE,
+        ),
       ),
-    ),
-  );
-  tape("STRAT", -57.5, -36, 17, 5.4, YELLOW, DARK, -0.7);
-  tape("PU", 57.5, -36, 13, 5.4, "#7fd8d0", DARK, 0.7);
-
-  for (const [x, y, r, paint, label, ink] of BUTTONS) {
+    );
+    tape("STRAT", -57.5, -36, 17, 5.4, YELLOW, DARK, -0.7);
+    tape("PU", 57.5, -36, 13, 5.4, "#7fd8d0", DARK, 0.7);
+  }
+  for (const [x, y, r, paint, label, ink] of wheel.buttons) {
     dot(x, y, r + 1.6, "#0b0c0e");
     dot(x, y, r + 0.4, paint);
     words(
@@ -402,7 +473,12 @@ function knurled(r: number, depth: number, teeth: number, cut: number) {
   });
 }
 
-export function addWheel(car: T.Group, brand: string, lap: ScreenLap) {
+export function addWheel(
+  car: T.Group,
+  brand: string,
+  wheel: Wheel,
+  lap: ScreenLap,
+) {
   const rim = new T.Group();
   rim.userData.moves = true;
   // High enough that a 16:9 onboard shows the whole screen.
@@ -414,7 +490,7 @@ export function addWheel(car: T.Group, brand: string, lap: ScreenLap) {
   const panel = new T.Group();
   panel.scale.setScalar(0.001);
   rim.add(panel);
-  const map = print();
+  const map = print(wheel);
   const face = new T.MeshStandardMaterial({
     map,
     roughness: 0.42,
@@ -442,8 +518,8 @@ export function addWheel(car: T.Group, brand: string, lap: ScreenLap) {
       bevelOffset: -bevel,
     }).translate(0, 0, from + bevel);
 
-  add(onto(slab(PLATE, -22, 18, 4)), face);
-  for (const pod of PODS)
+  add(onto(slab(wheel.plate, -22, 18, 4)), face);
+  for (const pod of wheel.pods)
     for (const points of [pod, flip(pod)])
       add(onto(slab(points, 16, 20.4, 1.2)), face);
   add(slab(BEZEL, 12, 23, 2), gloss);
@@ -452,7 +528,7 @@ export function addWheel(car: T.Group, brand: string, lap: ScreenLap) {
     new RoundedBoxGeometry(128, 3, 9, 2, 1.4).translate(0, 64.6, 22.5),
     gloss,
   );
-  const updateScreen = addScreen(panel, 23.4, lap);
+  const updateScreen = addScreen(panel, 23.4, lap, wheel.screen);
 
   const disc = (x: number, y: number, r: number, from: number, to: number) =>
     onto(
@@ -468,11 +544,11 @@ export function addWheel(car: T.Group, brand: string, lap: ScreenLap) {
         .rotateX(Math.PI / 2)
         .translate(x, y, 0),
     );
-  for (const [x, y, r] of BUTTONS) {
+  for (const [x, y, r] of wheel.buttons) {
     add(disc(x, y, r + 1.3, 19, 22), face);
     add(disc(x, y, r, 20, 25.6), face);
   }
-  for (const [x, y, tilt, width, r] of THUMBWHEELS)
+  for (const [x, y, tilt, width, r] of wheel.thumbwheels)
     add(
       onto(
         knurled(r, width, TEETH, 1.6)
@@ -483,7 +559,7 @@ export function addWheel(car: T.Group, brand: string, lap: ScreenLap) {
       ),
       face,
     );
-  for (const [x] of ROTARIES)
+  for (const [x] of wheel.rotaries)
     add(onto(knurled(9.8, 13, 9, 1.7).translate(x, ROTARY_Y, 17)), face);
   const lamp = new T.MeshStandardMaterial({
     color: "#7d8186",

@@ -2,6 +2,7 @@ import * as T from "three";
 import { buildCircuit, type Circuit } from "./circuit";
 import { addWheel } from "./wheel";
 import { addMirrors } from "./mirrors";
+import { DESIGNS } from "./design";
 import { makeCar } from "./car";
 import { makeGhost } from "./ghost";
 import { fitOut, surroundings, weld } from "./finish";
@@ -58,10 +59,13 @@ export function createRenderer(
   const brand = css("var(--color-brand)");
   const compound = COMPOUND_COLORS[session.compound ?? ""];
   const band = compound && css(compound);
-  const car = makeCar(brand, band);
-  const mirrors = addMirrors(car.root);
-  const updateWheel = addWheel(car.root, brand, {
+  const { spec } = coach;
+  const design = DESIGNS[spec.model];
+  const car = makeCar(spec, design, brand, band);
+  const mirrors = addMirrors(car.root, design.mirror);
+  const updateWheel = addWheel(car.root, brand, design.wheel, {
     number: session.lapNumber,
+    recorded: coach.recorded,
     tyre: band ? { initial: session.compound![0], color: band } : undefined,
     is2026: session.is2026 ?? true,
   });
@@ -103,7 +107,7 @@ export function createRenderer(
   );
   // A lap alone, or against one that recorded no position, has no other car.
   const ghost = coach.sample(0, 0).ghost
-    ? makeGhost(renderer, colors[1], reflections.texture)
+    ? makeGhost(renderer, colors[1], reflections.texture, spec, design)
     : null;
   const lines = racingLines(coach, colors);
   const line = distanceLine(colors[1]);

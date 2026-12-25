@@ -1,7 +1,6 @@
 import {
   buildLapCoach,
   gearShifts,
-  TYRES,
   roadSection,
   coachStops,
   buildCoachChecks,
@@ -1837,8 +1836,8 @@ test("a comparison lap without position is a distance along the road, never a ca
   );
 });
 
-test("the onboard of an F2 lap has no battery, and shift lights at F2 revs", () => {
-  const frameAt = (rpm: number, formula: string, ers: boolean) => {
+test("the onboard matches the car, battery and shift lights to the recorded formula", () => {
+  const onboard = (rpm: number, formula: string, ers: boolean) => {
     const series = buildLapSeries([
       // F2 recordings carry the ERS channels too, as zeros.
       lap("a", ers ? {} : { battery: () => 0 }, { formula }, (channels) => {
@@ -1846,17 +1845,41 @@ test("the onboard of an F2 lap has no battery, and shift lights at F2 revs", () 
       }),
     ]);
     const lines = [middleLine(series.grid)];
-    return buildLapCoach(series, lines, cockpit.edges, 4).sample(800, 0);
+    return buildLapCoach(series, lines, cockpit.edges, 4);
   };
-  const f2 = frameAt(8100, "F2", false);
+  const race = onboard(8100, "F2", false);
+  assert.equal(race.spec.model, "dallara");
+  const f2 = race.sample(800, 0);
   assert.equal(f2.battery, null);
   assert.equal(f2.energy, null);
   assert.equal(f2.ersMode, null);
   assert.equal(f2.lights, 15);
-  const f1 = frameAt(10000, "F1 26", true);
+  const qualifying = onboard(10000, "F1 26", true);
+  assert.equal(qualifying.spec.model, "f1");
+  const f1 = qualifying.sample(800, 0);
   assert.ok(f1.battery! > 0);
   assert.notEqual(f1.ersMode, null);
   assert.equal(f1.lights, 5);
+});
+
+test("the F2 display can distinguish missing channels from neutral at rest", () => {
+  const availability = (value: number) => {
+    const series = buildLapSeries([
+      lap("a", {}, { formula: "Formula 2" }, (channels) => {
+        channels.gear.fill(value);
+        channels.speed.fill(value);
+      }),
+    ]);
+    const coach = buildLapCoach(
+      series,
+      [middleLine(series.grid)],
+      cockpit.edges,
+      4,
+    );
+    return coach.recorded;
+  };
+  assert.deepEqual(availability(NaN), { gear: false, speed: false });
+  assert.deepEqual(availability(0), { gear: true, speed: true });
 });
 
 test("the wheel's energy bars add up what the battery took back and gave up since the line", () => {
@@ -1967,7 +1990,7 @@ test("every tyre stays on the drawn road, with one always touching it", () => {
   for (let d = 10; d < TRACK_LENGTH - 10; d += 7) {
     const { car } = coach.sample(d, 0);
     const roll = Math.atan(car.bank);
-    const gaps = TYRES.map(([right, ahead]) => {
+    const gaps = coach.spec.tyres.map(([right, ahead]) => {
       const along = ahead * Math.cos(car.pitch),
         across = right * Math.cos(roll);
       const x =

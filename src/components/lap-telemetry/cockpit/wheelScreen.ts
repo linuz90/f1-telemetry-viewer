@@ -10,6 +10,7 @@ export interface ScreenLap {
   /** The tyres' initial and colour. */
   tyre?: { initial: string; color: string };
   is2026: boolean;
+  recorded?: { speed: boolean; gear: boolean };
 }
 
 /** The lit area in wheel millimetres: shift lights over the screen. */
@@ -112,7 +113,7 @@ const BAR = { from: 190, to: 530, y: 228, h: 28 };
 const CHARGE = { left: 292, store: 322, end: 366 };
 
 /** Everything that stays put: glass, cell borders and the bars' empty beds. */
-function backdrop() {
+function backdrop(screen: "xap" | "game") {
   const ctx = sheet();
   ctx.fillStyle = "#050607";
   ctx.fillRect(0, 0, W, H);
@@ -124,6 +125,18 @@ function backdrop() {
   ctx.fillRect(0, 0, W, H - LIGHTS);
   ctx.strokeStyle = "#56616580";
   ctx.lineWidth = 3;
+  if (screen === "xap") {
+    ctx.strokeStyle = "#91a2ae";
+    ctx.lineWidth = 5;
+    ctx.stroke(
+      new Path2D("M0 271H720M225 0V271M495 0V271M0 137H225M495 137H720"),
+    );
+    write(ctx, "KPH", 112, 35, 22, CYAN);
+    write(ctx, "RPM", 606, 35, 22, CYAN);
+    write(ctx, "LAP", 112, 174, 22, CYAN);
+    write(ctx, "GAP", 606, 174, 22, CYAN);
+    return ctx.canvas;
+  }
   for (const mirrored of [false, true]) {
     ctx.save();
     if (mirrored) ctx.transform(-1, 0, 0, 1, W, 0);
@@ -151,14 +164,17 @@ function clock(seconds: number) {
 }
 
 /**
- * The wheel's screen, laid out as the game's 2026 one, with every figure from
- * the recording: what a lap has no channel for shows dashes or an empty bar.
- * Where the game has fuel, position and tyre temperatures, which recordings
- * lack, it shows revs, the tyre, the pedals and the gap to lap B.
+ * One texture for the shift lights and LCD. The XAP has eleven lamps in a
+ * straight row. The game wheel has fifteen in a shallow arc and an ERS page.
  */
-export function addScreen(panel: T.Group, z: number, lap: ScreenLap) {
+export function addScreen(
+  panel: T.Group,
+  z: number,
+  lap: ScreenLap,
+  screen: "xap" | "game",
+) {
   const ctx = sheet(),
-    still = backdrop();
+    still = backdrop(screen);
   const map = new T.CanvasTexture(ctx.canvas);
   map.colorSpace = T.SRGBColorSpace;
   map.anisotropy = 8;
@@ -182,14 +198,15 @@ export function addScreen(panel: T.Group, z: number, lap: ScreenLap) {
     panel.add(mesh);
   }
 
+  const count = screen === "xap" ? 11 : 15;
   function light(i: number, lit: boolean) {
-    const x = 24 + i * 48,
-      y = 34 + ((i - 7) / 7) ** 2 * 9,
+    const x = ((i + 0.5) * W) / count,
+      y = screen === "xap" ? 38 : 34 + ((i - 7) / 7) ** 2 * 9,
       r = 12.5;
     const dome = ctx.createRadialGradient(x - 3, y - 5, 1, x, y, r);
     if (lit) {
       dome.addColorStop(0, "#fff");
-      dome.addColorStop(1, SHIFT_LIGHT_COLORS[Math.floor(i / 5)]);
+      dome.addColorStop(1, SHIFT_LIGHT_COLORS[Math.floor((i * 3) / count)]);
     } else {
       dome.addColorStop(0, "#5d6166");
       dome.addColorStop(0.5, "#33363a");
@@ -237,9 +254,43 @@ export function addScreen(panel: T.Group, z: number, lap: ScreenLap) {
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.drawImage(still, 0, 0);
-    for (let i = 0; i < 15; i++) light(i, i < lights);
+    const lit = Math.round((lights * count) / 15);
+    for (let i = 0; i < count; i++) light(i, i < lit);
     ctx.translate(0, LIGHTS);
 
+    if (screen === "xap") {
+      const selected = gear < 0 ? "R" : String(gear || "N");
+      write(
+        ctx,
+        lap.recorded?.gear === false ? "-" : selected,
+        360,
+        135,
+        166,
+        YELLOW,
+        1.12,
+      );
+      write(
+        ctx,
+        lap.recorded?.speed === false ? "---" : speed,
+        112,
+        89,
+        49,
+        PAPER,
+      );
+      write(ctx, revs || "----", 606, 89, 41, PAPER);
+      write(ctx, lap.number ? String(lap.number) : "--", 112, 226, 41, PAPER);
+      write(
+        ctx,
+        gap ?? "--.--",
+        606,
+        226,
+        30,
+        delta === null ? PAPER : delta > 0 ? RED : GREEN,
+      );
+      write(ctx, time, 360, 341, 56, PAPER);
+      map.needsUpdate = true;
+      return;
+    }
     write(ctx, speed, 78, 35, 28, PAPER);
     write(ctx, "KPH", 78, 72, 17, PAPER, 0.7);
     if (revs) {
