@@ -737,9 +737,8 @@ const lapTelemetryFixture = (() => {
 })();
 
 /**
- * Takes the landing page's still (docs/ui.md, Landing page), on the frame its
- * live lap starts from. Take a new one when the circuit, the car or the
- * lighting changes.
+ * Takes the landing page's still, on the frame its live lap starts from
+ * (docs/ui.md, Landing page).
  */
 function LandingStill() {
   const lap = useLandingLap();
@@ -751,7 +750,7 @@ function LandingStill() {
     // Its best level, so the still has every detail the live view can.
     view.use(3);
     view.resize(el.clientWidth, el.clientHeight, STILL_HALF_WIDTH);
-    view.draw(lap.coach.sample(LANDING_START_M, 0), true);
+    view.draw(lap.sample(LANDING_START_M), true);
     el.toBlob((blob) => {
       view.dispose();
       if (!blob) return;
