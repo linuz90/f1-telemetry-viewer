@@ -3,6 +3,7 @@ import { buildCircuit, type Circuit } from "./circuit";
 import { addWheel } from "./wheel";
 import { addMirrors } from "./mirrors";
 import { makeCar } from "./car";
+import { makeGhost } from "./ghost";
 import { fitOut, surroundings, weld } from "./finish";
 import { addLens } from "./lens";
 import { bakeOpenness, carShade } from "./shade";
@@ -57,7 +58,7 @@ export function createRenderer(
   const brand = css("var(--color-brand)");
   const compound = COMPOUND_COLORS[session.compound ?? ""];
   const band = compound && css(compound);
-  const car = makeCar(false, brand, band);
+  const car = makeCar(brand, band);
   const mirrors = addMirrors(car.root);
   const updateWheel = addWheel(car.root, brand, {
     number: session.lapNumber,
@@ -100,17 +101,21 @@ export function createRenderer(
     session.layout,
     world,
   );
-  const ghost = makeCar(true, colors[1]);
+  // A lap alone, or against one that recorded no position, has no other car.
+  const ghost = coach.sample(0, 0).ghost
+    ? makeGhost(renderer, colors[1], reflections.texture)
+    : null;
   const lines = racingLines(coach, colors);
   const line = distanceLine(colors[1]);
-  scene.add(car.root, ghost.root, line.root, lines);
+  scene.add(car.root, line.root, lines);
+  if (ghost) scene.add(ghost.root);
   const rain = light.wet ? rainfall(light) : null;
   if (rain) scene.add(rain.mesh);
   camera.position.set(0, 1.15, 0);
   camera.rotation.x = -T.MathUtils.degToRad(6.4);
   car.root.add(camera);
   const lens = addLens(renderer, light, sky.texture);
-  const unseen = [car.root, ghost.root];
+  const unseen = ghost ? [car.root, ghost.root] : [car.root];
   const tag = new T.Vector3();
   const slowed = slowdown();
   let tuning = false;
@@ -197,8 +202,7 @@ export function createRenderer(
       updateWheel(frame, moving, tuning);
       shade.update(frame.car);
       const other = frame.ghost;
-      if (other) ghost.update(other, other.opacity);
-      else ghost.root.visible = false;
+      if (ghost && other) ghost.update(other);
       const at = frame.marker;
       if (at) line.update(at);
       rain?.update(frame, moving, circuit.open(frame.car));
@@ -216,7 +220,7 @@ export function createRenderer(
       circuit.grass = true;
       paint.update();
       lines.visible = showLines;
-      if (other?.behind) ghost.root.visible = false;
+      if (ghost && other?.behind) ghost.root.visible = false;
       lens.render(scene, camera, moving);
       if (at) {
         if (at.aheadM < 1.5)

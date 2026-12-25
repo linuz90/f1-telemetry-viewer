@@ -128,15 +128,20 @@ export type CarShade = ReturnType<typeof carShade>["uniforms"];
 const VIEWS = 40;
 const COLUMNS = 8;
 const VIEW_PX = 256;
-/** Everything the driver sees of the car fits in this radius of the halo. */
-const SEEN_M = 2.25;
 
 /**
  * Bakes how open to the sky every corner of the car is into an `open`
  * attribute: the car is drawn from 40 directions, and each vertex counts the
  * ones that reach it. Done once, so the cockpit's dark corners cost nothing.
+ * Only what lies within `reach` metres of `centre` counts: by default all the
+ * driver sees of the car.
  */
-export function bakeOpenness(renderer: T.WebGLRenderer, root: T.Group) {
+export function bakeOpenness(
+  renderer: T.WebGLRenderer,
+  root: T.Group,
+  centre = new T.Vector3(0, 0.5, -1.35),
+  reach = 2.25,
+) {
   const target = new T.WebGLRenderTarget(
     VIEW_PX * COLUMNS,
     (VIEW_PX * VIEWS) / COLUMNS,
@@ -155,15 +160,7 @@ export function bakeOpenness(renderer: T.WebGLRenderer, root: T.Group) {
   casters.children.push(root);
   casters.overrideMaterial = material;
   casters.background = new T.Color(1, 1, 1);
-  const centre = new T.Vector3(0, 0.5, -1.35);
-  const camera = new T.OrthographicCamera(
-    -SEEN_M,
-    SEEN_M,
-    SEEN_M,
-    -SEEN_M,
-    0.1,
-    8,
-  );
+  const camera = new T.OrthographicCamera(-reach, reach, reach, -reach, 0.1, 8);
   root.updateMatrixWorld(true);
   const previous = renderer.getRenderTarget();
   const views = Array.from({ length: VIEWS }, (_, i) => {

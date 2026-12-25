@@ -47,8 +47,51 @@ function drift(x: number) {
   );
 }
 
-export function tyreGeometry(width: number) {
-  return new T.LatheGeometry(section(width).getSpacedPoints(44), 80);
+export function tyreGeometry(width: number, across = 44, around = 80) {
+  return new T.LatheGeometry(section(width).getSpacedPoints(across), around);
+}
+
+/**
+ * What a tyre of this width stands on, outside in: the rim's lip, its barrel
+ * and the brake drum, then the hub. Turned like the tyre, outwards along y.
+ */
+export function rimRings(width: number) {
+  const ring = (points: [r: number, out: number][]) =>
+    points.map(([r, out]) => new T.Vector2(r, (out * width) / 2)).reverse();
+  return [
+    [
+      "lip",
+      ring([
+        [0.226, 0.84],
+        [0.231, 0.9],
+        [0.237, 0.92],
+        [0.243, 0.9],
+        [0.245, 0.86],
+      ]),
+    ],
+    [
+      "barrel",
+      ring([
+        [0, 0.56],
+        [0.07, 0.56],
+        [0.19, 0.5],
+        [0.2, 0.46],
+        [0.204, 0.3],
+        [0.219, 0.3],
+        [0.222, 0.6],
+        [0.226, 0.84],
+      ]),
+    ],
+    [
+      "hub",
+      ring([
+        [0, 0.72],
+        [0.05, 0.72],
+        [0.062, 0.68],
+        [0.066, 0.56],
+      ]),
+    ],
+  ] as const;
 }
 
 /**

@@ -1,4 +1,5 @@
 import * as T from "three";
+import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { painted, type Finish } from "./finish";
 
 type Section = [offset: number, height: number, paint: string][];
@@ -83,7 +84,7 @@ function acrossHalo(path: T.CatmullRomCurve3, t: number) {
 
 // Broad painted crown, recessed carbon underside and the small raised lip on
 // its leading edge.
-export function halo(accent: string) {
+export function halo(accent = carbon) {
   const path = haloPath();
   const spans = 112;
   return panel(
@@ -118,7 +119,7 @@ export function halo(accent: string) {
  * The fairing along the halo's outer edge: a thin wing standing clear of it,
  * cut off square just before the mirrors.
  */
-export function haloFairing(accent: string) {
+export function haloFairing(accent = carbon) {
   const path = haloPath();
   const spans = 72,
     from = 0.262;
@@ -199,7 +200,7 @@ export function pillar() {
  * The right-hand winglet beside the cockpit: it leaves the chassis upright,
  * bends over and runs out to carry the mirror.
  */
-export function winglet(accent: string) {
+export function winglet(accent = carbon) {
   const path = new T.CatmullRomCurve3([
     new T.Vector3(0.249, 0.6, -1.19),
     new T.Vector3(0.254, 0.65, -1.194),
@@ -243,6 +244,31 @@ export function winglet(accent: string) {
     // Satin, or a blade this flat shows nothing but sky.
     [0.42, 0.9],
   );
+}
+
+/** Two mounting points, then how thick and how deep the arm between them is. */
+export type Strut = [
+  from: [number, number, number],
+  to: [number, number, number],
+  thickness: number,
+  chord: number,
+];
+
+/** A flattened wishbone or mirror stay. */
+export function strut([from, to, thickness, chord]: Strut, rounding = 2) {
+  const start = new T.Vector3(...from),
+    along = new T.Vector3(...to).sub(start);
+  const { x, y, z } = along;
+  return new RoundedBoxGeometry(
+    along.length(),
+    thickness,
+    chord,
+    rounding,
+    thickness * 0.46,
+  )
+    .rotateZ(Math.atan2(y, Math.hypot(x, z)))
+    .rotateY(-Math.atan2(z, x))
+    .translate(start.x + x / 2, start.y + y / 2, start.z + z / 2);
 }
 
 // Project paint onto the curved surface in local coordinates so the stripe
