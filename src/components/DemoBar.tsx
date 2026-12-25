@@ -30,11 +30,13 @@ export function DemoBar() {
           className="relative flex h-10 items-center gap-2 rounded-lg px-3 font-medium transition-colors hover:bg-white/10"
         >
           <ArrowLeft className="size-4 text-white/60" />
-          Back to home
+          <span className="max-sm:hidden">Back to home</span>
+          <span className="sm:hidden">Home</span>
         </Link>
         <span className="relative text-white/60 max-sm:hidden">
           You're exploring demo data
         </span>
+        <span className="relative text-white/60 sm:hidden">Demo data</span>
         <button
           type="button"
           onClick={() => setShowUploadModal(true)}

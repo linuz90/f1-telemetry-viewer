@@ -1,4 +1,12 @@
-import { ArrowRight, ArrowUpRight, FolderUp, Github } from "lucide-react";
+import {
+  ArrowRight,
+  ArrowUpRight,
+  FolderUp,
+  Github,
+  Pause,
+  Play,
+} from "lucide-react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import helmet from "../assets/landing/pits-n-giggles.avif";
 import { AppBrand } from "../components/AppBrand";
@@ -19,7 +27,8 @@ import { cn } from "../utils/cn";
 import { dashboardPath } from "../utils/routes";
 
 const external = { target: "_blank", rel: "noopener noreferrer" } as const;
-const heroButtonClass = "h-11 rounded-xl px-5";
+/** The app's own focus ring is lost on the moving scene. */
+const heroButtonClass = "h-11 rounded-xl px-5 focus-visible:ring-white/80";
 const barLinkClass =
   "flex items-center gap-1.5 text-white/70 transition-colors hover:text-white";
 const footerLinkClass = "transition-colors hover:text-tone-200";
@@ -32,6 +41,8 @@ const footerLinkClass = "transition-colors hover:text-tone-200";
 export function LandingPage() {
   const { activeFormulaKey, setShowUploadModal } = useTelemetry();
   useScrollMemory();
+  const [live, setLive] = useState(false);
+  const [paused, setPaused] = useState(false);
   const demo = dashboardPath(activeFormulaKey);
   const openFiles = () => setShowUploadModal(true);
   return (
@@ -39,11 +50,16 @@ export function LandingPage() {
       <section className="relative h-[min(100svh,58rem)] min-h-[40rem] overflow-hidden bg-zinc-950 text-white">
         {/* A phone is too tall for the cockpit, so there it takes the lower
             half and leaves the dark above to the pitch. Where the view is
-            tall its instruments sit low, so they move up clear of the cards. */}
-        <OnboardBackdrop className="absolute inset-x-0 bottom-0 h-[56%] max-sm:mask-t-from-72% max-sm:[&_.coach-hud]:bottom-[25%]! [@container(max-aspect-ratio:6/5)]:[&_.coach-hud]:bottom-[25%]! sm:top-0 sm:bottom-auto sm:h-[118%]" />
+            tall its instruments sit low, so they move up clear of the cards,
+            and turn solid over the wheel. */}
+        <OnboardBackdrop
+          paused={paused}
+          onLive={setLive}
+          className="absolute inset-x-0 bottom-0 h-[56%] max-sm:mask-t-from-72% max-sm:[&_.coach-hud]:bottom-[25%]! [@container(max-aspect-ratio:6/5)]:[&_.coach-hud]:bottom-[25%]! [@container(max-aspect-ratio:6/5)]:[&_.coach-hud]:bg-zinc-950!  [@container(max-aspect-ratio:6/5)]:[&_.coach-hud]:bg-none! sm:top-0 sm:bottom-auto sm:h-[118%]"
+        />
         <div
           aria-hidden
-          className="pointer-events-none absolute inset-0 bg-linear-to-b from-zinc-950 via-zinc-950/60 via-32% to-transparent to-55% max-sm:hidden"
+          className="pointer-events-none absolute inset-0 bg-linear-to-b from-zinc-950 via-zinc-950/65 via-32% to-transparent to-55% max-sm:hidden"
         />
         <div
           aria-hidden
@@ -84,9 +100,9 @@ export function LandingPage() {
             <h1 className="mt-6 text-5xl/[1.02] font-semibold tracking-[-0.035em] text-balance sm:text-7xl/[0.98]">
               See where the lap time went.
             </h1>
-            <p className="mt-5 max-w-[50ch] text-pretty text-white/75 sm:text-lg">
-              Open a saved session for the race debrief, lap comparisons and a
-              replay from the cockpit.
+            <p className="mt-5 max-w-[34ch] text-balance text-white/80 [text-shadow:0_0_14px_rgb(9_9_11/0.9)] sm:max-w-none sm:text-lg">
+              Race debriefs, lap comparisons and cockpit replays for your F1
+              game sessions.
             </p>
             <div className="mt-7 flex flex-wrap justify-center gap-3">
               <button
@@ -112,6 +128,27 @@ export function LandingPage() {
             </div>
           </div>
         </div>
+        {live && (
+          <div
+            className={cn(
+              pageGutterClass,
+              "pointer-events-none absolute inset-x-0 bottom-24 flex justify-end",
+            )}
+          >
+            <button
+              type="button"
+              onClick={() => setPaused(!paused)}
+              aria-label={paused ? "Play the lap" : "Pause the lap"}
+              className="pointer-events-auto grid size-9 place-items-center rounded-full bg-zinc-950/40 text-white/70 ring-1 ring-white/15 backdrop-blur-md transition-colors hover:bg-zinc-950/60 hover:text-white"
+            >
+              {paused ? (
+                <Play className="size-3.5" />
+              ) : (
+                <Pause className="size-3.5" />
+              )}
+            </button>
+          </div>
+        )}
       </section>
       <main className={cn(pageGutterClass, "relative -mt-20")}>
         <LandingCards />
@@ -157,7 +194,8 @@ function GetStarted({ onOpenFiles }: { onOpenFiles: () => void }) {
             <ArrowUpRight className="size-3.5 text-tone-500" />
           </span>
           The free companion app for F1 23 to F1 25 and the 2026 Season Pack
-          saves every session you drive.
+          saves every session you drive. Its 5.0 beta records your laps too, for
+          comparisons and cockpit replays.
         </span>
       </a>
       <ArrowRight
@@ -174,8 +212,8 @@ function GetStarted({ onOpenFiles }: { onOpenFiles: () => void }) {
         </span>
         <span>
           <span className={stepTitleClass}>Drop the saves here</span>
-          One session, a lap recording or the whole folder. Files stay in your
-          browser.
+          One session, a lap recording or a .zip of the whole folder. Files stay
+          in your browser.
         </span>
       </button>
     </section>

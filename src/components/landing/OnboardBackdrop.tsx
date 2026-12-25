@@ -37,7 +37,16 @@ const savesData = () =>
  * lap is unwanted (reduced motion, data saver) or can't draw; elsewhere the
  * lap loads after it and fades in on the same frame.
  */
-export function OnboardBackdrop({ className }: { className?: string }) {
+export function OnboardBackdrop({
+  paused,
+  onLive,
+  className,
+}: {
+  paused: boolean;
+  /** Whether the live lap is on, so there is something to pause. */
+  onLive: (live: boolean) => void;
+  className?: string;
+}) {
   const calm = useMediaQuery("(prefers-reduced-motion: reduce)");
   const [stillShown, setStillShown] = useState(false);
   return (
@@ -71,18 +80,25 @@ export function OnboardBackdrop({ className }: { className?: string }) {
             }}
           />
         </picture>
-        {stillShown && !calm && !savesData() && <LiveLap />}
+        {stillShown && !calm && !savesData() && (
+          <LiveLap paused={paused} onLive={onLive} />
+        )}
       </div>
     </div>
   );
 }
 
-function LiveLap() {
-  const lap = useLandingLap();
-  return lap ? <Lap lap={lap} /> : null;
+interface LiveProps {
+  paused: boolean;
+  onLive: (live: boolean) => void;
 }
 
-function Lap({ lap }: { lap: LandingLap }) {
+function LiveLap(props: LiveProps) {
+  const lap = useLandingLap();
+  return lap ? <Lap lap={lap} {...props} /> : null;
+}
+
+function Lap({ lap, paused, onLive }: LiveProps & { lap: LandingLap }) {
   const { series, coach, interval, createView } = lap;
   const root = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -92,6 +108,7 @@ function Lap({ lap }: { lap: LandingLap }) {
     return created;
   });
   const [drawn, setDrawn] = useState(false);
+  const [revealed, setRevealed] = useState(false);
   const [seen, setSeen] = useState(false);
 
   useEffect(() => {
@@ -121,7 +138,9 @@ function Lap({ lap }: { lap: LandingLap }) {
     };
     // The still behind it takes over again.
     const stop = () => {
+      clearTimeout(settling);
       setDrawn(false);
+      setRevealed(false);
       view?.dispose();
       view = undefined;
     };
@@ -140,7 +159,6 @@ function Lap({ lap }: { lap: LandingLap }) {
     el.addEventListener("webglcontextlost", stop);
     return () => {
       cancelAnimationFrame(id);
-      clearTimeout(settling);
       release();
       observer.disconnect();
       el.removeEventListener("webglcontextlost", stop);
@@ -159,16 +177,23 @@ function Lap({ lap }: { lap: LandingLap }) {
     range,
     loop: range,
   });
-  // It waits for its picture, so it sets off from the still's own frame.
-  const playing = drawn && seen;
+  // It holds the still's own frame until it has faded in over it.
+  const playing = revealed && seen && !paused;
   useEffect(() => {
     store.setPlaying(playing);
   }, [store, playing]);
+  useEffect(() => {
+    onLive(drawn);
+    return () => onLive(false);
+  }, [onLive, drawn]);
 
   return (
     <div
       ref={root}
       data-live={drawn || undefined}
+      onTransitionEnd={(event) => {
+        if (event.target === event.currentTarget) setRevealed(drawn);
+      }}
       className={cn(
         "absolute inset-0 transition-opacity duration-700",
         !drawn && "opacity-0",

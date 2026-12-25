@@ -221,6 +221,13 @@ export function TelemetryProvider({ children }: { children: ReactNode }) {
           pairings,
         );
 
+        // Before anything on screen is replaced by an empty list.
+        if (allSessions.length === 0) {
+          throw new Error(
+            "No sessions in there. Pick the .json or .pngt files Pits n' Giggles saves, or a .zip of them.",
+          );
+        }
+
         const deduplicatedSessions = deduplicateSessions(allSessions);
         deduplicatedSessions.sort(
           (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime(),

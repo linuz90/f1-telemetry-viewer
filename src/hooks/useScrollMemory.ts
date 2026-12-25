@@ -60,6 +60,7 @@ export function useScrollMemory() {
       });
       const taken = ["wheel", "touchstart", "keydown", "pointerdown"] as const;
       release = () => {
+        cancelAnimationFrame(frame);
         growth.disconnect();
         for (const type of taken) window.removeEventListener(type, release);
       };
@@ -76,7 +77,6 @@ export function useScrollMemory() {
     loaded = true;
     window.addEventListener("scroll", remember, { passive: true });
     return () => {
-      cancelAnimationFrame(frame);
       release();
       window.removeEventListener("scroll", remember);
     };

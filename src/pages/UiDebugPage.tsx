@@ -753,12 +753,13 @@ function LandingStill() {
     view.resize(el.clientWidth, el.clientHeight, STILL_HALF_WIDTH);
     view.draw(lap.coach.sample(LANDING_START_M, 0), true);
     el.toBlob((blob) => {
+      view.dispose();
       if (!blob) return;
       const link = document.createElement("a");
       link.href = URL.createObjectURL(blob);
       link.download = "onboard.png";
       link.click();
-      view.dispose();
+      setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
     });
   };
   return (

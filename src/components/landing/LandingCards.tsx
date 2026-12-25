@@ -23,7 +23,7 @@ const cards = data as unknown as Cards;
 /**
  * What the app shows a driver, in six cards drawn by its own charts from the
  * demo's sessions (`scripts/generate-landing-cards.ts`). They are pictures of
- * the app rather than ways into it, so nothing in them takes the pointer.
+ * the app rather than ways into it, so nothing in them is a link.
  */
 export function LandingCards({ className }: { className?: string }) {
   return (
@@ -61,14 +61,17 @@ function Card({
         <h2 className="font-semibold tracking-tight text-tone-50">{title}</h2>
         <p className="mt-0.5 text-sm text-pretty text-tone-500">{text}</p>
       </header>
-      <div
-        inert
-        className="flex min-h-56 flex-1 flex-col justify-between gap-4 select-none"
-      >
+      <div className="flex min-h-56 flex-1 flex-col justify-between gap-4">
         {children}
       </div>
     </article>
   );
+}
+
+/** One of the app's charts as a picture: no hover, focus or tooltips. The
+ *  card's words say what it shows. */
+function Picture({ children }: { children: ReactNode }) {
+  return <div inert>{children}</div>;
 }
 
 /** The one line a card's picture comes down to. */
@@ -90,18 +93,20 @@ function DebriefCard() {
         </span>
         <span className="text-sm text-pretty text-tone-300">{headline}</span>
       </div>
-      <LapChart
-        compact
-        laps={trace.length - 1}
-        panels={[
-          {
-            kind: "position",
-            height: 92,
-            trace,
-            maxPosition: Math.max(...trace),
-          },
-        ]}
-      />
+      <Picture>
+        <LapChart
+          compact
+          laps={trace.length - 1}
+          panels={[
+            {
+              kind: "position",
+              height: 92,
+              trace,
+              maxPosition: Math.max(...trace),
+            },
+          ]}
+        />
+      </Picture>
       <Finding>
         <span className="text-tone-100">{insight.claim}</span>{" "}
         {insight.evidence}
@@ -135,7 +140,7 @@ function ComparisonCard() {
           </div>
         ))}
       </div>
-      <div className="space-y-3">
+      <div aria-hidden className="space-y-3">
         <MiniTrace
           label="Speed"
           lines={laps.map(({ speed }) => speed)}
@@ -185,7 +190,9 @@ function StrategyCard() {
               </span>
               <span className="truncate">{isPlayer ? "You" : name}</span>
             </span>
-            <StrategyStrip race={race} laps={laps} />
+            <Picture>
+              <StrategyStrip race={race} laps={laps} />
+            </Picture>
           </div>
         ))}
       </div>
@@ -214,28 +221,30 @@ function LongRunCard() {
           a lap on {compound}s, against your {versus}
         </div>
       </div>
-      <LapChart
-        compact
-        firstLap={counted[0]}
-        laps={counted.at(-1)!}
-        panels={[
-          {
-            kind: "time",
-            height: 88,
-            series: [
-              { key: "compare", tone: "compare", lapsMs: lapsMs[1] },
-              { key: "you", tone: "you", lapsMs: lapsMs[0] },
-            ],
-          },
-        ]}
-      />
+      <Picture>
+        <LapChart
+          compact
+          firstLap={counted[0]}
+          laps={counted.at(-1)!}
+          panels={[
+            {
+              kind: "time",
+              height: 88,
+              series: [
+                { key: "compare", tone: "compare", lapsMs: lapsMs[1] },
+                { key: "you", tone: "you", lapsMs: lapsMs[0] },
+              ],
+            },
+          ]}
+        />
+      </Picture>
       <Finding>{detail}</Finding>
     </Card>
   );
 }
 
 function PlanCard() {
-  const { track, laps, stints, pit, fuel, life, wings } = cards.plan;
+  const { track, laps, stints, pit, fuelDeltaLaps, life, wings } = cards.plan;
   return (
     <Card
       title="Race plan"
@@ -281,7 +290,7 @@ function PlanCard() {
             `Laps to ${PUNCTURE_THRESHOLD}% wear`,
             life.map((c) => `${c.compound[0]} ${c.laps}`).join("  "),
           ],
-          ["Start fuel", `${formatLapDelta(fuel.deltaLaps)} laps`],
+          ["Start fuel", `${formatLapDelta(fuelDeltaLaps)} laps`],
           ["Wings", wings],
         ].map(([label, value]) => (
           <div key={label}>
@@ -302,7 +311,10 @@ function CircuitsCard() {
       title={`${COCKPIT_CIRCUITS.length} circuits in 3D`}
       text="Your own line, lit for the hour you raced."
     >
-      <div className="grid flex-1 grid-cols-7 content-between gap-x-2 gap-y-3">
+      <div
+        aria-hidden
+        className="grid flex-1 grid-cols-7 content-between gap-x-2 gap-y-3"
+      >
         {COCKPIT_CIRCUITS.map((id) => (
           <TrackOutline
             key={id}

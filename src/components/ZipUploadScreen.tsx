@@ -12,7 +12,6 @@ import {
   Upload,
 } from "lucide-react";
 import { useTelemetry } from "../context/TelemetryContext";
-import { useLapRecordingList } from "../hooks/useLapRecordings";
 import { useDropOpensSaves, useLoadFiles } from "../hooks/useLoadFiles";
 import {
   AUTHOR_GITHUB_URL,
@@ -22,6 +21,7 @@ import {
   REPO_URL,
 } from "../constants/links";
 import { AppBrand } from "./AppBrand";
+import { FriendLapsHint } from "./FriendLapsHint";
 import { DialogTitle } from "./ui/Dialog";
 import { Modal } from "./ui/Modal";
 import { HStack, VStack } from "./ui/Stack";
@@ -42,8 +42,6 @@ export function ZipUploadScreen({
 }) {
   const { filesLoading, setShowUploadModal } = useTelemetry();
   const loadFiles = useLoadFiles();
-  // Only Pits n' Giggles 5 records laps, so only its users hear about them.
-  const recordsLaps = useLapRecordingList().recordings.length > 0;
   const opensSaves = useDropOpensSaves();
   const navigate = useNavigate();
   const [error, setError] = useState<string | null>(null);
@@ -145,9 +143,11 @@ export function ZipUploadScreen({
 
       <div className="px-6 pb-6 sm:px-8">
         <VStack
+          as="button"
+          type="button"
           onClick={() => inputRef.current?.click()}
           align="center"
-          className="cursor-pointer gap-3 rounded-xl border border-dashed border-tone-700 px-6 py-8 text-center transition-colors hover:border-tone-500 hover:bg-tone-800/40"
+          className="w-full cursor-pointer gap-3 rounded-xl border border-dashed border-tone-700 px-6 py-8 text-center transition-colors hover:border-tone-500 hover:bg-tone-800/40"
         >
           {filesLoading ? (
             <>
@@ -178,23 +178,21 @@ export function ZipUploadScreen({
                     ? ".json or .pngt session files"
                     : ".json session files"}
                   , or a .zip of your data folder
-                  {recordsLaps &&
-                    !opensSaves &&
-                    ", or a friend's .pngt laps to compare"}
+                  {!opensSaves && <FriendLapsHint />}
                 </p>
               </div>
               {error && <p className="text-xs text-behind">{error}</p>}
             </>
           )}
-          <input
-            ref={inputRef}
-            type="file"
-            accept=".zip,.json,.pngt"
-            multiple
-            className="hidden"
-            onChange={onFileSelect}
-          />
         </VStack>
+        <input
+          ref={inputRef}
+          type="file"
+          accept=".zip,.json,.pngt"
+          multiple
+          className="hidden"
+          onChange={onFileSelect}
+        />
         <HStack
           as="p"
           justify="center"

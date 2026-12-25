@@ -12,7 +12,7 @@ export interface LandingCards {
     headline: string;
     /** Index 0 is the grid, index n the end of lap n. */
     trace: number[];
-    insight: Pick<WorthItem, "tone" | "claim" | "evidence">;
+    insight: Pick<WorthItem, "claim" | "evidence">;
   };
   comparison: {
     laps: { name: string; timeMs: number; speed: number[]; brake: number[] }[];
@@ -44,7 +44,8 @@ export interface LandingCards {
     laps: number;
     stints: { compound: string; laps: number }[];
     pit: { lap: number; from: number; to: number }[];
-    fuel: { deltaLaps: number; kg: number };
+    /** Start fuel as the game's menu shows it. */
+    fuelDeltaLaps: number;
     /** Laps to the puncture threshold on each tyre. */
     life: { compound: string; laps: number }[];
     /** Front and rear wing: "48-21". */

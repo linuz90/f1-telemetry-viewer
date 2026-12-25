@@ -1,4 +1,3 @@
-import { useMemo } from "react";
 import { cn } from "../../utils/cn";
 
 const W = 100;
@@ -17,20 +16,18 @@ export function MiniTrace({
   colors: readonly string[];
   className?: string;
 }) {
-  const paths = useMemo(() => {
-    const all = lines.flat();
-    const lo = Math.min(...all);
-    const range = Math.max(...all) - lo || 1;
-    return lines.map((line) =>
-      line
-        .map((value, i) => {
-          const x = (i / (line.length - 1)) * W;
-          const y = H - ((value - lo) / range) * H;
-          return `${i ? "L" : "M"}${x.toFixed(2)} ${y.toFixed(1)}`;
-        })
-        .join(""),
-    );
-  }, [lines]);
+  const all = lines.flat();
+  const lo = Math.min(...all);
+  const range = Math.max(...all) - lo || 1;
+  const paths = lines.map((line) =>
+    line
+      .map((value, i) => {
+        const x = (i / (line.length - 1)) * W;
+        const y = H - ((value - lo) / range) * H;
+        return `${i ? "L" : "M"}${x.toFixed(2)} ${y.toFixed(1)}`;
+      })
+      .join(""),
+  );
   return (
     <div className={cn("grid grid-cols-[2.75rem_1fr]", className)}>
       <span className="text-2xs text-tone-500">{label}</span>

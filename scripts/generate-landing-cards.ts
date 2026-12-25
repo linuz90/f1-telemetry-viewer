@@ -91,12 +91,12 @@ function debrief(): LandingCards["debrief"] {
     pace,
     pbs: null,
   });
-  const { tone, claim, evidence } = found(worth);
+  const { claim, evidence } = found(worth);
   return {
     position: found(player["final-classification"]).position,
     headline: headline.text,
     trace: story.trace,
-    insight: { tone, claim, evidence },
+    insight: { claim, evidence },
   };
 }
 
@@ -236,7 +236,6 @@ function plan(): LandingCards["plan"] {
     ),
   );
   const { compounds, stintLaps, pitWindows } = found(recommended);
-  const fuel = found(fuelTarget);
   const { setup } = found(buildTrackSetups(data).dry?.race);
   return {
     track: String(track),
@@ -247,10 +246,7 @@ function plan(): LandingCards["plan"] {
       from: earliest,
       to: latest,
     })),
-    fuel: {
-      deltaLaps: fuel.recommendedDeltaLaps,
-      kg: Number(fuel.recommendedFuelKg.toFixed(1)),
-    },
+    fuelDeltaLaps: found(fuelTarget).recommendedDeltaLaps,
     life: bucket.compoundLifeStats.map(({ compound, estMaxLife }) => ({
       compound,
       laps: estMaxLife,
