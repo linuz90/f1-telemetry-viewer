@@ -32,6 +32,7 @@ Page, chart and styling rules for the viewer. Keep this file current when a rule
 - The still is wider and taller than any window and is laid out from the renderer's own camera (`cockpit/view.ts`), so the fade lines up at every size. Take a new one when that circuit, the car, the lighting or `LANDING_START_M` changes: `/ui-debug` → Save the landing still, then `magick onboard.png -resize 2000x -quality 42 src/assets/landing/onboard.avif`, and `-resize 1100x` for `onboard-small.avif`.
 - The cards are pictures of the app drawn by its own charts, so nothing in them is a link: the charts are `inert`, the words around them are not. Their numbers are the demo's, worked out ahead of time into `src/assets/landing/cards.json` by `pnpm generate-landing`, so the page never downloads a session. Nothing mounted there may call `useLapRecordingList()`, which fetches the demo's 3 MB recording. Run it when an analysis they show changes; `pnpm generate-demo` ends with it.
 - Landing cards use `showcaseCardClass`; the app's own cards stay `cardSurface`.
+- `public/link-preview.jpg` is what a shared link shows (tags in `index.html`): the lap telemetry page, simplified, with the demo's qualifying laps. Give a new one a new file name, since apps cache the old, and keep it under 600 KB or WhatsApp drops it.
 
 ## Charts
 
