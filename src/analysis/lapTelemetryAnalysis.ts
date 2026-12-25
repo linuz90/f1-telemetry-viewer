@@ -7,6 +7,7 @@ import { F1_26_COMPARISON_KEY } from "../constants/formulas";
 import { titleCaseName } from "../utils/format";
 import {
   getFormulaComparisonKey,
+  hasErs,
   isQualifyingSessionType,
   isTimeTrialSessionType,
   isRaceSessionType,
@@ -2459,7 +2460,10 @@ function verdict(
     category: run ? "Straight" : braking ? "Braking" : "Mid-corner",
     summary: facts || timing,
     detail:
-      run && !energy && (!a.ersRecorded.store || !b.ersRecorded.store)
+      run &&
+      !energy &&
+      hasErs(a.context.formula) &&
+      (!a.ersRecorded.store || !b.ersRecorded.store)
         ? "Battery data is incomplete."
         : undefined,
   };

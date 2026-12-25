@@ -1,4 +1,5 @@
 import { wellClass } from "../components/ui/surfaces";
+import { compoundInitial } from "../constants/compounds";
 import { Flag, Gauge, Search, Timer } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { Panel } from "../components/ui/Panel";
@@ -54,7 +55,17 @@ import {
   type SyntheticLapOptions,
 } from "../utils/lapRecording/syntheticLap";
 
-const COMPOUNDS = ["Soft", "Medium", "Hard", "Inters", "Wet", "C1", "C3", "C5"];
+const COMPOUNDS = [
+  "Super Soft",
+  "Soft",
+  "Medium",
+  "Hard",
+  "Inters",
+  "Wet",
+  "C1",
+  "C3",
+  "C5",
+];
 
 const trackStrategy: TrackStrategySuggestion = {
   compounds: ["Medium", "Hard", "Medium"],
@@ -292,7 +303,7 @@ export function UiDebugPage() {
           <div>
             <DebugComponentLabel>CompoundSwatchLabel.tsx</DebugComponentLabel>
             <HStack wrap className="gap-x-4 gap-y-2">
-              {COMPOUNDS.slice(0, 5).map((compound) => (
+              {COMPOUNDS.slice(0, 6).map((compound) => (
                 <CompoundSwatchLabel key={compound} compound={compound} />
               ))}
               <CompoundSwatchLabel
@@ -456,14 +467,15 @@ export function UiDebugPage() {
           <div>
             <DebugComponentLabel>StintChip.tsx</DebugComponentLabel>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              {COMPOUNDS.slice(0, 5).map((compound, index) => (
+              {COMPOUNDS.slice(0, 6).map((compound, index) => (
                 <div
                   key={compound}
                   className="flex h-9 items-center justify-center rounded-md text-xs font-semibold"
                   style={stintChipStyle(compound)}
                 >
                   <span style={stintChipTextStyle(compound)}>
-                    {compound[0]} - L{index * 4 + 1}-{index * 4 + 4}
+                    {compoundInitial(compound)} - L{index * 4 + 1}-
+                    {index * 4 + 4}
                   </span>
                 </div>
               ))}

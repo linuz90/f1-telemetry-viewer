@@ -15,6 +15,8 @@ const LETTER_MIN_PX = 14;
 const PIT_LAP_MIN_PX = 32;
 const WEAR_MIN_PX = 46;
 const WEAR_WITH_PIT_LAP_MIN_PX = 66;
+/** What a second letter ("SS") adds to each. */
+const SECOND_LETTER_PX = 9;
 
 const pct = (laps: number, total: number) => `${(laps / total) * 100}%`;
 
@@ -89,7 +91,11 @@ export function StrategyStrip({
       {race.stints.map((stint, i) => {
         // The in-lap of the stop that fitted this set.
         const pitLap = i > 0 ? race.stints[i - 1].to : null;
-        const px = (width * stint.laps) / total;
+        const initial = stint.compound && compoundInitial(stint.compound);
+        // The room left for labels, as if every compound had one letter.
+        const px =
+          (width * stint.laps) / total -
+          (initial && initial.length > 1 ? SECOND_LETTER_PX : 0);
         // A Restricted set has no letter, so its pit lap needs less room.
         const showPitLap =
           pitLap != null &&
@@ -119,7 +125,7 @@ export function StrategyStrip({
                       {pitLap}
                     </span>
                   )}
-                  {stint.compound && compoundInitial(stint.compound)}
+                  {initial}
                 </span>
               ) : (
                 <span />
