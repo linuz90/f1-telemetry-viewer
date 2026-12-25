@@ -87,8 +87,10 @@
 .coach-hud:active {
   cursor: grabbing;
 }
-/* Boost: the lit battery's light falls on the panel and out past its edge. */
-.coach-hud::before {
+/* Boost: the lit battery's light falls on the panel and out past its edge. One
+ * layer a colour, so each fades out in its own. */
+.coach-hud::before,
+.coach-hud::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -108,7 +110,11 @@
     0 0 0.5em rgb(from var(--light) r g b / 0.75),
     0 0 2.2em rgb(from var(--light) r g b / 0.5);
 }
-.coach-hud[data-boost]::before {
+.coach-hud::after {
+  --light: var(--color-overtake);
+}
+.coach-hud[data-boost="boost"]::before,
+.coach-hud[data-boost="overtake"]::after {
   opacity: 1;
 }
 .coach-hud-trace {

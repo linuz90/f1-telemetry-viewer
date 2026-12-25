@@ -6,10 +6,11 @@ import {
   type LapSeries,
   type LapSeriesSet,
 } from "../../analysis/lapTelemetryAnalysis";
+import { inSpans, type LapSpans } from "../../analysis/overtakeMode";
 import { cn } from "../../utils/cn";
 import { msToLapTime } from "../../utils/format";
 import { getTrackCorners } from "../../utils/tracks";
-import { ersModeLabel, isF126 } from "./ers";
+import { boostLight, ersModeLabel, isF126 } from "./ers";
 import { useHoverDistance, useIsResting, type HoverStore } from "./hoverStore";
 import {
   Battery,
@@ -80,6 +81,7 @@ export function LapReadout({
   sectorStarts,
   track,
   showBattery,
+  overtake,
   restLabel,
 }: {
   series: LapSeriesSet;
@@ -90,6 +92,8 @@ export function LapReadout({
   sectorStarts?: [number, number];
   /** False for cars that record no battery trace. */
   showBattery: boolean;
+  /** Where on each slot's lap Overtake Mode was unlocked. */
+  overtake: readonly (LapSpans | undefined)[];
   /** The tip the cursor rests on without a hover or playback. */
   restLabel?: string;
 }) {
@@ -137,7 +141,7 @@ export function LapReadout({
       </div>
       <PedalTrace series={series} at={shown} className="my-2 h-22 text-xs" />
       <div className="grid gap-x-6 gap-y-2 @2xl:grid-cols-2">
-        {slots.map((slot) => (
+        {slots.map((slot, i) => (
           <LapNumbers
             key={slot.key}
             slot={slot}
@@ -145,6 +149,7 @@ export function LapReadout({
             grid={series.grid}
             distance={shown}
             showBattery={showBattery}
+            overtake={overtake[i]}
           />
         ))}
       </div>
@@ -158,6 +163,7 @@ function LapNumbers({
   grid,
   distance,
   showBattery,
+  overtake,
 }: {
   slot: SlotLap;
   lap: LapSeries | undefined;
@@ -165,6 +171,7 @@ function LapNumbers({
   /** Cursor distance in metres. */
   distance: number | null;
   showBattery: boolean;
+  overtake: LapSpans | undefined;
 }) {
   const at = lap && distance !== null ? distance : null;
   const channels = lap?.channels;
@@ -186,6 +193,7 @@ function LapNumbers({
   // or mode None.
   const battery = lap?.ersRecorded.store ? read(channels?.ersMj) : null;
   const ersMode = lap?.ersRecorded.mode ? readStep(channels?.ersMode) : null;
+  const boost = boostLight(ersMode, at !== null && inSpans(overtake, at));
   const recording = slot.candidate.recording;
   const is2026 = isF126(recording);
 
@@ -256,7 +264,7 @@ function LapNumbers({
               {derating ? (
                 "Derating"
               ) : ersMode !== null && Math.round(ersMode) > 0 ? (
-                <DeployMode mode={ersMode} is2026={is2026} />
+                <DeployMode mode={ersMode} boost={boost} is2026={is2026} />
               ) : ersMode === null ? (
                 "–"
               ) : (
@@ -286,6 +294,7 @@ function LapNumbers({
             <Battery
               charge={battery / BATTERY_GAUGE_MJ}
               mode={ersMode}
+              boost={boost}
               className="text-[10px]"
             />
           )}

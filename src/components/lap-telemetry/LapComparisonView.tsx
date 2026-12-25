@@ -22,6 +22,7 @@ import {
 } from "../../analysis/trackMap";
 import { LAP_POSITION_HINT_STORAGE_KEY } from "../../constants/storage";
 import type { LapCandidate } from "../../analysis/lapTelemetrySelection";
+import { useOvertakeMode } from "../../hooks/useOvertakeMode";
 import { useTrackMap } from "../../hooks/useTrackMap";
 import { cn } from "../../utils/cn";
 import { msToLapTime } from "../../utils/format";
@@ -32,7 +33,7 @@ import { SegmentedControl } from "../ui/SegmentedControl";
 import { Skeleton } from "../ui/Skeleton";
 import { wellClass } from "../ui/surfaces";
 import { EnergyLedger } from "./EnergyLedger";
-import { isF126 } from "./ers";
+import { boostLight, isF126 } from "./ers";
 import { createHoverStore } from "./hoverStore";
 import { LapPanels, PanelToggle } from "./LapPanels";
 import { LapStage, hasCockpit } from "./LapStage";
@@ -278,6 +279,34 @@ export function LapComparisonView({
         ? buildTrackMarkers(trackMap.data, is2026, series.trackLengthM)
         : undefined,
     [trackMap, is2026, series.trackLengthM],
+  );
+  const overtakeLines = useMemo(() => {
+    const at = (kind: "detection" | "activation") =>
+      is2026 && markers?.points.find((point) => point.kind === kind)?.atM;
+    const detectionM = at("detection");
+    const activationM = at("activation");
+    return typeof detectionM === "number" && typeof activationM === "number"
+      ? { detectionM, activationM }
+      : undefined;
+  }, [markers, is2026]);
+  const overtake = useOvertakeMode(
+    useMemo(
+      () =>
+        slots.map(({ key, candidate }) =>
+          isF126(candidate.recording) &&
+          laps
+            .find((lap) => lap.context.key === key)
+            ?.ersMode.some((mode) => boostLight(mode, false))
+            ? {
+                ref: candidate.ref,
+                sessionType: candidate.recording.type,
+                sessionSlug: candidate.recording.sessionSlug,
+              }
+            : undefined,
+        ),
+      [slots, laps],
+    ),
+    overtakeLines,
   );
   const comparison = useMemo(
     () =>
@@ -727,6 +756,7 @@ export function LapComparisonView({
       lines={replay.lines ?? []}
       batteryMj={ersCapacityJ(laps[0].context) / 1_000_000}
       is2026={is2026}
+      overtake={overtake[0]}
       name={
         // Another driver's ghost carries their name; one of the same
         // driver's laps, its lap number.
@@ -873,6 +903,7 @@ export function LapComparisonView({
             sectorStarts={sectorStarts}
             track={track}
             showBattery={hasBattery}
+            overtake={overtake}
             restLabel={restOnIncident ? "Incident" : restTip?.title}
           />
         </>

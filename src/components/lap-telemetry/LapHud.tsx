@@ -5,7 +5,7 @@ import { LAP_HUD_PLACE_STORAGE_KEY } from "../../constants/storage";
 import { cn } from "../../utils/cn";
 import { readStoredString, writeStoredString } from "../../utils/storage";
 import { Battery, DeployMode, PedalTrace, ShiftLights } from "./LapInstruments";
-import { isBoosting } from "./ers";
+import { boostLight } from "./ers";
 import { signed } from "./LapTipsList";
 
 /** The HUD never touches the view's edge, px. */
@@ -94,21 +94,25 @@ export function LapHud({
   series,
   at,
   is2026,
+  overtake,
   children,
 }: {
   frame: CoachFrame;
   series: LapSeriesSet;
   at: number;
   is2026: boolean;
+  /** Overtake Mode is unlocked here. */
+  overtake: boolean;
   /** The running target, which sits outside the HUD's edge. */
   children?: ReactNode;
 }) {
   const { place, handlers } = useDraggable();
   const { delta } = f;
+  const boost = boostLight(f.ersMode, overtake);
   return (
     <div
       className="coach-hud coach-panel absolute z-10 flex items-stretch rounded-xl text-white tabular-nums select-none"
-      data-boost={isBoosting(f.ersMode) || undefined}
+      data-boost={boost ?? undefined}
       data-placed={place ? (place.y < 0.5 ? "high" : "low") : undefined}
       style={
         place
@@ -145,6 +149,7 @@ export function LapHud({
               <Battery
                 charge={f.battery}
                 mode={f.ersMode}
+                boost={boost}
                 className="text-[.82em]"
               />
             )}
@@ -160,6 +165,7 @@ export function LapHud({
             ) : (
               <DeployMode
                 mode={f.ersMode}
+                boost={boost}
                 is2026={is2026}
                 className="text-[.8em]/none font-medium text-zinc-300"
               />

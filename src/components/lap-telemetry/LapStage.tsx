@@ -27,6 +27,7 @@ import {
   tracedLaps,
 } from "../../analysis/lapCoach";
 import type { LapSeriesSet } from "../../analysis/lapTelemetryAnalysis";
+import { inSpans, type LapSpans } from "../../analysis/overtakeMode";
 import type { LapLine } from "../../analysis/trackMap";
 import { cn } from "../../utils/cn";
 import { Tooltip } from "../Tooltip";
@@ -83,6 +84,8 @@ interface Props {
   lines: LapLine[];
   batteryMj: number;
   is2026: boolean;
+  /** Where on lap A Overtake Mode was unlocked. */
+  overtake?: LapSpans;
   name: string;
   store: HoverStore;
   playback: LapPlayback;
@@ -465,6 +468,7 @@ function Cockpit({
   lines,
   batteryMj,
   is2026,
+  overtake,
   name,
   store,
   playback,
@@ -694,7 +698,13 @@ function Cockpit({
             )}
           </div>
         </div>
-        <LapHud frame={frame} series={series} at={d} is2026={is2026}>
+        <LapHud
+          frame={frame}
+          series={series}
+          at={d}
+          is2026={is2026}
+          overtake={inSpans(overtake, d)}
+        >
           {check && !stop?.tip.check && (
             <span className="coach-check coach-panel absolute left-1/2 flex -translate-x-1/2 items-center rounded-lg font-medium whitespace-nowrap text-zinc-300">
               {check.label}

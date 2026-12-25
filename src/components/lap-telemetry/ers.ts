@@ -17,7 +17,7 @@ export function isF126(recording: {
  * `ers.deploy_mode` is the game's UDP enum: 0 None, 1 Medium, 2 Hotlap,
  * 3 the manual burst. 2025 cars call that Overtake; the 2026 Season Pack
  * renamed it Boost, and its new Overtake Mode (unlocked within 1 s of the car
- * ahead) has no value of its own in current exports.
+ * ahead) has no value of its own: `analysis/overtakeMode.ts` works it out.
  */
 export function ersModeLabel(mode: number, is2026: boolean): string | null {
   switch (Math.round(mode)) {
@@ -34,9 +34,26 @@ export function ersModeLabel(mode: number, is2026: boolean): string | null {
   }
 }
 
-/** Whether the manual burst is on: Boost, or Overtake on 2025 cars. */
-export const isBoosting = (mode: number | null) =>
-  mode !== null && Math.round(mode) === 3;
+/**
+ * What lights the battery up while the manual burst is on, as in the game:
+ * Boost alone, or with Overtake Mode unlocked (`useOvertakeMode`).
+ */
+export type BoostLight = "boost" | "overtake";
+
+export const boostLight = (
+  mode: number | null,
+  overtake: boolean,
+): BoostLight | null =>
+  mode === null || Math.round(mode) !== 3
+    ? null
+    : overtake
+      ? "overtake"
+      : "boost";
+
+export const BOOST_COLORS: Record<BoostLight, string> = {
+  boost: "var(--color-boost)",
+  overtake: "var(--color-overtake)",
+};
 
 /** The deploying modes, strongest first, with Pits n' Giggles' HUD colours. */
 export function deployModeLegend(is2026: boolean) {

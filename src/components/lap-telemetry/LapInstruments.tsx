@@ -11,7 +11,7 @@ import {
   SHIFT_LIGHT_COLORS,
 } from "../../constants/colors";
 import { cn } from "../../utils/cn";
-import { ersModeLabel, isBoosting } from "./ers";
+import { BOOST_COLORS, ersModeLabel, type BoostLight } from "./ers";
 
 /**
  * The instruments the onboard's HUD and the Track panel's readout share, sized
@@ -196,23 +196,24 @@ export function ShiftLights({
 
 /**
  * The battery as a battery, its charge written over the fill. While the car
- * deploys, the rim takes the mode's colour; Boost lights the whole battery up,
- * as the game's does.
+ * deploys, the rim takes the mode's colour; Boost lights the whole battery up
+ * in the game's colour for it.
  */
 export function Battery({
   charge,
   mode,
+  boost,
   className,
 }: {
   /** 0 to 1. */
   charge: number;
   mode: number | null;
+  boost: BoostLight | null;
   className?: string;
 }) {
   const share = Math.round(charge * 100);
-  const boost = isBoosting(mode);
   const rim = boost
-    ? "var(--color-boost)"
+    ? BOOST_COLORS[boost]
     : mode !== null && Math.round(mode) > 0
       ? ERS_MODE_COLORS[Math.round(mode)]
       : null;
@@ -226,24 +227,22 @@ export function Battery({
       )}
     >
       <span
-        className={cn(
-          "absolute inset-0 overflow-hidden rounded-[.4em]",
-          boost
-            ? "bg-[color-mix(in_srgb,var(--color-boost)_72%,#00202b)]"
-            : "bg-sky-950",
-        )}
+        className="absolute inset-0 overflow-hidden rounded-[.4em] bg-sky-950"
         style={{
+          backgroundColor: boost
+            ? `color-mix(in srgb, ${BOOST_COLORS[boost]} 70%, #0c1518)`
+            : undefined,
           boxShadow: rim
             ? `0 0 0 .13em ${rim}${boost ? `, 0 0 1em .1em ${rim}` : ""}`
             : undefined,
         }}
       >
         <span
-          className={cn(
-            "absolute inset-y-0 left-0",
-            boost ? "bg-boost" : "bg-sky-700",
-          )}
-          style={{ width: `${charge * 100}%` }}
+          className="absolute inset-y-0 left-0 bg-sky-700"
+          style={{
+            width: `${charge * 100}%`,
+            backgroundColor: boost ? BOOST_COLORS[boost] : undefined,
+          }}
         />
       </span>
       <span
@@ -265,10 +264,12 @@ export function Battery({
 /** The deploy mode in the game's words; nothing while none is on. */
 export function DeployMode({
   mode,
+  boost,
   is2026,
   className,
 }: {
   mode: number | null;
+  boost: BoostLight | null;
   is2026: boolean;
   className?: string;
 }) {
@@ -279,12 +280,12 @@ export function DeployMode({
         aria-hidden
         className="size-[.6em] rounded-full"
         style={{
-          backgroundColor: isBoosting(mode)
-            ? "var(--color-boost)"
+          backgroundColor: boost
+            ? BOOST_COLORS[boost]
             : ERS_MODE_COLORS[Math.round(mode)],
         }}
       />
-      {ersModeLabel(mode, is2026)}
+      {boost === "overtake" ? "Overtake" : ersModeLabel(mode, is2026)}
     </span>
   );
 }
