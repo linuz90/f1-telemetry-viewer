@@ -148,6 +148,7 @@ function steadyLap(lapNumber: number, lapS: number): PreparedLap {
     brake: flat(0),
     steering: flat(0),
     gear: flat(7),
+    ersRecorded: { store: false, mode: false },
   } as unknown as PreparedLap;
 }
 

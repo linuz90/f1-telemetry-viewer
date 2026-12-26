@@ -7,6 +7,7 @@ import type {
   RecordedDriver,
 } from "../utils/lapRecording/types";
 import {
+  ersCapacityJ,
   fillGaps,
   prepareLap,
   lowerBound,
@@ -235,6 +236,10 @@ export interface CarTimeline {
   brake: Float64Array;
   steering: Float64Array;
   gear: Float64Array;
+  /** Charge left in the battery, 0 to 1. Unset without its sensor. */
+  battery?: Float64Array;
+  /** The game's deploy mode (`ersModeLabel`). Unset without its sensor. */
+  ersMode?: Float64Array;
   /**
    * Samples further apart than this are a stretch nobody recorded. Unset in
    * race time, where a gap can also be a car that stood still.
@@ -276,6 +281,7 @@ export function prepareReplayLap(
         lapTimeMs: lap.lapTime ?? lastClockMs(trace),
         untimed: lap.lapTime === null,
         sectorEndsMs: lap.sectorEndsMs,
+        ersMaxCapacityJ: manifest.ersMaxCapacityJ,
       },
       manifest.trackLengthM,
       manifest.sectorStartsM,
@@ -338,6 +344,10 @@ export function buildCarTimeline(
     brake: take((lap) => lap.brake)!,
     steering: take((lap) => lap.steering)!,
     gear: take((lap) => lap.gear)!,
+    battery: take((lap) => (lap.ersRecorded.store ? lap.ersJ : undefined))?.map(
+      (joules) => joules / ersCapacityJ(sources[0].lap.lap.context),
+    ),
+    ersMode: take((lap) => (lap.ersRecorded.mode ? lap.ersMode : undefined)),
   };
 }
 
@@ -425,9 +435,12 @@ export function buildFrameTimelines(
     /** Frames of the save's `FLASHBACK` messages. */
     flashbackFrames: readonly number[];
     trackLengthM: number;
+    /** The battery's size, for its charge. */
+    ersMaxCapacityJ?: number;
   },
 ): (CarTimeline | null)[] {
   const { eventFrame, flashbackFrames, trackLengthM } = incident;
+  const capacityJ = ersCapacityJ(incident);
   const allLaps = cars.flat();
   const frameMs = msPerFrame(allLaps, eventFrame);
   if (frameMs === undefined) return cars.map(() => null);
@@ -545,6 +558,14 @@ export function buildFrameTimelines(
       brake: input("brake"),
       steering: input("steering"),
       gear: input("gear"),
+      battery: recorded("ers.store_energy_j")
+        ? channel("ers.store_energy_j").map((joules) => joules / capacityJ)
+        : recorded("ers.store_energy")
+          ? channel("ers.store_energy").map((percent) => percent / 100)
+          : undefined,
+      ersMode: recorded("ers.deploy_mode")
+        ? channel("ers.deploy_mode")
+        : undefined,
     };
   });
 }
@@ -561,6 +582,9 @@ export interface CarState {
   brake: number;
   steering: number;
   gear: number;
+  /** 0 to 1, when recorded. */
+  battery?: number;
+  ersMode?: number;
 }
 
 /**
@@ -636,6 +660,8 @@ export function carStateAt(
     steering: mix(timeline.steering),
     // A step: blending two gears would invent one.
     gear: gap ? NaN : timeline.gear[w < 0.5 ? i : j],
+    battery: timeline.battery && mix(timeline.battery),
+    ersMode: timeline.ersMode?.[w < 0.5 ? i : j],
   };
 }
 

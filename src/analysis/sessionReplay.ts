@@ -35,6 +35,8 @@ export interface ReplayLap {
 export interface ReplayDriver {
   index: number;
   name: string;
+  /** The race number on the car. */
+  number?: number;
   color: string;
   laps: ReplayLap[];
 }
@@ -97,6 +99,7 @@ export function indexReplay(
     drivers.push({
       index: driver.index,
       name: duplicate ? `${name} #${driver.carNumber ?? driver.index}` : name,
+      number: driver.carNumber,
       color: getTeamColor(entry?.team ?? driver.team ?? ""),
       laps,
     });
@@ -264,6 +267,7 @@ export function buildReplayWindow(
         span,
         flashbackFrames: flashbacks,
         trackLengthM: manifest.trackLengthM,
+        ersMaxCapacityJ: manifest.ersMaxCapacityJ,
       },
     );
     if (timelines.some(Boolean)) {
@@ -356,7 +360,7 @@ export function sampleField(
     if (!timeline) return [];
     const state = carStateAt(timeline, atS);
     if (!state) return [];
-    const { index, color, name } = driver;
+    const { index, color, name, number } = driver;
     const p = mapPoint(geometry, state, timeline.trackLengthM, 0.5);
     const lap = driver.laps.find((l) => l.lap.lapNumber === state.lap);
     return [
@@ -364,17 +368,23 @@ export function sampleField(
         index,
         color,
         name,
+        number,
+        compound: lap?.lap.tyreCompound,
         state,
         time: lap ? atS - lap.startS : undefined,
         x: p.x,
         z: p.y,
         heading: p.angle,
         d: state.d,
+        // Runs on over the laps, for anything that turns with the wheels.
+        travelled: (state.lap - 1) * timeline.trackLengthM + state.d,
         speed: state.speed,
         gear: state.gear,
         steer: (steeringAt?.(atS) ?? state.steering) / 100,
         throttle: state.throttle / 100,
         brake: state.brake / 100,
+        battery: state.battery,
+        ersMode: state.ersMode,
         positioned:
           state.x !== undefined &&
           state.z !== undefined &&
