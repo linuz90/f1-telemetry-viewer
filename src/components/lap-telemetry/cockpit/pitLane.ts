@@ -69,6 +69,10 @@ const TEAMS = [
   "#c9a23a",
 ];
 const STEP_M = 2;
+/** The steepest a lane climbs, per metre. */
+const STEEP = 0.2;
+/** How much lane either way a change of slope is spread over. */
+const ROUND_M = 6;
 
 /** The lane's middle every 2 m, eased so a corner in its data doesn't show. */
 export function lanePath({ path }: PitLane) {
@@ -124,12 +128,14 @@ export function lanePaved(lane: PitLane, length: number) {
   });
 }
 
-/** One spot along a lane's middle: `own` is how far it has left the verge for a
- * bank of its own, 0 to 1. */
+/** One spot along a lane's middle. `own` is how far it has left the verge for a
+ * bank of its own, 0 to 1, and `above` how far a ramp lifts it over the verge
+ * there, null once it lies beyond that. */
 interface LanePoint {
   m: number;
   out: number;
   own: number;
+  above: number | null;
   p: T.Vector3;
 }
 
@@ -139,6 +145,21 @@ export type Place = (
   out: number,
   y?: number,
 ) => T.Vector3;
+
+/** Each value averaged with its neighbours, the nearest counting most. */
+function rounded(values: number[]) {
+  return values.map((_, i) => {
+    const reach = Math.min(ROUND_M, i, values.length - 1 - i);
+    let sum = 0,
+      total = 0;
+    for (let k = -reach; k <= reach; k++) {
+      const weight = reach + 1 - Math.abs(k);
+      sum += weight * values[i + k];
+      total += weight;
+    }
+    return sum / total;
+  });
+}
 
 /**
  * The lane's middle on the ground, in even steps of a metre: a smooth curve through the
@@ -159,7 +180,7 @@ export function laneGround(
   );
   curve.arcLengthDivisions = path.length * 24;
   const n = Math.max(2, Math.round(curve.getLength()));
-  return Array.from({ length: n + 1 }, (_, i) => {
+  const points = Array.from({ length: n + 1 }, (_, i) => {
     const t = curve.getUtoTmapping(i / n, 0) * (path.length - 1);
     const k = Math.min(Math.floor(t), path.length - 2);
     const p = curve.getPoint(t / (path.length - 1));
@@ -186,8 +207,32 @@ export function laneGround(
     const boxed = m > boxes[0] - 8 && m < boxes[1] + 8;
     const own = boxed ? 0 : T.MathUtils.smoothstep(out, 12, 16);
     p.y = T.MathUtils.lerp(place(lap(m), side, out).y, p.y, own);
-    return { m, out, own, p };
+    const above: number | null = own > 0 ? null : 0;
+    return { m, out, own, above, p };
   });
+  // A few metres of lane can pass the climb of the whole corner they cut. The
+  // lane starts up it sooner then, on a ramp.
+  const levels = points.map(({ p }) => p.y);
+  const ramp = [...levels];
+  for (let i = 1; i <= n; i++) ramp[i] = Math.max(ramp[i], ramp[i - 1] - STEEP);
+  for (let i = n - 1; i >= 0; i--)
+    ramp[i] = Math.max(ramp[i], ramp[i + 1] - STEEP);
+  // Its foot and its top are rounded off, and it is lifted wherever that would
+  // sink it deeper than the verge dips under a lane.
+  const round = rounded(ramp);
+  const sunk = levels.map((y, i) => Math.max(0, y - round[i] - 0.08));
+  const lift = rounded(
+    sunk.map((_, i) =>
+      Math.max(...sunk.slice(Math.max(0, i - ROUND_M), i + ROUND_M + 1)),
+    ),
+  );
+  points.forEach((point, i) => {
+    const above = round[i] + lift[i] - levels[i];
+    point.p.y += above;
+    if (point.above !== null) point.above = above;
+    point.own = Math.max(point.own, T.MathUtils.smoothstep(above, 0.03, 0.1));
+  });
+  return points;
 }
 
 /** The level and slope a car stands on where the lane has left the verge. */
@@ -321,8 +366,12 @@ export function buildPitLane(
     // slope comes up out of the verge as the lane leaves it.
     const rise = [own, points[i + 1].own];
     if (!rise[0] && !rise[1]) continue;
-    const bank = (k: 0 | 1, d: number, drop: number) =>
-      beside(i + k, d, T.MathUtils.lerp(-0.4, 0.005, rise[k]) - drop);
+    const bank = (k: 0 | 1, d: number, drop: number) => {
+      const { above } = points[i + k];
+      // Beside a verge it runs out into that, which is level with the road.
+      const low = above === null ? drop : drop && above + 0.05 * drop;
+      return beside(i + k, d, T.MathUtils.lerp(-0.4, 0.005, rise[k]) - low);
+    };
     for (const edge of [-1, 1]) {
       const near = edge * half,
         far = edge * (half + 2.5),

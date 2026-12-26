@@ -595,12 +595,29 @@ function underRunoff(
   runoff: T.Vector3[],
   /** Its last side only faces the land below, so may dip too. */
   open: boolean,
+  /** Corners that sink along, taking whatever else is drawn to them. */
+  loose: T.Vector3[] = [],
 ) {
   const buried = runoff.flatMap((p) => {
     const top = Math.max(...ground.map((t) => heightAt(t, p) ?? -Infinity));
     return top > p.y - 0.01 ? [{ x: p.x, z: p.z, drop: top - p.y + 0.05 }] : [];
   });
   if (!buried.length) return ground;
+  const dip = ({ x, z }: T.Vector3) => {
+    let deepest = 0;
+    for (const o of buried) {
+      const away = Math.hypot(o.x - x, o.z - z);
+      deepest = Math.max(
+        deepest,
+        o.drop * (1 - T.MathUtils.smoothstep(away, 0.8, EASE_M)),
+      );
+    }
+    return deepest;
+  };
+  if (loose.length) {
+    ground = ground.map((t) => t.map((p) => p.clone()) as Triangle);
+    for (const p of loose) p.y -= dip(p);
+  }
   const middle = (from: T.Vector3, to: T.Vector3) => {
     const long = Math.hypot(from.x - to.x, from.z - to.z);
     if (long <= DIP_M) return null;
@@ -642,15 +659,7 @@ function underRunoff(
     const at = key(p);
     let known = laid.get(at);
     if (!known) {
-      let dip = 0;
-      for (const { x, z, drop } of buried) {
-        const away = Math.hypot(x - p.x, z - p.z);
-        dip = Math.max(
-          dip,
-          drop * (1 - T.MathUtils.smoothstep(away, 0.8, EASE_M)),
-        );
-      }
-      laid.set(at, (known = p.clone().setY(p.y - dip)));
+      laid.set(at, (known = p.clone().setY(p.y - dip(p))));
     }
     return known;
   };
@@ -1195,7 +1204,8 @@ export function buildCircuit(
       }
       // Share the outer strip's two edges to avoid cracks in the shadow map.
       widths[0] = widths[b - a] = 11;
-      const patch: T.Vector3[] = [];
+      const patch: T.Vector3[] = [],
+        rim: T.Vector3[] = [];
       if (reach[a] > 11) patch.push(edge[a]);
       for (let i = a; i <= b; i++) {
         const p = verge(i, Math.min(11, widths[i - a]));
@@ -1203,6 +1213,7 @@ export function buildCircuit(
         inner.set(i, p);
         kept.set(i, Math.min(11, widths[i - a]));
         patch.push(p);
+        if (i > a && i < b) rim.push(p);
       }
 
       if (reach[b] > 11) patch.push(edge[b]);
@@ -1235,7 +1246,13 @@ export function buildCircuit(
       const lanes = pitLanes.filter(({ side }) => side === s);
       for (const lane of lanes) paved.push(...laneSurface(lane, len, roadside));
       const open = lanes.length > 0 && !join.length;
-      for (const [p, q, r] of underRunoff(ground, patch, paved, open))
+      for (const [p, q, r] of underRunoff(
+        ground,
+        patch,
+        paved,
+        open,
+        lanes.length ? rim : [],
+      ))
         face(p, q, r, p, "grass");
     }
     for (const [m, drop] of slopes) {
