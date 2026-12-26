@@ -5,7 +5,6 @@ import {
   type RefObject,
   type SetStateAction,
 } from "react";
-import { useMediaQuery } from "../../hooks/useMediaQuery";
 import {
   adjustView,
   cameras,
@@ -13,8 +12,8 @@ import {
   type ReplayCamera,
   type ReplayView,
 } from "../lap-telemetry/cockpit/replayCamera";
+import { cn } from "../../utils/cn";
 import { PillSelect } from "../ui/PillSelect";
-import { SegmentedControl } from "../ui/SegmentedControl";
 
 const views = [...cameras, { value: "map", label: "Map" }] as const;
 type CameraChoice = (typeof views)[number]["value"];
@@ -31,7 +30,6 @@ export function ReplayCameraControls({
   choose: (camera: CameraChoice) => void;
   map: boolean;
 }) {
-  const small = useMediaQuery("(max-width: 639px)");
   const active = map ? "map" : view.camera;
   const name = views.find((c) => c.value === active)!.label;
   return (
@@ -39,43 +37,40 @@ export function ReplayCameraControls({
       data-over-scene
       className="absolute left-2 top-2 flex items-center gap-1.5 sm:left-4 sm:top-4"
     >
-      {small ? (
+      <span
+        className="contents"
+        title={
+          map || view.camera === "onboard"
+            ? "Change camera (C)"
+            : "Change camera (C) · Drag to rotate · Scroll to zoom"
+        }
+      >
         <PillSelect
           ariaLabel="Camera"
           value={active}
-          options={[...views]}
+          options={views}
           onChange={(v) => choose(v as CameraChoice)}
           trigger={{
-            className: hud + " gap-2 px-2.5",
+            className: cn(
+              hud,
+              "gap-2 px-2.5 outline-none hover:bg-black/90 focus-visible:ring-2 focus-visible:ring-white",
+            ),
             children: (
               <>
-                <Video className="size-4" />
+                <Video aria-hidden className="size-4 text-white/80" />
                 {name}
-                <ChevronDown className="size-3.5 opacity-75" />
+                <kbd
+                  aria-hidden
+                  className="rounded px-1 text-2xs font-medium text-white/60 ring-1 ring-white/25 pointer-coarse:hidden"
+                >
+                  C
+                </kbd>
+                <ChevronDown aria-hidden className="size-3.5 text-white/60" />
               </>
             ),
           }}
         />
-      ) : (
-        <div
-          className={hud}
-          title={
-            map || view.camera === "onboard"
-              ? "Change camera (C)"
-              : "Change camera (C) · Drag to rotate · Scroll to zoom"
-          }
-        >
-          <Video aria-hidden className="ml-3 mr-1 size-4 text-white/80" />
-          <SegmentedControl
-            ariaLabel="Camera"
-            options={views}
-            size="sm"
-            value={active}
-            onChange={choose}
-            className="bg-transparent p-1 [&_button]:h-7 [&_button]:px-2.5 [&_button]:text-white/75 [&_button]:hover:text-white [&_button[aria-checked=true]]:bg-white/20 [&_button[aria-checked=true]]:text-white"
-          />
-        </div>
-      )}
+      </span>
       {!map && orbitParam(view) && (
         <button
           type="button"
