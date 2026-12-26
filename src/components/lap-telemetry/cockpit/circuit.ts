@@ -16,6 +16,16 @@ import type { Lighting } from "./lighting";
 import { forest, photograph } from "./trees";
 import { blades, contact } from "./verge";
 import {
+  buildPitLane,
+  LANE_DIP_M,
+  laneFloor,
+  laneGround,
+  lanePath,
+  lanePaved,
+  laneSurface,
+  type PitLane,
+} from "./pitLane";
+import {
   clothMaterial,
   fenceMaterial,
   KIND,
@@ -26,7 +36,7 @@ import {
   seeded,
 } from "./world";
 
-type Side = "L" | "R";
+export type Side = "L" | "R";
 type Span = [Side, number, number];
 type Placement = [number, Side, number, number, number, number];
 /** A name from `kerbPaint`, or the colours to alternate. */
@@ -88,6 +98,9 @@ export interface Circuit {
       bare?: boolean,
     ][]
   >;
+  /** The pit lane, in pieces where one can't hold it. Its side's `walls` are
+   * the pit wall beside it, with a `none` gap where cars leave and rejoin. */
+  pitLanes?: PitLane[];
   bankedRunoff?: Span[];
   vergeLimit?: [...Span, width: number][];
   /** Paint between two distances from the line, which may differ at its far
@@ -580,6 +593,8 @@ function underRunoff(
   ground: Triangle[],
   outline: T.Vector3[],
   runoff: T.Vector3[],
+  /** Its last side only faces the land below, so may dip too. */
+  open: boolean,
 ) {
   const buried = runoff.flatMap((p) => {
     const top = Math.max(...ground.map((t) => heightAt(t, p) ?? -Infinity));
@@ -604,7 +619,10 @@ function underRunoff(
     pin(from, m);
     pin(m, to);
   };
-  outline.forEach((p, i) => pin(p, outline[(i + 1) % outline.length]));
+  outline.forEach((p, i) => {
+    if (!open || i + 1 < outline.length)
+      pin(p, outline[(i + 1) % outline.length]);
+  });
   const cut = ([p, q, r]: Triangle): Triangle[] => {
     const [a, b, c] = [middle(p, q), middle(q, r), middle(r, p)];
     if (!a && !b && !c) return [[p, q, r]];
@@ -955,6 +973,7 @@ export function buildCircuit(
   const dark = new T.Color("#22252b"),
     bright = new T.Color("#e9e8e3");
   const len = gates.length;
+  const pitLanes = detail.pitLanes ?? [];
   scene.add(asphalt(gates, light, shared, roofed, detail.style?.road));
   const wood = detail.style?.trees ?? "broadleaf";
   const palms = detail.palms ?? [];
@@ -972,6 +991,15 @@ export function buildCircuit(
     light,
     shared,
     album,
+    // The land lies low under a lane that leaves the verge.
+    pitLanes.flatMap((lane) =>
+      lanePath(lane)
+        .filter(({ out }) => out > 12)
+        .map(({ m, out }) => ({
+          ...roadside(((m % len) + len) % len, lane.side, out),
+          width: 16,
+        })),
+    ),
   );
   // Taper isolated service aprons into a continuous painted shoulder. The
   // same spans have to mask the grass beneath them, in either lap direction.
@@ -1006,6 +1034,16 @@ export function buildCircuit(
       [side, b - taper, b, u, v, ink, u, u],
     ];
   });
+  const laneRuns = pitLanes.map((lane) => ({
+    side: lane.side,
+    half: (lane.width ?? 4) / 2,
+    points: laneGround(lane, len, roadside),
+  }));
+  // Blades keep off the pit lane as they do off run-off.
+  const covered = [
+    ...runoff,
+    ...pitLanes.flatMap((lane) => lanePaved(lane, len)),
+  ];
   for (const s of ["L", "R"] as const) {
     strip(s, 0, len, -0.1, 0.12, 0.016, detail.style?.edge ?? "edge");
     const reach = grassReach(gates, nearRoad, s, 26, decks);
@@ -1058,8 +1096,37 @@ export function buildCircuit(
     }
     const edge = reach.map((r, i) => beside(i, s, r, -0.01));
     const bends = unfoldVerge(gates, reach, edge);
-    const verge = (i: number, d: number) =>
-      d >= reach[i] ? edge[i] : beside(i, s, d, -0.01);
+    const dips = new Uint8Array(len + 1);
+    for (const [side, from, to] of pitLanes.flatMap((l) => lanePaved(l, len)))
+      if (side === s)
+        for (let m = Math.floor(from); m <= Math.ceil(to); m++)
+          dips[m % len] = 1;
+    const verge = (i: number, d: number) => {
+      if (d >= reach[i]) return edge[i];
+      return beside(i, s, d, -0.01 - (d >= 2 ? LANE_DIP_M * dips[i] : 0));
+    };
+    // A pit lane on a bank of its own has its own grass either side.
+    const outer = [...edge];
+    for (const { side, half, points } of laneRuns) {
+      const banked = points.filter(({ own }) => own > 0.1);
+      if (side !== s || !banked.length) continue;
+      const first = Math.floor(banked[0].m) - 30,
+        last = Math.ceil(banked[banked.length - 1].m) + 30;
+      for (let m = first; m <= last; m++) {
+        const i = (m + len) % len;
+        for (let d = 11; d < reach[i]; d += 0.5) {
+          const q = beside(i, s, d, -0.01);
+          if (
+            banked.some(
+              ({ p }) => Math.hypot(p.x - q.x, p.z - q.z) < half + 0.6,
+            )
+          ) {
+            outer[i] = q;
+            break;
+          }
+        }
+      }
+    }
     const inner = new Map<number, T.Vector3>();
     /** How far out the verge keeps its own shape there. */
     const kept = new Map<number, number>();
@@ -1165,7 +1232,10 @@ export function buildCircuit(
         }
         return points;
       });
-      for (const [p, q, r] of underRunoff(ground, patch, paved))
+      const lanes = pitLanes.filter(({ side }) => side === s);
+      for (const lane of lanes) paved.push(...laneSurface(lane, len, roadside));
+      const open = lanes.length > 0 && !join.length;
+      for (const [p, q, r] of underRunoff(ground, patch, paved, open))
         face(p, q, r, p, "grass");
     }
     for (const [m, drop] of slopes) {
@@ -1196,12 +1266,12 @@ export function buildCircuit(
         v = verge(j, 11);
       face(a, b, v, u, "grass");
       if (Math.max(reach[i], reach[j]) > 11)
-        face(u, v, edge[j], edge[i], "grass");
+        face(u, v, outer[j], outer[i], "grass");
     }
     const wall = detail.walls[s];
     // Blades stand wherever that grass shows between the line and the wall.
     const paved = [
-      ...runoff.map(
+      ...covered.map(
         ([side, a, b, u, v, , uEnd, vEnd]) =>
           [side, a, b, u, v, uEnd ?? u, vEnd ?? v] as const,
       ),
@@ -1241,7 +1311,15 @@ export function buildCircuit(
             );
           })
         )
-          standing.add(along, beside(along, s, off, -0.01));
+          standing.add(
+            along,
+            beside(
+              along,
+              s,
+              off,
+              -0.01 - LANE_DIP_M * dips[m] * Math.min(1, off / 2),
+            ),
+          );
       }
     }
     for (let i = 1; i < wall.length; i++) {
@@ -1528,6 +1606,13 @@ export function buildCircuit(
     const y = 0.003 + paints.indexOf(ink) * layer;
     strip(s, a, b, u, v, y, ink, uEnd ?? u, vEnd ?? v, rise);
   }
+  for (const lane of pitLanes)
+    buildPitLane(lane, {
+      length: len,
+      face,
+      place: roadside,
+      local,
+    });
   for (const [side, from, to, inset, dash, gap] of detail.lanes ?? []) {
     const run = dash && dash > 0 ? dash : to - from;
     const spacing = gap !== undefined && gap >= 0 ? run + gap : 3 * run;
@@ -3165,6 +3250,8 @@ export function buildCircuit(
       grown.free();
       album.dispose();
     },
+    /** What a car stands on in a pit lane that has left the verge. */
+    pitFloor: laneFloor(laneRuns),
     /** 1 in the open, fading to 0 under a tunnel's roof. */
     open({ x, z }: { x: number; z: number }) {
       let best = 15 ** 2,

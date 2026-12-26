@@ -41,6 +41,11 @@ interface Session {
   field?: boolean;
 }
 
+type Settled = Pick<
+  CoachFrame["car"],
+  "x" | "y" | "z" | "heading" | "pitch" | "bank"
+>;
+
 /** The circuit, lighting and driver's cockpit live for the whole replay.
  * Extra cars belong to the caller, which places them before the mirrors draw. */
 export function createScene(
@@ -152,6 +157,19 @@ export function createScene(
     env: reflections.texture,
     unseen,
     layRubber: rubber.lay,
+    /** Puts a car on the pit lane's own bank, where that has one. */
+    settle<Car extends Settled>(car: Car): Car {
+      const floor = circuit.pitFloor(car.x, car.z);
+      if (!floor) return car;
+      const { y, grade, heading } = floor;
+      const turned = car.heading - heading;
+      return {
+        ...car,
+        y,
+        pitch: Math.atan(grade * Math.cos(turned)),
+        bank: grade * Math.sin(turned),
+      };
+    },
     /** What `FIELD_SHADE` and `FAR_SHADE` read, for the cars and under them. */
     fieldShade: {
       ...field.uniforms,
@@ -365,8 +383,13 @@ export function createRenderer(
       pace.tune(() => view.draw(frame, showLines, true), interval);
     },
     /** `moving` while the lap plays, for the blur of the road going by. */
-    draw(frame: CoachFrame, showLines: boolean, moving = false) {
+    draw(sample: CoachFrame, showLines: boolean, moving = false) {
       pace.watch(moving);
+      const frame = {
+        ...sample,
+        car: stage.settle(sample.car),
+        ghost: sample.ghost && stage.settle(sample.ghost),
+      };
       const other = frame.ghost;
       if (ghost && other) ghost.update(other);
       const at = frame.marker;

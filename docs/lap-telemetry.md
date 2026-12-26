@@ -138,6 +138,12 @@ Two other sources were looked at and aren't used:
   - `teeth` are the painted triangles on aprons and exit kerbs. The wall style `none` leaves a gap up to the next row.
 - Fields any circuit can use, all typed in `Circuit` (`cockpit/circuit.ts`):
   - Walls: lettering leaves out bare concrete, stone and rails, and any row whose last value is `true`.
+  - `pitLanes`: the pit lane (`cockpit/pitLane.ts`), in as many pieces as it needs.
+    - `path` is the middle of the lane as it is driven, in metres of lap and metres out from the white line. Metres run on below 0 or past the lap's end, so a lane over the finish line stays one piece. Give a point where the lane bends, not every few metres: a smooth curve joins them.
+    - That side's `walls` are the pit wall beside it. Leave `none` gaps where cars leave the track and rejoin it.
+    - `boxes` draws the garage doors `front` metres out, with a `garage` or `pit` building standing right behind them.
+    - More than about 16 m out, away from the boxes, the lane leaves the verge for a bank of its own, and cars stand on that (`stage.settle()`).
+    - Where a race was recorded, take the path from the cars that stopped. Elsewhere it comes from onboards.
   - `fenceBanners`: `cloth` is see-through shade netting and `sign` has lettering. The default is a plain board.
   - Stands: `open` after the fascia shows the steel frame instead of a concrete base, then a roof paint. Roof `6` is thin sheeting on trusses.
   - Buildings: `villa` has a hipped tile roof, `marquee` a row of peaked tents open to the track, `block` plain walls.

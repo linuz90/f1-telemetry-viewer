@@ -242,6 +242,8 @@ export function landscape(
   light: Lighting,
   shade: Shared,
   album: Album,
+  /** More places the land stays below, and how wide. */
+  lowered: { x: number; y: number; z: number; width: number }[] = [],
 ) {
   scene.add(skyDome(light, shade.skyMap.value));
   const { hills: mounds, axis } = detail.terrain;
@@ -262,6 +264,7 @@ export function landscape(
   const cuts = (detail.terrain.cuts ?? []).flatMap(([a, b]) =>
     gates.slice(a, b).filter((_, i) => i % 5 === 0),
   );
+  const low = [...cuts, ...lowered];
   const xs = samples.map((p) => p.x),
     zs = samples.map((p) => p.z);
   const step = 14,
@@ -362,7 +365,7 @@ export function landscape(
       }
       // A triangle can span both streets at a steep hairpin. Lower the
       // whole cell under the cut even when the upper street is nearer.
-      for (const f of cuts)
+      for (const f of low)
         if (
           (x - f.x) ** 2 + (z - f.z) ** 2 <
           (step * Math.SQRT2 + f.width / 2) ** 2

@@ -187,7 +187,10 @@ function roadUnder(edges: RoadEdges, x: number, z: number, station: number) {
     road = roadSection(edges, station);
   }
   const offset = (x - road.x) * road.nx + (z - road.z) * road.nz;
-  return { ...road, x, y: road.y + offset * road.bank, z, offset, station };
+  // The drawn ground is level past the shoulder, out in the pit lane too.
+  const shoulder = road.width / 2 + 2;
+  const y = road.y + clamp(offset, -shoulder, shoulder) * road.bank;
+  return { ...road, x, y, z, offset, station };
 }
 
 /** The road is sampled this finely for its rubber, metres. */
