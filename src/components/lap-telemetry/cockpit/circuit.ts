@@ -553,30 +553,59 @@ function scenery(
   return { face, block, finish };
 }
 
-/** How far from the road the land nobody drew begins and ends, in metres. */
-/** Ground filling a tight corner is cut this fine where run-off crosses it. */
-const SETTLE_M = 1.3;
+type Triangle = [T.Vector3, T.Vector3, T.Vector3];
+
+/** The height of a triangle over a point, or null beside it. */
+function heightAt([a, b, c]: Triangle, { x, z }: T.Vector3) {
+  const area = (b.z - c.z) * (a.x - c.x) + (c.x - b.x) * (a.z - c.z);
+  const u = ((b.z - c.z) * (x - c.x) + (c.x - b.x) * (z - c.z)) / area,
+    v = ((c.z - a.z) * (x - c.x) + (a.x - c.x) * (z - c.z)) / area;
+  return u >= 0 && v >= 0 && u + v <= 1
+    ? u * a.y + v * b.y + (1 - u - v) * c.y
+    : null;
+}
+
+/** Ground that dips under run-off is cut this fine, and is back at its own
+ * height this far from it, in metres. */
+const DIP_M = 1.2,
+  EASE_M = 6;
 
 /**
- * Lowers ground stretched flat across a tight corner to lie under the run-off
- * there, given points on it. Triangles are halved by edge, so two that share
- * one still meet.
+ * Dips the ground that fills a tight corner wherever run-off, given as points
+ * on it, would lie buried in it. The `outline` stays put, as the verge beside
+ * it does, and a corner with nothing buried stays as it is. Edges are halved
+ * by their own length and place, so triangles that share one still meet.
  */
-function underRunoff(points: T.Vector3[]) {
-  const key = (x: number, z: number) => `${Math.round(x)},${Math.round(z)}`;
-  const lowest = new Map<string, number>();
-  for (const { x, y, z } of points)
-    for (const dx of [-1, 0, 1])
-      for (const dz of [-1, 0, 1]) {
-        const at = key(x + dx, z + dz);
-        lowest.set(at, Math.min(y - 0.04, lowest.get(at) ?? Infinity));
-      }
-  type Triangle = [T.Vector3, T.Vector3, T.Vector3];
+function underRunoff(
+  ground: Triangle[],
+  outline: T.Vector3[],
+  runoff: T.Vector3[],
+) {
+  const buried = runoff.flatMap((p) => {
+    const top = Math.max(...ground.map((t) => heightAt(t, p) ?? -Infinity));
+    return top > p.y - 0.01 ? [{ x: p.x, z: p.z, drop: top - p.y + 0.05 }] : [];
+  });
+  if (!buried.length) return ground;
+  const middle = (from: T.Vector3, to: T.Vector3) => {
+    const long = Math.hypot(from.x - to.x, from.z - to.z);
+    if (long <= DIP_M) return null;
+    const m = from.clone().lerp(to, 0.5);
+    const reach = (long / 2 + EASE_M) ** 2;
+    return buried.some((o) => (o.x - m.x) ** 2 + (o.z - m.z) ** 2 < reach)
+      ? m
+      : null;
+  };
+  const key = ({ x, z }: T.Vector3) => `${x.toFixed(2)},${z.toFixed(2)}`;
+  const laid = new Map<string, T.Vector3>();
+  const pin = (from: T.Vector3, to: T.Vector3) => {
+    laid.set(key(from), from);
+    const m = middle(from, to);
+    if (!m) return;
+    pin(from, m);
+    pin(m, to);
+  };
+  outline.forEach((p, i) => pin(p, outline[(i + 1) % outline.length]));
   const cut = ([p, q, r]: Triangle): Triangle[] => {
-    const middle = (from: T.Vector3, to: T.Vector3) =>
-      Math.hypot(from.x - to.x, from.z - to.z) > SETTLE_M
-        ? from.clone().lerp(to, 0.5)
-        : null;
     const [a, b, c] = [middle(p, q), middle(q, r), middle(r, p)];
     if (!a && !b && !c) return [[p, q, r]];
     // Turned so the first edge is a cut one.
@@ -592,15 +621,25 @@ function underRunoff(points: T.Vector3[]) {
     ];
   };
   const lay = (p: T.Vector3) => {
-    const low = lowest.get(key(p.x, p.z));
-    return low !== undefined && low < p.y ? p.clone().setY(low) : p;
+    const at = key(p);
+    let known = laid.get(at);
+    if (!known) {
+      let dip = 0;
+      for (const { x, z, drop } of buried) {
+        const away = Math.hypot(x - p.x, z - p.z);
+        dip = Math.max(
+          dip,
+          drop * (1 - T.MathUtils.smoothstep(away, 0.8, EASE_M)),
+        );
+      }
+      laid.set(at, (known = p.clone().setY(p.y - dip)));
+    }
+    return known;
   };
-  return (triangle: Triangle) =>
-    points.length
-      ? cut(triangle).map((t) => t.map(lay) as Triangle)
-      : [triangle];
+  return ground.flatMap(cut).map((t) => t.map(lay) as Triangle);
 }
 
+/** How far from the road the land nobody drew begins and ends, in metres. */
 const WILD_FROM = 85,
   WILD_TO = 320;
 
@@ -1089,24 +1128,6 @@ export function buildCircuit(
       }
       // Share the outer strip's two edges to avoid cracks in the shadow map.
       widths[0] = widths[b - a] = 11;
-      const settled = underRunoff(
-        runoff.flatMap(([side, start, end, u, v, , uEnd, vEnd]) => {
-          if (side !== s) return [];
-          const points: T.Vector3[] = [];
-          for (
-            let i = Math.max(a, Math.floor(start));
-            i <= Math.min(b, Math.ceil(end));
-            i++
-          ) {
-            const t = T.MathUtils.clamp((i - start) / (end - start), 0, 1);
-            const near = T.MathUtils.lerp(u, uEnd ?? u, t),
-              far = T.MathUtils.lerp(v, vEnd ?? v, t);
-            for (let d = near; d < far + 0.5; d += 0.5)
-              points.push(beside(i, s, Math.min(d, far)));
-          }
-          return points;
-        }),
-      );
       const patch: T.Vector3[] = [];
       if (reach[a] > 11) patch.push(edge[a]);
       for (let i = a; i <= b; i++) {
@@ -1119,12 +1140,33 @@ export function buildCircuit(
 
       if (reach[b] > 11) patch.push(edge[b]);
       patch.push(...join);
-      for (const [i, j, k] of T.ShapeUtils.triangulateShape(
+      const ground = T.ShapeUtils.triangulateShape(
         patch.map((p) => new T.Vector2(p.x, p.z)),
         [],
-      ))
-        for (const [p, q, r] of settled([patch[i], patch[j], patch[k]]))
-          face(p, q, r, p, "grass");
+      ).map(([i, j, k]): Triangle => [patch[i], patch[j], patch[k]]);
+      const paved = runoff.flatMap(([side, start, end, u, v, , uEnd, vEnd]) => {
+        if (side !== s) return [];
+        const points: T.Vector3[] = [];
+        for (
+          let i = Math.max(a, Math.floor(start));
+          i <= Math.min(b, Math.ceil(end));
+          i++
+        ) {
+          const t = T.MathUtils.clamp((i - start) / (end - start), 0, 1);
+          // Up to there the strip beside the patch lies under it already.
+          const near = Math.max(
+              T.MathUtils.lerp(u, uEnd ?? u, t),
+              kept.get(i) ?? 11,
+            ),
+            far = T.MathUtils.lerp(v, vEnd ?? v, t);
+          if (far > near)
+            for (let d = near; d < far + 0.7; d += 0.7)
+              points.push(beside(i, s, Math.min(d, far)));
+        }
+        return points;
+      });
+      for (const [p, q, r] of underRunoff(ground, patch, paved))
+        face(p, q, r, p, "grass");
     }
     for (const [m, drop] of slopes) {
       if (inner.has(m) && inner.has(m + 1)) continue;
