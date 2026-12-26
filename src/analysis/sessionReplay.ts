@@ -1,5 +1,6 @@
 import type { RaceControlEvent, TelemetrySession } from "../types/telemetry";
 import type {
+  LapChannel,
   LapRecordingManifest,
   LapTrace,
   RecordedDriver,
@@ -9,7 +10,11 @@ import { getTeamColor } from "../utils/colors";
 import { getRaceControlEvents } from "../utils/raceControl";
 import { hasErs, isRaceSessionType } from "../utils/sessionTypes";
 import { curveThrough, eased } from "./carMotion";
-import { driverRaceClock, raceIncident } from "./raceIncidents";
+import {
+  driverRaceClock,
+  raceIncident,
+  type DriverRaceClock,
+} from "./raceIncidents";
 import {
   MAX_FRAME_GAP_S,
   buildCarTimeline,
@@ -39,6 +44,9 @@ export interface ReplayDriver {
   number?: number;
   /** Where it started the race. */
   grid?: number;
+  /** Its last timed lap by the save's own history, which can hold laps the
+   * recording lacks. */
+  finish?: { laps: number; atS: number };
   color: string;
   laps: ReplayLap[];
 }
@@ -47,6 +55,15 @@ export interface ReplayMoment {
   event: RaceControlEvent;
   atS: number;
   drivers: number[];
+}
+
+function lastTimed(clock: DriverRaceClock) {
+  let finish: ReplayDriver["finish"];
+  for (let lap = 1; ; lap++) {
+    const atS = clock.lapStartS(lap + 1);
+    if (atS === undefined) return finish;
+    finish = { laps: lap, atS };
+  }
 }
 
 /** Manifests supplied by a host need not be in lap order. */
@@ -103,6 +120,7 @@ export function indexReplay(
       name: duplicate ? `${name} #${driver.carNumber ?? driver.index}` : name,
       number: driver.carNumber,
       grid: entry?.["final-classification"]?.["grid-position"] || undefined,
+      finish: race ? lastTimed(clock) : undefined,
       color: getTeamColor(entry?.team ?? driver.team ?? ""),
       laps,
     });
@@ -247,9 +265,32 @@ function frameClock(byCar: LoadedLap[][], nearS: number, player?: number) {
 /** What one window worked out that the next can use again: each lap prepared,
  * and each car's last two tracks with the laps they were joined from. */
 export const replayCache = () => ({
-  laps: new WeakMap<LapTrace, PreparedLap | null>(),
-  cars: new Map<number, { traces: LapTrace[]; track: ReplayTrack }[]>(),
+  laps: new WeakMap<object, PreparedLap | null>(),
+  cars: new Map<number, { traces: object[]; track: ReplayTrack }[]>(),
 });
+/** Tells one lap's trace from another's. The query cache can hand out a copy
+ * of the object that holds the arrays, but never of the arrays. */
+const traceKey = (trace: LapTrace): object => trace.lap_distance ?? trace;
+
+/** Channels a car has only when every lap joined into its track does. */
+const SHARED_CHANNELS: readonly LapChannel[] = [
+  "motion.position.x",
+  "motion.position.z",
+  "motion.yaw",
+  "ers.store_energy_j",
+  "ers.store_energy",
+  "ers.deploy_mode",
+  "engine_rpm",
+];
+/** Whether a lap nobody needs can join those on screen without costing them a
+ * channel it was recorded without. */
+export function joins(trace: LapTrace, onScreen: readonly LapTrace[]) {
+  const has = (of: LapTrace, name: LapChannel) =>
+    !!of[name]?.some(Number.isFinite);
+  return onScreen.every((own) =>
+    SHARED_CHANNELS.every((name) => !has(own, name) || has(trace, name)),
+  );
+}
 
 function fieldTrack(
   { formula }: LapRecordingManifest,
@@ -270,7 +311,8 @@ export function joinCar(
   laps: readonly LoadedLap[],
   cache: ReturnType<typeof replayCache>,
 ): ReplayTrack {
-  const traces = laps.map((l) => l.trace);
+  const ordered = [...laps].sort((a, b) => a.startS - b.startS);
+  const traces = ordered.map((l) => traceKey(l.trace));
   const known = cache.cars.get(driver.index) ?? [];
   const same = known.find(
     (built) =>
@@ -280,8 +322,9 @@ export function joinCar(
   );
   if (same) return same.track;
   const timed: TimedLap[] = [];
-  for (const { driver: recorded, lap, startS, trace } of laps) {
-    if (!cache.laps.has(trace)) {
+  for (const { driver: recorded, lap, startS, trace } of ordered) {
+    const key = traceKey(trace);
+    if (!cache.laps.has(key)) {
       const prepared = prepareReplayLap(manifest, recorded, lap, trace);
       if (prepared) {
         // Use the onboard clock, steadied against late motion packets.
@@ -289,9 +332,9 @@ export function joinCar(
         for (const name of ["gear", "throttle", "brake", "steering"] as const)
           if (!trace[name]?.some(Number.isFinite)) prepared[name].fill(NaN);
       }
-      cache.laps.set(trace, prepared);
+      cache.laps.set(key, prepared);
     }
-    const prepared = cache.laps.get(trace);
+    const prepared = cache.laps.get(key);
     if (prepared)
       timed.push({ lapNumber: lap.lapNumber, startS, lap: prepared });
   }
@@ -313,7 +356,9 @@ export function buildReplayWindow(
   span?: (driver: ReplayDriver) => readonly [number, number],
 ) {
   const byCar = drivers.map((driver) =>
-    laps.filter((l) => l.driver.index === driver.index),
+    laps
+      .filter((l) => l.driver.index === driver.index)
+      .sort((a, b) => a.startS - b.startS),
   );
   const anchor =
     laps.every((l) => l.trace.frame_id) &&

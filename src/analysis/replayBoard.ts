@@ -1,9 +1,9 @@
 import type { DriverData, TelemetrySession } from "../types/telemetry";
 import type { RecordedLap } from "../utils/lapRecording/types";
-import { getCompletedStints, getDriverStints } from "../utils/stats/tyres";
+import { getDriverStints } from "../utils/stats/tyres";
 import { withStintFallback } from "../utils/stats/drivers";
 import { carStateAt, type CarTimeline } from "./incidentReplay";
-import { valueAt } from "./lapTelemetryAnalysis";
+import { lowerBound, valueAt } from "./lapTelemetryAnalysis";
 import { buildPositionTrace } from "./raceStory";
 import type {
   FieldCar,
@@ -47,57 +47,73 @@ export function raceBoard(
       position: i + 1,
       status: "running",
     }));
-  const raceLaps = Math.max(
-    ...drivers.map((d) => d.laps.at(-1)!.lap.lapNumber),
+  /** Where each driver's race ended, whoever recorded it. */
+  const ends = new Map(
+    drivers.map((driver) => {
+      const { lap, endS } = driver.laps.at(-1)!;
+      const { finish } = driver;
+      return [
+        driver,
+        finish && finish.laps > lap.lapNumber
+          ? { ...finish, whole: true }
+          : {
+              laps: lap.lapNumber - (lap.lapTime ? 0 : 1),
+              atS: endS,
+              whole: !!lap.lapTime,
+            },
+      ] as const;
+    }),
   );
+  const all = [...ends.values()];
+  const raceLaps = Math.max(...all.map((e) => e.laps + (e.whole ? 0 : 1)));
   const leaderEndS = Math.min(
-    ...drivers
-      .map((d) => d.laps.at(-1)!)
-      .filter((l) => l.lap.lapNumber === raceLaps && l.lap.lapTime)
-      .map((l) => l.endS),
+    ...all.filter((e) => e.whole && e.laps === raceLaps).map((e) => e.atS),
   );
   const rows = drivers.map((driver) => {
+    const end = ends.get(driver)!;
     const car = cars.find((c) => c.index === driver.index);
-    const last = driver.laps.at(-1)!;
-    const current =
-      driver.laps.find((l) => l.startS <= atS && l.endS > atS) ??
-      (atS < driver.laps[0].startS ? driver.laps[0] : undefined);
-    const running = { driver, current, status: "running" as const };
+    const current = driver.laps.find((l) => l.startS <= atS && l.endS > atS);
+    const running = { driver, end, current, status: "running" as const };
     // Lap distance alone would put a car just over the line a lap back.
     if (car && current)
       return {
         ...running,
         laps: car.state.lap - 1 + car.state.d / car.trackLengthM,
       };
+    const onGrid = -(driver.grid ?? 99) / 1000;
+    if (atS < GRID_S) return { ...running, laps: onGrid, waiting: true };
     if (current) {
-      const { lapNumber } = current.lap;
-      if (lapNumber === 1 && atS - current.startS < GRID_S)
-        return { ...running, laps: -(driver.grid ?? 99) / 1000, waiting: true };
       const share = (atS - current.startS) / (current.endS - current.startS);
-      return { ...running, laps: lapNumber - 1 + Math.max(0, share) };
+      return { ...running, laps: current.lap.lapNumber - 1 + share };
     }
-    if (atS < last.endS) {
-      // Between two recorded laps, on ones nobody recorded.
-      const before = driver.laps.filter((l) => l.endS <= atS).at(-1)!,
-        after = driver.laps.find((l) => l.startS > atS)!;
-      const share = (atS - before.endS) / (after.startS - before.endS);
-      const missing = after.lap.lapNumber - 1 - before.lap.lapNumber;
-      return { ...running, laps: before.lap.lapNumber + share * missing };
+    // On a lap nobody recorded: between two that were, or before the first or
+    // after the last of them.
+    const before = driver.laps.filter((l) => l.endS <= atS).at(-1),
+      after = driver.laps.find((l) => l.startS > atS);
+    if (after && !before) {
+      const lapS = after.endS - after.startS;
+      const laps = after.lap.lapNumber - 1 - (after.startS - atS) / lapS;
+      return { ...running, laps: Math.max(onGrid, laps) };
+    }
+    if (before && atS < end.atS) {
+      const from = before.lap.lapNumber;
+      const [to, toS] = after
+        ? [after.lap.lapNumber - 1, after.startS]
+        : [end.laps, end.atS];
+      const share = (atS - before.endS) / (toS - before.endS);
+      return { ...running, laps: from + share * (to - from) };
     }
     // Lapped cars take the flag a lap or more short of the winner.
-    const finished = !!last.lap.lapTime && last.endS >= leaderEndS - 0.001;
+    const finished = end.whole && end.atS >= leaderEndS - 0.001;
     return {
       driver,
+      end,
       current: undefined,
-      laps: last.lap.lapNumber - (last.lap.lapTime ? 0 : 1),
+      laps: end.laps,
       status: finished ? ("finished" as const) : ("out" as const),
     };
   });
-  rows.sort(
-    (a, b) =>
-      b.laps - a.laps ||
-      a.driver.laps.at(-1)!.endS - b.driver.laps.at(-1)!.endS,
-  );
+  rows.sort((a, b) => b.laps - a.laps || a.end.atS - b.end.atS);
   return rows.map((entry, i) => {
     const { driver, current, status } = entry;
     const ahead = rows[i - 1];
@@ -112,16 +128,18 @@ export function raceBoard(
     if ("waiting" in entry || (status === "running" && !current)) return row;
     const lapsDown = Math.floor(ahead.laps - entry.laps);
     if (lapsDown >= 1) return { ...row, lapsDown };
-    // At the flag the last lap's end is what counts, on the road its start.
-    const own = current ?? driver.laps.at(-1)!;
+    // On the road the start of the lap both are on is what counts, and at the
+    // flag the end of the last.
     const same = ahead.driver.laps.find(
-      (l) => l.lap.lapNumber === own.lap.lapNumber,
+      (l) => l.lap.lapNumber === current?.lap.lapNumber,
     );
-    const gap = !same
-      ? 0
-      : current
-        ? own.startS - same.startS
-        : own.endS - same.endS;
+    const gap = !current
+      ? ahead.end.laps === entry.end.laps
+        ? entry.end.atS - ahead.end.atS
+        : 0
+      : same
+        ? current.startS - same.startS
+        : 0;
     const car = cars.find((c) => c.index === driver.index),
       leader = cars.find((c) => c.index === ahead.driver.index);
     if (gap > 0) row.intervalS = gap;
@@ -147,41 +165,32 @@ export interface LapRow {
   stint: number;
 }
 
-/** Which run on a set of tyres each of a driver's laps belongs to, from 1. */
-function stintNumbers(
+/** The laps a driver started on another set of tyres, after the first. */
+function tyreChanges(
   session: TelemetrySession,
   entry: DriverData | undefined,
   laps: ReplayDriver["laps"],
 ) {
+  const last = laps.at(-1)!.lap;
   // A car that crashed out can get a set of its own for its last, unfinished
   // lap, with its age back at 0. Nobody stopped for that.
-  const crashed = !laps.at(-1)!.lap.lapTime;
+  const crashedOn = last.lapTime ? undefined : last.lapNumber;
   const saved = entry ? getDriverStints(withStintFallback(session, entry)) : [];
-  if (saved.length) {
-    const stints = crashed ? getCompletedStints(saved) : saved;
-    return laps.map(({ lap }) =>
-      Math.max(
-        1,
-        stints.filter((stint) => stint["start-lap"] <= lap.lapNumber).length,
-      ),
-    );
-  }
-  let stint = 1;
-  return laps.map(({ lap }, i) => {
-    const before = laps[i - 1]?.lap;
-    const younger =
-      lap.tyreLaps !== undefined &&
-      before?.tyreLaps !== undefined &&
-      lap.tyreLaps < before.tyreLaps;
-    const unfinished = crashed && i === laps.length - 1;
-    if (
-      before &&
-      !unfinished &&
-      (younger || before.tyreCompound !== lap.tyreCompound)
-    )
-      stint++;
-    return stint;
-  });
+  const starts = saved.length
+    ? saved.slice(1).map((stint) => stint["start-lap"])
+    : laps.flatMap(({ lap }, i) => {
+        const before = laps[i - 1]?.lap;
+        // Over a lap nobody recorded, the stop could be on any.
+        if (!before || before.lapNumber !== lap.lapNumber - 1) return [];
+        const younger =
+          lap.tyreLaps !== undefined &&
+          before.tyreLaps !== undefined &&
+          lap.tyreLaps < before.tyreLaps;
+        return younger || before.tyreCompound !== lap.tyreCompound
+          ? [lap.lapNumber]
+          : [];
+      });
+  return new Set(starts.filter((lap) => lap !== crashedOn));
 }
 
 /** Every recorded lap of a driver, told apart by tyres, pace and incidents. */
@@ -217,16 +226,15 @@ export function lapRows(
         m.atS >= from &&
         m.atS < to,
     ).length;
-  const stints = stintNumbers(session, entry, driver.laps);
+  const changes = tyreChanges(session, entry, driver.laps);
   // Races don't always flag the laps into and out of a stop: new tyres do.
   // In qualifying they are fitted in the garage.
-  const stopped = (i: number) =>
-    index.race && i > 0 && i < stints.length && stints[i] > stints[i - 1];
-  return driver.laps.map(({ lap, startS, endS }, i) => {
+  const stopped = (lap: number) => index.race && changes.has(lap);
+  return driver.laps.map(({ lap, startS, endS }) => {
     const sc = slowed.get(lap.lapNumber);
     const notes: LapRow["notes"] = [];
-    if (lap.pitInLap || stopped(i + 1)) notes.push("Pit in");
-    if (lap.pitOutLap || stopped(i)) notes.push("Pit out");
+    if (lap.pitInLap || stopped(lap.lapNumber + 1)) notes.push("Pit in");
+    if (lap.pitOutLap || stopped(lap.lapNumber)) notes.push("Pit out");
     if (sc === "VIRTUAL_SAFETY_CAR") notes.push("VSC");
     else if (sc && sc !== "NO_SAFETY_CAR") notes.push("SC");
     if (!lap.valid) notes.push("Invalid");
@@ -242,7 +250,8 @@ export function lapRows(
           : undefined,
       notes,
       contacts: contacts(startS, endS),
-      stint: stints[i],
+      stint:
+        1 + [...changes].filter((change) => change <= lap.lapNumber).length,
     };
   });
 }
@@ -345,15 +354,22 @@ export function replaySeries(
       const state = carStateAt(timeline, atS);
       return state ? (state.lap - 1) * trackLengthM + state.d : undefined;
     };
-    // The nearest moment both were recorded.
-    for (let i = 0; i <= 2 * SEARCH_S; i++) {
-      const atS = nearS + Math.ceil(i / 2) * (i % 2 ? 1 : -1);
+    // Then at the other car's nearest sample while both were recorded.
+    let after = lowerBound(other.t, nearS),
+      before = after - 1;
+    for (let atS = nearS; Math.abs(atS - nearS) <= SEARCH_S; ) {
       const mine = place(own, atS),
         theirs = place(other, atS);
-      if (mine === undefined || theirs === undefined) continue;
-      const shift = Math.round((mine - theirs) / trackLengthM);
-      laps.push(alongRoad(other, grid, shift * trackLengthM));
-      break;
+      if (mine !== undefined && theirs !== undefined) {
+        const shift = Math.round((mine - theirs) / trackLengthM);
+        laps.push(alongRoad(other, grid, shift * trackLengthM));
+        break;
+      }
+      const next = other.t[after] ?? Infinity,
+        last = other.t[before] ?? -Infinity;
+      atS = next - nearS < nearS - last ? next : last;
+      if (atS === next) after++;
+      else before--;
     }
   }
   return { grid, laps };

@@ -127,6 +127,37 @@ test("a lap missing from the recording neither ends a car's race nor moves it up
   );
 });
 
+test("a recording that starts late or stops early leaves the order to the save", () => {
+  const whole = {
+    ...driver(0, [{ s: 80 }, { s: 80 }, { s: 80 }, { s: 80 }]),
+    grid: 1,
+    finish: { laps: 4, atS: 320 },
+  };
+  const late = {
+    ...driver(1, [{ s: 82 }, { s: 82 }, { s: 82 }, { s: 82 }]),
+    grid: 2,
+    finish: { laps: 4, atS: 328 },
+  };
+  const early = { ...late, laps: late.laps.slice(0, 2) };
+  late.laps = late.laps.slice(2);
+  const order = (other: ReplayDriver, atS: number) =>
+    raceBoard({ race: true, drivers: [other, whole] }, [], atS).map((row) => [
+      row.driver.index,
+      row.status,
+    ]);
+  const both = [
+    [0, "running"],
+    [1, "running"],
+  ];
+  assert.deepEqual(order(late, 2), both, "on the grid");
+  assert.deepEqual(order(late, 60), both, "before its first recorded lap");
+  assert.deepEqual(order(early, 250), both, "after its last recorded lap");
+  assert.deepEqual(order(early, 400), [
+    [0, "finished"],
+    [1, "finished"],
+  ]);
+});
+
 test("drivers keep their places outside a race, where their clocks are unrelated", () => {
   const drivers = [driver(0, [{ s: 70 }]), driver(1, [{ s: 69 }, { s: 68 }])];
   for (const atS of [10, 100, 500])
@@ -185,6 +216,38 @@ test("the save's own stints decide, but not a lap a crash cut short", () => {
     );
     assert.ok(rows.every((row) => !row.notes.length));
   }
+});
+
+test("a stop just before a retirement still counts, on its own laps", () => {
+  const drivers = [
+    driver(0, [
+      { s: 80, tyreCompound: "Medium" },
+      { s: 80, tyreCompound: "Medium" },
+      { s: 95, tyreCompound: "Hard" },
+      { s: 20, tyreCompound: "Hard", lapTime: null },
+    ]),
+  ];
+  const session = saved([
+    [1, 2, "Medium"],
+    [3, 3, "Hard"],
+  ]);
+  const read = () =>
+    lapRows(session, { race: true, drivers, moments: [] }, drivers[0]).map(
+      (row) => [row.lap.lapNumber, row.stint, ...row.notes],
+    );
+  assert.deepEqual(read(), [
+    [1, 1],
+    [2, 1, "Pit in"],
+    [3, 2, "Pit out"],
+    [4, 2],
+  ]);
+  // The lap into the pits wasn't recorded: the one before it is no in-lap.
+  drivers[0].laps.splice(1, 1);
+  assert.deepEqual(read(), [
+    [1, 1],
+    [3, 2, "Pit out"],
+    [4, 2],
+  ]);
 });
 
 test("a new set of the same compound in qualifying is a stint, not a stop", () => {
@@ -298,6 +361,20 @@ test("the other car is compared at the moment, however many laps are loaded", ()
   };
   const gap = gapTo(replaySeries(own, other, 10), LAP_M + 1500, own.t[125]);
   assert.ok(gap !== null && Math.abs(gap - 1) < 0.05, `gap ${gap}`);
+});
+
+test("a rival recorded for a moment is still compared", () => {
+  const own = steady(LAP_M + 1000, 50, 1500);
+  const whole = steady(LAP_M + 1050, 50, 1500);
+  // Three samples a second and a half after the moment under review.
+  const [from, to] = [143, 146];
+  const glimpse = Object.fromEntries(
+    Object.entries(whole).map(([key, value]) => [
+      key,
+      typeof value === "number" ? value : value.slice(from, to),
+    ]),
+  ) as unknown as CarTimeline;
+  assert.equal(replaySeries(own, glimpse, 9.95).laps.length, 2);
 });
 
 test("nothing is read across a stretch nobody recorded", () => {

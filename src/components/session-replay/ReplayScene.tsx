@@ -184,12 +184,12 @@ export function ReplayScene({
   const tags = useRef(new Map<number, HTMLButtonElement>());
   const taken = useRef<Box[]>([]);
   // Measured when the layout can have changed, never while the cars move.
+  const over = () =>
+    canvas.current!.parentElement!.querySelectorAll("[data-over-scene]");
   function measure() {
     const el = canvas.current!;
     const view = el.getBoundingClientRect();
-    taken.current = [
-      ...el.parentElement!.querySelectorAll("[data-over-scene]"),
-    ].map((part) => {
+    taken.current = [...over()].map((part) => {
       const { left, right, top, bottom } = part.getBoundingClientRect();
       return {
         left: left - view.left,
@@ -221,6 +221,8 @@ export function ReplayScene({
         shot,
         moving,
       );
+      // The HUD and the map come and go with the car they are about.
+      if (over().length !== taken.current.length) measure();
       const { clientWidth: width, clientHeight: height } = canvas.current!;
       placeTags(tags.current, labels ? points : [], {
         width,
@@ -234,7 +236,7 @@ export function ReplayScene({
       onFailure();
     }
   }
-  useLayoutEffect(measure, [shot, cars.length > 0]);
+  useLayoutEffect(measure, [shot]);
   // The HUD settles where it was dropped once React has drawn it there.
   useEffect(() => {
     const view = canvas.current!.parentElement!;
