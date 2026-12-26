@@ -142,6 +142,9 @@ Two other sources were looked at and aren't used:
     - `path` is the middle of the lane as it is driven, in metres of lap and metres out from the white line. Metres run on below 0 or past the lap's end, so a lane over the finish line stays one piece. Give a point where the lane bends, not every few metres: a smooth curve joins them.
     - That side's `walls` are the pit wall beside it. Leave `none` gaps where cars leave the track and rejoin it.
     - `boxes` draws the garage doors `front` metres out, with a `garage` or `pit` building standing right behind them.
+    - Doors nearer the track than the lane face away from it. Monaco's garages stand between the two.
+    - A brake board in the lane's way moves onto the barrier beyond it, so leave `boards` as the game has them.
+    - Abu Dhabi's tunnel under Turn 1 is two pieces, one each side of the track. The road between them isn't drawn.
     - More than about 16 m out, away from the boxes, the lane leaves the verge for a bank of its own, and cars stand on that (`stage.settle()`).
     - Where a race was recorded, take the path from the cars that stopped. Elsewhere it comes from onboards.
   - `fenceBanners`: `cloth` is see-through shade netting and `sign` has lettering. The default is a plain board.

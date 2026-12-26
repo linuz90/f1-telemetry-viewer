@@ -18,7 +18,8 @@ export interface PitLane {
   /** Where the speed limit starts and ends. */
   limit?: [from: number, to: number];
   /** The teams' garages: how far out their doors stand, how many teams, and
-   * the colour round the doors. */
+   * the colour round the doors. Doors nearer the track than the lane face away
+   * from it, as in Monaco. */
   boxes?: [
     from: number,
     to: number,
@@ -104,6 +105,8 @@ export function lanePaved(lane: PitLane, length: number) {
     const a = points[i];
     const m = ((a.m % length) + length) % length;
     const boxed = a.m >= from && b.m <= to;
+    const near = (out: number) =>
+      Math.max(0, boxed ? Math.min(out - half, front) : out - half);
     const far = (out: number) => Math.max(out + half, boxed ? front : 0);
     if (a.out + half < 0) return [];
     return [
@@ -111,10 +114,10 @@ export function lanePaved(lane: PitLane, length: number) {
         lane.side,
         m,
         m + b.m - a.m,
-        Math.max(0, a.out - half),
+        near(a.out),
         far(a.out),
         ASPHALT,
-        Math.max(0, b.out - half),
+        near(b.out),
         far(b.out),
       ] as const,
     ];
@@ -310,7 +313,10 @@ export function buildPitLane(
           paint,
         );
       }
-    if (boxed) strip(i, half, boxes[2] - out, 0.02, APRON);
+    if (boxed) {
+      const door = boxes[2] - out;
+      strip(i, Math.min(door, half), Math.max(door, -half), 0.02, APRON);
+    }
     // Off the verge it needs ground under it, sloping away either side. The
     // slope comes up out of the verge as the lane leaves it.
     const rise = [own, points[i + 1].own];
@@ -402,8 +408,11 @@ export function buildPitLane(
     const middle = from + (k + 0.5) * pitch,
       team = TEAMS[k % TEAMS.length];
     const { out } = points[nearest(middle)];
-    const inner = out + half;
-    const put = local(lap(middle), side, front);
+    // Everything here is laid out from the doors, the lane on their minus side.
+    const way = front < out ? -1 : 1;
+    const depth = way * (front - out) - half;
+    const spot = local(lap(middle), side, front);
+    const put = (...[x, ...rest]: Parameters<Local>) => spot(way * x, ...rest);
     // Two doors to a team, open onto a lit garage, under its colour.
     put(-0.1, 3.72, 0, 0.24, 0.8, pitch, surround);
     put(-0.24, 3.72, 0, 0.08, 0.5, pitch - 1.2, team);
@@ -416,12 +425,11 @@ export function buildPitLane(
     }
     for (const z of [-pitch / 2, 0, pitch / 2])
       put(-0.16, 1.66, z, 0.4, 3.32, 0.5, surround);
-    const depth = front - inner;
     if (depth < 3) continue;
     // Where the car stops, and the arm over it that carries the air lines.
     const line = (x: number, z: number, w: number, l: number, ink = "edge") => {
       const at = (u: number, v: number) =>
-        place(lap(middle + z + v * l), side, front + x + u * w, 0.033);
+        place(lap(middle + z + v * l), side, front + way * (x + u * w), 0.033);
       face(
         at(-0.5, -0.5),
         at(-0.5, 0.5),
@@ -431,7 +439,10 @@ export function buildPitLane(
         KIND.paint,
       );
     };
-    const near = Math.max(inner + 0.25, (stop ?? 0) - 1.65) - front,
+    const near = Math.max(
+        0.25 - depth,
+        stop === undefined ? -Infinity : way * (stop - front) - 1.65,
+      ),
       far = near + 3.3;
     const box = Math.min(6.4, pitch * 0.42);
     line(near, 0, 0.1, box);
