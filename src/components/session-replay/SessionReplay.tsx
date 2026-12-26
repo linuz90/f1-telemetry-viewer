@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useState, useRef } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useState,
+  useRef,
+} from "react";
 import { createPortal } from "react-dom";
 import { useSearchParams, useLocation } from "react-router-dom";
 import {
@@ -7,7 +14,6 @@ import {
   ChevronLeft,
   ChevronRight,
   FastForward,
-  Map as MapIcon,
   Play,
   Repeat,
   Rewind,
@@ -42,23 +48,23 @@ import { getTrackId } from "../../utils/tracks";
 import { cn } from "../../utils/cn";
 import { hasCockpit } from "../lap-telemetry/LapStage";
 import { useLapHeaderSlot } from "../lap-telemetry/LapTelemetryFrame";
-import type { ReplayCamera } from "../lap-telemetry/cockpit/replay";
+import {
+  adjustView,
+  cameras,
+  initialView,
+  orbitParam,
+  preset,
+  type ReplayCamera,
+} from "../lap-telemetry/cockpit/replayCamera";
 import { PlaybackControls } from "../lap-telemetry/PlaybackControls";
 import { useReplayTransport } from "../race-control/useReplayClock";
 import { Button } from "../ui/Button";
 import { CopyButton } from "../ui/CopyButton";
 import { PillSelect } from "../ui/PillSelect";
-import { SegmentedControl } from "../ui/SegmentedControl";
+import { ReplayCameraControls } from "./ReplayCameraControls";
 import { Skeleton } from "../ui/Skeleton";
 import { ReplayRail } from "./ReplayRail";
 import { FieldMap, ReplayScene } from "./ReplayScene";
-
-const cameras = [
-  { value: "chase", label: "Chase" },
-  { value: "onboard", label: "Onboard" },
-  { value: "overhead", label: "Overhead" },
-  { value: "rear", label: "Rear" },
-] as const;
 
 function stamp(t: number) {
   const n = Math.max(0, Math.round(t * 100));
@@ -149,10 +155,17 @@ function Player({
   const [loop, setLoop] = useState(false);
   const [failedScene, setFailedScene] = useState(false);
   const [mapView, setMapView] = useState(params.get("camera") === "map");
-  const [camera, setCamera] = useState<ReplayCamera>(
-    () =>
-      cameras.find((c) => c.value === params.get("camera"))?.value ?? "chase",
-  );
+  const [shot, setShot] = useState(() => initialView(params));
+  const { camera } = shot;
+  function chooseCamera(next: ReplayCamera | "map") {
+    if (next === "map") {
+      setMapView(true);
+      return;
+    }
+    setFailedScene(false);
+    setMapView(false);
+    setShot(preset(next));
+  }
   const [labels, setLabels] = useState(true);
   const [warning, setWarning] = useState(
     params.has(INCIDENT_QUERY_PARAM) && !firstMoment
@@ -244,19 +257,20 @@ function Player({
       );
       if (available) setDriver(available.driver);
     }
-    // The URL rounds to milliseconds. Reopen a marked frame at its exact time.
-    const time =
-      hit !== null && Number(hit.toFixed(3)) === savedTime.current
-        ? hit
-        : savedTime.current;
+    // A millisecond-rounded URL can land just beyond either clip boundary.
+    // Restore those endpoints and the incident on the exact recording clock.
+    const saved = savedTime.current;
     savedTime.current = NaN;
-    clock.seek(
-      hit !== null &&
-        time >= hit - REPLAY_BEFORE_S &&
-        time <= hit + REPLAY_AFTER_S
-        ? time
-        : (hit ?? pending.atS),
-    );
+    const time =
+      hit === null
+        ? pending.atS
+        : ([hit - REPLAY_BEFORE_S, hit, hit + REPLAY_AFTER_S].find(
+            (t) => Number(t.toFixed(3)) === saved,
+          ) ??
+          (saved >= hit - REPLAY_BEFORE_S && saved <= hit + REPLAY_AFTER_S
+            ? saved
+            : hit));
+    clock.seek(time);
     if (hit === null)
       setWarning("The event frame is missing from this recording.");
     else setMark(hit);
@@ -297,6 +311,9 @@ function Player({
     url.searchParams.set("time", atS.toFixed(3));
     url.searchParams.set("car", String(driver.index));
     url.searchParams.set("camera", inMap ? "map" : camera);
+    const orbit = orbitParam(shot);
+    if (orbit && !inMap) url.searchParams.set("orbit", orbit);
+    else url.searchParams.delete("orbit");
     if (selected && mark !== null)
       url.searchParams.set(INCIDENT_QUERY_PARAM, String(selected.event.id));
     else url.searchParams.delete(INCIDENT_QUERY_PARAM);
@@ -315,49 +332,79 @@ function Player({
         });
     }, 300);
     return () => clearTimeout(timer);
-  }, [
-    atS,
-    driver,
-    camera,
-    inMap,
-    mark,
-    clock.playing,
-    pending,
-    tracks,
-    warning,
-  ]);
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      if (
-        e.altKey ||
-        e.ctrlKey ||
-        e.metaKey ||
-        e.defaultPrevented ||
-        (e.target as HTMLElement).closest(
-          "input,textarea,select,[role=dialog],[role=listbox],[role=radio],[role=menu]",
-        )
+  }, [atS, driver, shot, inMap, mark, clock.playing, pending, tracks, warning]);
+  const key = useEffectEvent((e: KeyboardEvent) => {
+    if (
+      e.altKey ||
+      e.ctrlKey ||
+      e.metaKey ||
+      e.defaultPrevented ||
+      e.isComposing
+    )
+      return;
+    const target = e.target;
+    if (
+      !(target instanceof HTMLElement) ||
+      target.isContentEditable ||
+      target.closest(
+        'input:not([type="range"]):not([type="checkbox"]),textarea,select,[role="textbox"],[role="dialog"],[aria-expanded="true"]',
       )
-        return;
-      if (e.key === "Escape" && selected) leaveReview();
-      else if (e.key === " " && !(e.target as HTMLElement).closest("button"))
-        clock.toggle();
-      else if (e.key === "ArrowLeft" || e.key === "ArrowRight")
-        clock.seek(
-          atS + (e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 5 : 0.1),
-        );
-      else if (e.key.toLowerCase() === "c" && available) {
-        setMapView(false);
-        setCamera(
-          cameras[
-            (cameras.findIndex((c) => c.value === camera) + 1) % cameras.length
-          ].value,
-        );
-      } else return;
+    )
+      return;
+    // A closing popup retains focus until its exit transition finishes.
+    if (
+      target.closest('[role="listbox"],[role="menu"]') &&
+      !target.closest("[data-closed]")
+    )
+      return;
+    // Space belongs to playback even after a camera, row or transport
+    // button took focus. Capture before Base UI or the browser clicks it.
+    if (e.key === " ") {
       e.preventDefault();
-    };
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
+      e.stopPropagation();
+      if (!e.repeat) clock.toggle();
+      return;
+    }
+    if (
+      e.key === "Enter" &&
+      target instanceof HTMLInputElement &&
+      target.type === "checkbox"
+    ) {
+      e.preventDefault();
+      target.click();
+      return;
+    }
+    if (e.key === "Escape" && selected) leaveReview();
+    else if (
+      (e.key === "ArrowLeft" || e.key === "ArrowRight") &&
+      !target.closest('input,[role="radio"]')
+    )
+      clock.seek(
+        atS + (e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 5 : 0.1),
+      );
+    else if (e.key.toLowerCase() === "c" && available) {
+      chooseCamera(
+        cameras[
+          (cameras.findIndex((c) => c.value === camera) + 1) % cameras.length
+        ].value,
+      );
+    } else if (
+      !inMap &&
+      camera !== "onboard" &&
+      ["0", "+", "=", "-"].includes(e.key)
+    ) {
+      setShot((v) =>
+        e.key === "0"
+          ? preset(v.camera)
+          : adjustView(v, 0, 0, e.key === "-" ? 1 / 1.15 : 1.15),
+      );
+    } else return;
+    e.preventDefault();
   });
+  useEffect(() => {
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, []);
   const controls = (
     <div className="flex min-w-0 flex-wrap items-center gap-2 lg:gap-3">
       <PillSelect
@@ -384,34 +431,8 @@ function Player({
           })),
         ]}
       />
-      {available && (
-        <div className="flex items-center gap-1 max-lg:order-last max-lg:w-full lg:ml-auto">
-          <SegmentedControl
-            options={cameras}
-            size="sm"
-            value={inMap ? "" : camera}
-            onChange={(v) => {
-              if (v) {
-                setFailedScene(false);
-                setMapView(false);
-                setCamera(v);
-              }
-            }}
-            ariaLabel="Camera"
-            className="max-lg:flex-1 max-lg:[&_button]:h-9"
-            fullWidth
-          />
-          <Button
-            size="icon"
-            variant="ghost"
-            title="Full circuit map"
-            aria-label="Full circuit map"
-            aria-pressed={!!inMap}
-            className="aria-pressed:text-active"
-            onClick={() => setMapView(!inMap)}
-          >
-            <MapIcon className="size-4" />
-          </Button>
+      <div className="ml-auto">
+        {available && !inMap && (
           <Button
             size="icon"
             variant="ghost"
@@ -423,8 +444,8 @@ function Player({
           >
             <Tags className="size-4" />
           </Button>
-        </div>
-      )}
+        )}
+      </div>
       <CopyButton
         getText={link}
         label="Copy link to this moment"
@@ -451,7 +472,8 @@ function Player({
               cars={cars}
               driver={driver}
               drivers={drivers}
-              camera={camera}
+              shot={shot}
+              setShot={setShot}
               moving={clock.playing}
               select={select}
               onFailure={failScene}
@@ -459,7 +481,12 @@ function Player({
             />
           )}
           {(inMap || mapFallback) && (
-            <div className="absolute inset-0 bg-canvas lg:pb-20">
+            <div
+              className={cn(
+                "absolute inset-0 bg-canvas lg:pb-20",
+                available && "pt-12 sm:pt-14",
+              )}
+            >
               <FieldMap geometry={geometry} cars={cars} focus={driver.index} />
             </div>
           )}
@@ -502,6 +529,13 @@ function Player({
               <Telemetry car={car} />
               {rival && <Telemetry car={rival} />}
             </div>
+          )}
+          {available && (
+            <ReplayCameraControls
+              view={shot}
+              map={inMap}
+              choose={chooseCamera}
+            />
           )}
         </div>
         {car && (

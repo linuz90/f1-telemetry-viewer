@@ -55,7 +55,13 @@ function useExit(exitTo?: string, replay?: boolean) {
     ])
       next.delete(key);
     if (replay)
-      for (const key of [INCIDENT_QUERY_PARAM, "time", "car", "camera"])
+      for (const key of [
+        INCIDENT_QUERY_PARAM,
+        "time",
+        "car",
+        "camera",
+        "orbit",
+      ])
         next.delete(key);
     setParams(next, { replace: true });
   };

@@ -1,5 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import type { FieldCar, ReplayDriver } from "../../analysis/sessionReplay";
 import { lapConditions } from "../../analysis/lapConditions";
 import type { TrackMapGeometry } from "../../analysis/trackMap";
@@ -9,10 +17,9 @@ import { cn } from "../../utils/cn";
 import { cockpitQueryOptions } from "../lap-telemetry/LapStage";
 import { isF126 } from "../lap-telemetry/ers";
 import { path } from "../lap-telemetry/RoadMapLayers";
-import type {
-  createReplayRenderer,
-  ReplayCamera,
-} from "../lap-telemetry/cockpit/replay";
+import type { createReplayRenderer } from "../lap-telemetry/cockpit/replay";
+import { preset, type ReplayView } from "../lap-telemetry/cockpit/replayCamera";
+import { useCameraGestures } from "./ReplayCameraControls";
 import { Skeleton } from "../ui/Skeleton";
 
 export function FieldMap({
@@ -83,7 +90,8 @@ export function ReplayScene({
   cars,
   driver,
   drivers,
-  camera,
+  shot,
+  setShot,
   moving,
   select,
   onFailure,
@@ -93,7 +101,8 @@ export function ReplayScene({
   cars: FieldCar[];
   driver: ReplayDriver;
   drivers: ReplayDriver[];
-  camera: ReplayCamera;
+  shot: ReplayView;
+  setShot: Dispatch<SetStateAction<ReplayView>>;
   moving: boolean;
   select: (d: ReplayDriver) => void;
   onFailure: () => void;
@@ -113,20 +122,22 @@ export function ReplayScene({
     retry: false,
   });
   const canvas = useRef<HTMLCanvasElement>(null);
+  const { camera } = shot;
+  useCameraGestures(canvas, camera, setShot);
   const view = useRef<View | null>(null);
   const tags = useRef(new Map<number, HTMLButtonElement>());
   const [drawn, setDrawn] = useState(false);
-  const latest = useRef({ cars, driver, camera, moving, onFailure, labels });
+  const latest = useRef({ cars, driver, shot, moving, onFailure, labels });
 
   function draw() {
     const renderer = view.current;
     if (!renderer) return;
-    const { cars, driver, camera, moving, onFailure, labels } = latest.current;
+    const { cars, driver, shot, moving, onFailure, labels } = latest.current;
     try {
       const points = renderer.draw(
         cars.filter((c) => c.positioned),
         driver.index,
-        camera,
+        shot,
         moving,
       );
       for (const tag of tags.current.values()) tag.hidden = true;
@@ -139,9 +150,9 @@ export function ReplayScene({
           const { index, x } = point;
           // From overhead the projection lands on the driver's helmet.
           // Keep tags on the far side of the nose, clear of an impact.
-          const y = point.y - (camera === "overhead" ? 0.15 : 0);
+          const y = point.y - (shot.camera === "overhead" ? 0.15 : 0);
           if (
-            camera === "overhead" &&
+            shot.camera === "overhead" &&
             Math.abs(x - 0.5) * w < 50 + w * 0.045 &&
             Math.abs(y - 0.5) < 0.15
           )
@@ -168,9 +179,9 @@ export function ReplayScene({
     }
   }
   useLayoutEffect(() => {
-    latest.current = { cars, driver, camera, moving, onFailure, labels };
+    latest.current = { cars, driver, shot, moving, onFailure, labels };
     draw();
-  }, [cars, driver, camera, moving, onFailure, labels]);
+  }, [cars, driver, shot, moving, onFailure, labels]);
   useEffect(() => {
     if (isError) {
       latest.current.onFailure();
@@ -221,7 +232,17 @@ export function ReplayScene({
     <>
       <canvas
         ref={canvas}
-        className="absolute inset-0 size-full"
+        className={cn(
+          "absolute inset-0 size-full",
+          camera !== "onboard" &&
+            "touch-none cursor-grab active:cursor-grabbing",
+        )}
+        onDoubleClick={() => setShot(preset(camera))}
+        aria-description={
+          camera !== "onboard"
+            ? "Drag to rotate. Scroll or pinch to zoom. Double-click to reset."
+            : undefined
+        }
         aria-label={`${camera} camera following ${driver.name}`}
       />
       {!drawn && (

@@ -8,6 +8,7 @@ import type {
 import { getTeamColor } from "../utils/colors";
 import { getRaceControlEvents } from "../utils/raceControl";
 import { isRaceSessionType } from "../utils/sessionTypes";
+import { curveThrough, eased } from "./carMotion";
 import { driverRaceClock, raceIncident } from "./raceIncidents";
 import {
   MAX_FRAME_GAP_S,
@@ -152,6 +153,49 @@ export function lapsInView(
 export interface ReplayTrack {
   driver: ReplayDriver;
   timeline: CarTimeline | null;
+  steeringAt?: (atS: number) => number | undefined;
+}
+
+/** Ease only the drawn wheel, centred on replay time like Lap Coach. Keep
+ * the original timeline for scrubbing, event analysis and input readouts. */
+function replayTrack(
+  driver: ReplayDriver,
+  timeline: CarTimeline | null,
+): ReplayTrack {
+  if (!timeline) return { driver, timeline };
+  const { t, steering, frames, cuts, lap } = timeline;
+  // Flashbacks can put unrelated steering samples just one frame apart.
+  const breaks = new Set<number>();
+  if (frames && cuts) {
+    for (const after of cuts.values()) breaks.add(lowerBound(frames, after));
+  }
+  const runs: { start: number; end: number; read: (atS: number) => number }[] =
+    [];
+  for (let i = 0; i < t.length; ) {
+    const start = i++;
+    if (!Number.isFinite(steering[start])) continue;
+    while (
+      i < t.length &&
+      Number.isFinite(steering[i]) &&
+      t[i] - t[i - 1] <= MAX_FRAME_GAP_S &&
+      lap[i] - lap[i - 1] <= 1 &&
+      !breaks.has(i)
+    )
+      i++;
+    if (i - start < 3) continue;
+    const time = t.subarray(start, i);
+    const values = eased(steering.subarray(start, i), time, 0.06);
+    runs.push({
+      start: t[start],
+      end: t[i - 1],
+      read: curveThrough(time, values),
+    });
+  }
+  const steeringAt = (atS: number) => {
+    const run = runs.find(({ start, end }) => atS >= start && atS <= end);
+    if (run) return Math.max(-100, Math.min(100, run.read(atS)));
+  };
+  return { driver, timeline, steeringAt };
 }
 
 type LoadedLap = ReplayLap & { trace: LapTrace };
@@ -223,7 +267,7 @@ export function buildReplayWindow(
       },
     );
     if (timelines.some(Boolean)) {
-      return drivers.map((driver, i) => ({ driver, timeline: timelines[i] }));
+      return drivers.map((driver, i) => replayTrack(driver, timelines[i]));
     }
   }
   return drivers.map((driver, i): ReplayTrack => {
@@ -245,7 +289,7 @@ export function buildReplayWindow(
     }
     const timeline = buildCarTimeline(timed);
     if (timeline) timeline.maxGapS = MAX_FRAME_GAP_S;
-    return { driver, timeline };
+    return replayTrack(driver, timeline);
   });
 }
 
@@ -308,7 +352,7 @@ export function sampleField(
   atS: number,
   geometry: TrackMapGeometry,
 ) {
-  return tracks.flatMap(({ driver, timeline }) => {
+  return tracks.flatMap(({ driver, timeline, steeringAt }) => {
     if (!timeline) return [];
     const state = carStateAt(timeline, atS);
     if (!state) return [];
@@ -328,7 +372,7 @@ export function sampleField(
         d: state.d,
         speed: state.speed,
         gear: state.gear,
-        steer: state.steering / 100,
+        steer: (steeringAt?.(atS) ?? state.steering) / 100,
         throttle: state.throttle / 100,
         brake: state.brake / 100,
         positioned:

@@ -7,6 +7,12 @@ import {
   locateMoment,
   sampleField,
 } from "../src/analysis/sessionReplay";
+import {
+  adjustView,
+  initialView,
+  orbitParam,
+  preset,
+} from "../src/components/lap-telemetry/cockpit/replayCamera";
 import { buildTrackMapGeometry } from "../src/analysis/trackMap";
 import type {
   DriverData,
@@ -234,6 +240,67 @@ test("exact incident frames align lapped cars and a car disappears through a rec
   );
 });
 
+test("the wheel eases a steering step around its recorded time, even after a seek", () => {
+  const recording = manifest("Race", [[recordedLap(1, 60_000)]]);
+  const { drivers } = indexReplay(
+    session("Race", [driver(0, [60_000])]),
+    recording,
+  );
+  const frames = Array.from({ length: 40 }, (_, i) => 100 + i);
+  const trace = {
+    ...framedTrace(frames, 1000, frames, 4),
+    steering: Float32Array.from(frames, (f) => (f < 120 ? 0 : 25)),
+  };
+  const tracks = buildReplayWindow(
+    recording,
+    drivers,
+    [{ ...drivers[0].laps[0], trace }],
+    1,
+    [],
+  );
+  const car = (atS: number) => sampleField(tracks, atS, geometry)[0];
+  const before = car(1.38);
+  const after = car(1.4);
+  assert.equal(before.state.steering, 0);
+  assert.equal(after.state.steering, 25);
+  assert.ok(
+    before.steer > 0 && before.steer < after.steer && after.steer < 0.25,
+  );
+  assert.ok(Math.abs(car(1.39).steer - 0.125) < 0.001);
+  assert.equal(car(1.78).steer, 0.25);
+  assert.equal(car(1).steer, 0);
+  assert.equal(car(1.38).steer, before.steer);
+});
+
+test("visual steering respects a flashback, missing channel samples and gaps", () => {
+  const recording = manifest("Race", [[recordedLap(1, 60_000)]]);
+  const { drivers } = indexReplay(
+    session("Race", [driver(0, [60_000])]),
+    recording,
+  );
+  const frames = [100, 101, 102, 105, 106, 107, 108, 109, 110, 111, 130, 131];
+  const trace = {
+    ...framedTrace(frames, 1000, frames, 4),
+    steering: Float32Array.of(0, 0, 0, 25, 25, 25, NaN, -50, -50, -50, 0, 0),
+  };
+  const tracks = buildReplayWindow(
+    recording,
+    drivers,
+    [{ ...drivers[0].laps[0], trace }],
+    1,
+    [104],
+  );
+  const car = (atS: number) => sampleField(tracks, atS, geometry)[0];
+  assert.equal(car(1.04).steer, 0);
+  assert.equal(car(1.1).steer, 0.25);
+  assert.equal(car(1.14).steer, 0.25);
+  assert.ok(Number.isNaN(car(1.16).steer));
+  assert.equal(car(1.18).steer, -0.5);
+  assert.equal(car(1.22).steer, -0.5);
+  assert.equal(car(1.4), undefined);
+  assert.equal(car(1.6).steer, 0);
+});
+
 test("legacy replay refines an estimated incident using the recorded passage", () => {
   const event = collision({ "lap-distance": 800 });
   const save = session("Race", [driver(0, [60_000, 60_000, 60_000])], [event]);
@@ -418,4 +485,24 @@ test("the other car remains selectable when only one incident lap matches the ma
   ]);
   const { moments } = indexReplay(save, data);
   assert.deepEqual(moments[0].drivers, [0, 1]);
+});
+
+test("an overhead orbit stays upright through dragging and reopening its link", () => {
+  const view = adjustView(preset("overhead"), 45, -28, 1.8);
+  const orbit = orbitParam(view);
+  assert.ok(orbit);
+  assert.deepEqual(
+    initialView(new URLSearchParams({ camera: "overhead", orbit })),
+    view,
+  );
+  assert.equal(adjustView(view, 0, 45, 1).tilt, 0);
+  assert.equal(
+    initialView(new URLSearchParams("camera=overhead&orbit=55,110,1")).tilt,
+    0,
+  );
+  assert.deepEqual(
+    initialView(new URLSearchParams({ camera: "onboard", orbit })),
+    preset("onboard"),
+  );
+  assert.equal(orbitParam(preset("chase")), null);
 });
