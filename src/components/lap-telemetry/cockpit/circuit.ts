@@ -1,5 +1,16 @@
 import * as T from "three";
-import { roadSection, type CoachModel } from "../../../analysis/lapCoach";
+import {
+  building,
+  marquee,
+  gantry,
+  crane,
+  mast,
+  flag,
+  monument,
+  ferrisWheel,
+} from "./structures";
+import { broadcast, screen } from "./screens";
+import { roadSection } from "../../../analysis/lapCoach";
 import { asphalt, landscape, underRoof } from "./surface";
 import type { Lighting } from "./lighting";
 import { forest, photograph } from "./trees";
@@ -389,6 +400,40 @@ function grassReach(
     return r;
   });
 }
+/** Beyond the radius of an inside bend the offset curve doubles back.
+ * Replace the loop with the chord between the two verges where they meet.
+ * The chord must run forwards on both legs, which can differ in grade. */
+function unfoldVerge(gates: Gate[], reach: number[], edge: T.Vector3[]) {
+  const bends: [number, number][] = [];
+  const forwards = (i: number, a: number, b: number) => {
+    const { nx, nz } = gates[i];
+    return nx * (edge[b].z - edge[a].z) - nz * (edge[b].x - edge[a].x) >= 0;
+  };
+  const reversed = (a: number, b: number) =>
+    !forwards(a, a, b) || !forwards(b, a, b);
+  for (let i = 0; i < edge.length - 1; i++) {
+    if (!reversed(i, i + 1)) continue;
+    let a = i,
+      b = i + 1;
+    while (b < edge.length - 1 && reversed(b, b + 1)) b++;
+    i = b - 1;
+    // Keep the 2 m shoulder intact, including narrow streets and decks.
+    while (a > 0 && b < edge.length - 1 && b - a < 120 && reversed(a, b)) {
+      const left = !forwards(a, a, b),
+        right = !forwards(b, a, b);
+      if (left) a--;
+      if (right) b++;
+    }
+    if (reversed(a, b) || reach.slice(a, b + 1).some((width) => width <= 2))
+      continue;
+    const last = bends.at(-1);
+    if (last && a <= last[1]) last[1] = b;
+    else bends.push([a, b]);
+    i = b - 1;
+  }
+  return bends;
+}
+
 function at(f: Gate, lateral: number, height = 0) {
   const bank =
     f.bank * T.MathUtils.clamp(lateral, -f.width / 2 - 2, f.width / 2 + 2);
@@ -605,12 +650,26 @@ function panels(scene: T.Scene, material: T.Material) {
   };
 }
 
+export type Local = {
+  (
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    l: number,
+    ink: string,
+    kind?: Kind,
+  ): void;
+  point: (x: number, y: number, z: number) => T.Vector3;
+  face: ReturnType<typeof scenery>["face"];
+};
+
 /** Builds the circuit into the scene. Call `free` to let its textures go. */
 export function buildCircuit(
   renderer: T.WebGLRenderer,
   scene: T.Scene,
   detail: Circuit,
-  coach: Pick<CoachModel, "wear">,
   light: Lighting,
   layout: string,
   shared: Shared,
@@ -629,6 +688,7 @@ export function buildCircuit(
   );
   const creases = contact();
   const random = seeded(detail.circuit);
+  const wear = seeded(detail.circuit + 803);
   const roadside = (m: number, side: Side, off: number, y = 0) => {
     const f = gate(m);
     // Continue the crossfall into banked gravel traps and their barriers.
@@ -659,7 +719,15 @@ export function buildCircuit(
     const f = gate(m);
     const base = side ? roadside(m, side, off) : at(f, 0);
     const yaw = Math.atan2(-f.nz, f.nx);
-    return (
+    const point = (x: number, y: number, z: number) => {
+      const dx = side ? x * sign(side) : x;
+      return new T.Vector3(
+        base.x + f.nx * dx - f.nz * z,
+        base.y + y,
+        base.z + f.nz * dx + f.nx * z,
+      );
+    };
+    const put = (
       x: number,
       y: number,
       z: number,
@@ -668,22 +736,8 @@ export function buildCircuit(
       l: number,
       ink: string,
       kind?: Kind,
-    ) => {
-      const dx = side ? x * sign(side) : x;
-      block(
-        new T.Vector3(
-          base.x + f.nx * dx - f.nz * z,
-          base.y + y,
-          base.z + f.nz * dx + f.nx * z,
-        ),
-        yaw,
-        w,
-        h,
-        l,
-        ink,
-        kind,
-      );
-    };
+    ) => block(point(x, y, z), yaw, w, h, l, ink, kind);
+    return Object.assign(put, { point, face });
   }
   const roofed = underRoof(detail.tunnels);
   /** How dry a roof keeps paint, up to the 0.4 its kind can carry. */
@@ -781,17 +835,13 @@ export function buildCircuit(
       }
     }
   };
+  const location = layout.replace(/-reverse$/, "");
+  const title = location.replaceAll("-", " ").toUpperCase();
   const {
     material,
     spans: [name, tag, ...seatSpans],
   } = lettering(
-    [
-      layout
-        .replace(/-reverse$/, "")
-        .replace("-", " ")
-        .toUpperCase(),
-      "LAP TELEMETRY",
-    ],
+    [title, "LAP TELEMETRY"],
     detail.stands.flatMap((stand) => (stand[8] ? [stand[8]] : [])),
   );
   const spans = [name, tag];
@@ -811,12 +861,15 @@ export function buildCircuit(
     return 0.21 * r + 0.72 * g + 0.07 * b > 0.4 ? dark : bright;
   };
   const plain = new Set(["concrete", "stone", "plaster", "tile", "steel"]);
-  const footing = detail.style?.trees ? "grass" : "stone";
+  // A vertical bank has no area in the lawn texture's horizontal projection.
+  const footing = detail.style?.trees
+    ? (detail.style.grass ?? paint.grass)
+    : "stone";
   const railRidge = detail.style?.rail ? "steel" : "pearl";
   const dark = new T.Color("#22252b"),
     bright = new T.Color("#e9e8e3");
   const len = gates.length;
-  scene.add(asphalt(gates, coach, light, shared, roofed, detail.style?.road));
+  scene.add(asphalt(gates, light, shared, roofed, detail.style?.road));
   const wood = detail.style?.trees ?? "broadleaf";
   const palms = detail.palms ?? [];
   const album = photograph(
@@ -834,14 +887,46 @@ export function buildCircuit(
     shared,
     album,
   );
+  // Taper isolated service aprons into a continuous painted shoulder. The
+  // same spans have to mask the grass beneath them, in either lap direction.
+  const runoff = detail.runoff.flatMap<Circuit["runoff"][number]>((row) => {
+    const [side, a, b, u, v, ink, ue, ve, rise] = row;
+    if (
+      ink !== "#74716b" ||
+      ue != null ||
+      ve != null ||
+      rise ||
+      b - a < 20 ||
+      u < 1 ||
+      v - u > 4
+    )
+      return [row];
+    if (
+      !detail.runoff.some(
+        ([s, start, end, , outer, paint, , outerEnd]) =>
+          s === side &&
+          start < a &&
+          end > b &&
+          outer === u &&
+          (outerEnd ?? outer) === u &&
+          paint === "green",
+      )
+    )
+      return [row];
+    const taper = Math.min(8, (v - u) * 3);
+    return [
+      [side, a, a + taper, u, u, ink, u, v],
+      [side, a + taper, b - taper, u, v, ink],
+      [side, b - taper, b, u, v, ink, u, u],
+    ];
+  });
   for (const s of ["L", "R"] as const) {
     strip(s, 0, len, -0.1, 0.12, 0.016, detail.style?.edge ?? "edge");
     const reach = grassReach(gates, nearRoad, s, 26, decks);
+    const slopes = new Map<number, number>();
     // A wide, flat verge can hang above the hillside when seen from a lower road.
     for (const [side, from, to, width] of detail.vergeLimit ?? []) {
       if (s !== side) continue;
-      const slope = (m: number, drop: number) =>
-        beside(m, s, width + drop, -0.01 - drop);
       for (let m = from; m < to; m++) {
         const drop = Math.min(
           9,
@@ -849,14 +934,7 @@ export function buildCircuit(
           reach[(m + 1) % len] - width,
         );
         reach[m] = Math.min(reach[m], width);
-        if (drop > 0)
-          face(
-            slope(m, 0),
-            slope(m + 1, 0),
-            slope(m + 1, drop),
-            slope(m, drop),
-            "grass",
-          );
+        if (drop > 0) slopes.set(m, drop);
       }
     }
     // Keep the upper shoulder on the deck. The lower road has its own verge.
@@ -892,27 +970,127 @@ export function buildCircuit(
         );
       }
     }
-    const grass = (u: number, v: number, y: number) => {
-      for (let i = 0; i < len; i++) {
-        const a = Math.min(v, reach[i]),
-          b = Math.min(v, reach[(i + 1) % len]);
-        if (Math.max(a, b) <= u) continue;
-        face(
-          beside(i, s, u, y),
-          beside(i + 1, s, u, y),
-          beside(i + 1, s, Math.max(u, b), y),
-          beside(i, s, Math.max(u, a), y),
-          "grass",
-        );
+    const edge = reach.map((r, i) => beside(i, s, r, -0.01));
+    const bends = unfoldVerge(gates, reach, edge);
+    const verge = (i: number, d: number) =>
+      d >= reach[i] ? edge[i] : beside(i, s, d, -0.01);
+    const inner = new Map<number, T.Vector3>();
+    for (const [a, b] of bends) {
+      // Follow the camber under painted runoff and gravel. A triangle across
+      // the turn starting at the line would poke up through it on a climb.
+      const widths = new Float32Array(b - a + 1).fill(3);
+      for (const [side, start, end, , outer, , , outerEnd] of runoff) {
+        if (side !== s || end < a || start > b) continue;
+        for (
+          let i = Math.max(a, Math.floor(start));
+          i <= Math.min(b, Math.ceil(end));
+          i++
+        )
+          widths[i - a] = Math.max(widths[i - a], outer, outerEnd ?? outer);
       }
-    };
-    grass(0, 2, -0.01);
-    grass(2, 11, -0.01);
-    grass(11, 26, -0.09);
+      // If the high road sheds its bank towards the lower one, join them
+      // across the gap, easing back to the usual widths as they separate.
+      let join: T.Vector3[] = [];
+      if (slopes.has(a) || slopes.has(b)) {
+        let prev: T.Vector3[] | undefined;
+        for (let d = 0; d <= 32 && a >= d && b + d < len; d++) {
+          const i = a - d,
+            j = b + d;
+          if (
+            reach[i] <= 2 ||
+            reach[j] <= 2 ||
+            nearRoad(
+              (edge[i].x + edge[j].x) / 2,
+              (edge[i].z + edge[j].z) / 2,
+              1.5,
+            )
+          )
+            break;
+          const t = T.MathUtils.smoothstep(d, 0, 32);
+          for (const k of [i, j]) {
+            reach[k] = Math.min(reach[k], 11 + 15 * t);
+            edge[k] = beside(k, s, reach[k], -0.01);
+          }
+          const row = Array.from({ length: 9 }, (_, k) => {
+            const p = edge[i].clone().lerp(edge[j], k / 8);
+            p.y -= t * t * 6 * Math.sin((Math.PI * k) / 8);
+            return p;
+          });
+          if (!prev) join = row.slice(1, -1).reverse();
+          if (prev) {
+            for (let k = 0; k < 8; k++)
+              face(prev[k], prev[k + 1], row[k + 1], row[k], "grass");
+            slopes.delete(i);
+            slopes.delete(j - 1);
+          }
+          prev = row;
+        }
+      }
+      // A sharp apex can turn back even at the edge of the paint. Leave
+      // the join just under it, before the shoulder normals cross.
+      for (let i = a; i < b; i++) {
+        const d = Math.min(11, Math.max(widths[i - a], widths[i - a + 1]));
+        const step = verge(i + 1, d)
+          .clone()
+          .sub(verge(i, d));
+        if (step.z * gates[i].nx - step.x * gates[i].nz < 0.035) {
+          for (let k = Math.max(a, i - 2); k <= Math.min(b, i + 3); k++)
+            widths[k - a] = 2.4;
+        }
+      }
+      // Share the outer strip's two edges to avoid cracks in the shadow map.
+      widths[0] = widths[b - a] = 11;
+      const patch: T.Vector3[] = [];
+      if (reach[a] > 11) patch.push(edge[a]);
+      for (let i = a; i <= b; i++) {
+        const p = verge(i, Math.min(11, widths[i - a]));
+        if (widths[i - a] > 2 && widths[i - a] < 2.5) p.y -= 0.065;
+        inner.set(i, p);
+        patch.push(p);
+      }
+
+      if (reach[b] > 11) patch.push(edge[b]);
+      patch.push(...join);
+      for (const [i, j, k] of T.ShapeUtils.triangulateShape(
+        patch.map((p) => new T.Vector2(p.x, p.z)),
+        [],
+      ))
+        face(patch[i], patch[j], patch[k], patch[i], "grass");
+    }
+    for (const [m, drop] of slopes) {
+      if (inner.has(m) && inner.has(m + 1)) continue;
+      const slope = (i: number, d: number) =>
+        beside(i, s, reach[m] + d, -0.01 - d);
+      face(
+        slope(m, 0),
+        slope(m + 1, 0),
+        slope(m + 1, drop),
+        slope(m, drop),
+        "grass",
+      );
+    }
+    for (let i = 0; i < len; i++) {
+      const j = (i + 1) % len;
+      const a = verge(i, 2),
+        b = verge(j, 2);
+      face(verge(i, 0), verge(j, 0), b, a, "grass");
+      if (Math.max(reach[i], reach[j]) <= 2) continue;
+      const c = inner.get(i),
+        d = inner.get(j);
+      if (c && d) {
+        face(a, b, d, c, "grass");
+        continue;
+      }
+      const u = verge(i, 11),
+        v = verge(j, 11);
+      face(a, b, v, u, "grass");
+      if (Math.max(reach[i], reach[j]) > 11)
+        face(u, v, edge[j], edge[i], "grass");
+    }
     const wall = detail.walls[s];
     // Blades stand wherever that grass shows between the line and the wall.
     const paved = [
-      ...detail.runoff.map(
+      ...runoff.map(
         ([side, a, b, u, v, , uEnd, vEnd]) =>
           [side, a, b, u, v, uEnd ?? u, vEnd ?? v] as const,
       ),
@@ -980,7 +1158,53 @@ export function buildCircuit(
         panel(foot, h, ink);
         if (base != null) panel(base, foot, "stone");
         else if (!deck) panel(-2, foot, footing);
-        panel(h - 0.05, h, rail ? "steel" : "concrete", -0.015);
+        const cap = rail ? "steel" : alternating ? ink : "concrete";
+        const depth = rail ? 0.16 : alternating ? 0.62 : 0.35;
+        panel(h - 0.05, h, cap, -0.015);
+        face(
+          pos(t, h, -0.015),
+          pos(r, h, -0.015),
+          pos(r, h, depth),
+          pos(t, h, depth),
+          cap,
+        );
+        panel(foot, h, rail ? "steel" : ink, depth);
+        if (!rail) {
+          const from = pos(t, 0, -0.015),
+            to = pos(r, 0, -0.015);
+          const edge = Math.min(
+            0.12,
+            0.075 / Math.max(0.1, from.distanceTo(to)),
+          );
+          const mark = (a: number, y: number) =>
+            from
+              .clone()
+              .lerp(to, a)
+              .add(new T.Vector3(0, y, 0));
+          creases.add(
+            [mark(0, 0), mark(0, h), mark(edge, h), mark(edge, 0)],
+            0.59,
+          );
+          if (Math.min(u, v) < 8 && wear() < 0.28) {
+            const y = 0.18 + 0.24 * wear(),
+              end = wear() * 0.5 + 0.45;
+            for (let k = 0; k < 3; k++) {
+              const start = wear() * 0.37,
+                low = y + k * 0.045;
+              const finish = end + wear() * 0.05,
+                thick = 0.03 + wear() * 0.065;
+              creases.add(
+                [
+                  mark(start, low),
+                  mark(finish, low + 0.02),
+                  mark(finish, low + 0.025),
+                  mark(start, low + thick),
+                ],
+                0.16 + wear() * 0.22,
+              );
+            }
+          }
+        }
         if (!deck) {
           const near = Math.min(0.9, u, v);
           creases.add(
@@ -1062,6 +1286,8 @@ export function buildCircuit(
             face(a, b, pos(t, 4.65, -0.35), pos(t, 4, 0.11), post);
           }
           panel(3.98, 4.03, "steel");
+          panel(2.46, 2.49, "steel", -0.018);
+          panel(h + 0.06, h + 0.12, "steel", -0.018);
           const banner = detail.fenceBanners?.find(
             ([side, start, end]) => side === s && m >= start && m < end,
           );
@@ -1182,7 +1408,7 @@ export function buildCircuit(
   // along a slant never flicker.
   const paints = [...new Set(detail.runoff.map((row) => row[5]))];
   const layer = Math.min(0.001, 0.01 / paints.length);
-  for (const [s, a, b, u, v, ink, uEnd, vEnd, rise] of detail.runoff) {
+  for (const [s, a, b, u, v, ink, uEnd, vEnd, rise] of runoff) {
     const y = 0.003 + paints.indexOf(ink) * layer;
     strip(s, a, b, u, v, y, ink, uEnd ?? u, vEnd ?? v, rise);
   }
@@ -1455,8 +1681,8 @@ export function buildCircuit(
       block(point(d, y - 1.3), yaw, width * 0.84, 1.3, 2.6, "concrete");
     }
   }
-  for (const gantry of detail.gantries) {
-    const [m, w, h, color, kind, pier, long, tall = 1.72] = gantry;
+  for (const row of detail.gantries) {
+    const [m, w, h, color, kind, pier, long, tall = 1.72] = row;
     const depth = long ?? 4;
     const f = gate(m);
     if (kind === "bow") {
@@ -1577,22 +1803,16 @@ export function buildCircuit(
     const put = local(m, null, 0);
     if (kind === "lights") {
       put(w / 2 - 0.24, h / 2, 0, 0.24, h, 0.24, color);
+      put(w / 2 - 0.24, 0, 0, 0.86, 1.6, 0.86, "concrete");
+      put(w / 4 - 1, h + 0.25, 0, w / 2 + 2, 0.16, 0.3, "steel");
       put(w / 4 - 1, h, 0, w / 2 + 2, 0.22, 0.26, color);
-      for (let j = -2; j <= 2; j++)
+      for (let j = -2; j <= 2; j++) {
         put(j * 0.7, h - 0.6, 0, 0.55, 1.2, 0.5, color);
+        for (const y of [0.35, 0.85])
+          put(j * 0.7, h - y, -0.27, 0.32, 0.32, 0.09, "#71252a");
+      }
       continue;
     }
-    for (const side of [-1, 1])
-      if (kind !== (side > 0 ? "rightArm" : "arm"))
-        put(
-          shift + side * (w / 2 - 0.24),
-          h / 2 - 1,
-          0,
-          0.4,
-          h + 2,
-          0.45,
-          "steel",
-        );
     if (kind === "bridge") {
       // Keep the sign at the approach face as the covered road grows behind it.
       const ink = typeof pier === "string" ? pier : "#36b4bb";
@@ -1601,41 +1821,14 @@ export function buildCircuit(
         put(side * (w / 2 + 1.6), h / 2, centre, 4, h + 3.4, depth, ink);
       if (depth > 4) put(0, h + 0.8, centre + 1.3, w, 1.6, depth - 2.6, ink);
     }
-    const signWidth = kind === "truss" ? w / 2 : w;
-    if (kind === "truss") {
-      // The centre board leaves the diagonal braces visible at both ends.
-      for (const y of [h - 0.18, h + 1.85]) put(0, y, 0, w, 0.32, 2.8, "steel");
-      const brace = (x: number, y: number) => at(f, x, y);
-      for (const side of [-1, 1]) {
-        for (let i = 0; i < 6; i++) {
-          const x = side * w * (0.25 + i / 24);
-          const z = x + (side * w) / 24;
-          const a = i % 2 ? h : h + 1.8;
-          const b = i % 2 ? h + 1.8 : h;
-          face(
-            brace(x - 0.15, a),
-            brace(x + 0.15, a),
-            brace(z + 0.15, b),
-            brace(z - 0.15, b),
-            "pearl",
-          );
-        }
-      }
-    }
-    put(shift, h - 0.02 + tall / 2, 0, signWidth, tall, 1.2, color);
-    put(shift, h - 0.025, 0, signWidth, 0.09, 1.24, "glow");
-    // Three words across the face drivers see, left to right.
-    const board = (x: number, y: number) =>
-      new T.Vector3(
-        f.x + f.nx * x + f.nz * 0.64,
-        f.y + y,
-        f.z + f.nz * x - f.nx * 0.64,
-      );
-    const count = signWidth > 16 ? 3 : 2;
+    const signWidth = gantry(put, shift, w, h, tall, color, kind);
+    // The circuit name takes the centre, with room for the tag on wide signs.
+    const board = (x: number, y: number) => put.point(x, y, -0.64);
+    const count = signWidth > 21 ? 3 : 1;
     for (let i = 0; i < count; i++) {
-      const word = spans[i % 2];
+      const word = i === Math.floor(count / 2) ? name : tag;
       const high = Math.min(
-        tall * 0.55,
+        tall * (word === name ? 0.69 : 0.47),
         (signWidth * 0.86) / count / word.aspect,
       );
       const x = shift + signWidth * (0.5 - (i + 0.5) / count),
@@ -1973,6 +2166,9 @@ export function buildCircuit(
         put(0.42 * depth, h - 0.53, z, depth * 1.22, 0.55, 0.44, "steel");
       }
       put(depth * 0.43, h, 0, depth * 1.27, 0.41, l + 1.8, ink);
+      for (const x of [0, 0.45, 0.9])
+        put(x * depth, h - 0.31, 0, 0.26, 0.23, l, "#53595e");
+      put(-depth * 0.2, h - 0.31, 0, 0.24, 0.14, l + 2, "carbon");
       put(-depth * 0.2, h, 0, 0.32, low ? 1.15 : 0.5, l + 2, ink);
       if (light.lamps)
         for (let z = 2.5 - l / 2; z < l / 2; z += 5)
@@ -1981,11 +2177,18 @@ export function buildCircuit(
   }
   // Keep the tower flag and the Wing’s high tip facing the same way on both laps.
   const forward = layout.endsWith("-reverse") ? -1 : 1;
+  // The wheel is placed from the pit straight, far below the infield.
+  // Rest the ring on the same bank as the bronze shapes it surrounds.
+  const statue =
+    location === "spielberg"
+      ? detail.buildings.find((row) => row[6] === "dome" && row[7] !== "grass")
+      : undefined;
   const stepped = new Set(["pit", "garage", "terrace"]);
   for (const [m, s, o, l, w, h, kind, tint] of detail.buildings.flatMap(
     (row) => (stepped.has(row[6]) ? terraced(row) : [row]),
   )) {
     const put = local(m, s, o);
+    if (statue && kind === "dome" && tint === statue[7]) continue;
     if (kind === "yacht") {
       // The quay hides the hull. Each glazed deck steps back from the bow.
       put(w / 2, -1.5, l * 0.08, w, 5, l * 0.84, "pearl");
@@ -2009,7 +2212,18 @@ export function buildCircuit(
       put(w / 2, h + 2.4, 0, 1.6, 0.26, 0.45, "ice");
       continue;
     }
+    // Very thin office entries are hoardings. Tall ones keep their lit storeys.
+    if (
+      kind === "hall" ||
+      kind === "block" ||
+      kind === "garage" ||
+      (kind === "office" && h <= 10 && w >= 2 && l >= 3 && h >= 2.1)
+    ) {
+      building(put, l, w, h, kind, tint);
+      continue;
+    }
     if (kind === "office") {
+      put(w / 2, h, 0, w + 0.18, 0.22, l + 0.2, "steel");
       // Many are hoardings or sheds: only tall, grey ones have storeys.
       const { s: vivid } = new T.Color(paint[tint ?? "glass"] ?? tint).getHSL({
         h: 0,
@@ -2067,10 +2281,6 @@ export function buildCircuit(
       }
       continue;
     }
-    if (kind === "block") {
-      put(w / 2, h / 2 - 2, 0, w, h + 4, l, tint ?? "concrete");
-      continue;
-    }
     if (kind === "villa" || kind === "marquee") {
       // A hipped tile roof over eaves, or a row of peaked white tents with
       // their fronts open to the track.
@@ -2094,6 +2304,7 @@ export function buildCircuit(
               put(x, y, z, 0.08, 1.4, 1, "#4a4a48");
       }
       const bays = tent ? Math.max(1, Math.round(l / Math.max(5, w))) : 1;
+      if (tent) marquee(put, l, w, eave, bays);
       const brim = tent ? 0.15 : 0.7;
       for (let i = 0; i < bays; i++) {
         const a = l * (i / bays - 0.5) - (tent ? 0 : brim),
@@ -2304,41 +2515,7 @@ export function buildCircuit(
       continue;
     }
     if (kind === "crane") {
-      // The boom rises towards the road, within the surveyed footprint.
-      put(w - 1.6, 1, 0, 3.2, 2, l, "yellow");
-      const foot = roadside(m, s, o + w - 1.6, 1.8);
-      const tip = roadside(m, s, o + 1, h - 1);
-      const along = new T.Vector3(-gate(m).nz, 0, gate(m).nx);
-      // A slim boom with an elbow two thirds of the way up.
-      const elbow = foot.clone().lerp(tip, 0.62);
-      elbow.y += (tip.y - foot.y) * 0.16;
-      const up = new T.Vector3(0, 0.55, 0);
-      for (const [a, b, r, q] of [
-        [foot, elbow, 0.32, 0.26],
-        [elbow, tip, 0.22, 0.14],
-      ] as const) {
-        const edge = (p: T.Vector3, z: number) =>
-          p.clone().addScaledVector(along, z);
-        face(
-          edge(a, -r),
-          edge(a, r),
-          edge(b, q),
-          edge(b, -q),
-          tint ?? "yellow",
-        );
-        for (const side of [-1, 1]) {
-          const from = edge(a, side * r),
-            to = edge(b, side * q);
-          face(
-            from,
-            to,
-            to.clone().add(up),
-            from.clone().add(up),
-            tint ?? "lemon",
-          );
-        }
-      }
-      put(1, h - 0.5, 0, 1.8, 1, 1.7, "ink");
+      crane(put, w, l, h, tint);
       continue;
     }
     if (kind === "pylon") {
@@ -2569,8 +2746,7 @@ export function buildCircuit(
       continue;
     }
     if (kind === "pavilion") canopy(m, s, o, l, w, h + 1);
-    const paleBody =
-      kind === "stadium" || kind === "hall" || kind === "pavilion";
+    const paleBody = kind === "stadium" || kind === "pavilion";
     put(
       w / 2,
       h / 2 - 3,
@@ -2580,7 +2756,6 @@ export function buildCircuit(
       l,
       house ? facade : paleBody ? "pearl" : "concrete",
     );
-    if (kind === "hall") continue;
     if (kind === "folded") {
       // The leading tip rises above a run of shallow sawtooth roof bays.
       const f = gate(m);
@@ -2608,10 +2783,6 @@ export function buildCircuit(
         put(w, y - 1.6, 0, 0.5, 2.8, l, "glass");
         put(w, y, 0, 2, 0.35, l + 2, "steel");
       }
-    }
-    if (kind === "garage") {
-      put(w / 2 - 3, h + 0.6, 0, w + 7, 0.65, l + 1, "carbon");
-      put(-0.3, h - 2, 0, 0.65, 4, l, "glass");
     }
     if (kind === "pit" && tint) put(-0.88, h - 3.1, 0, 0.6, 0.85, l, tint);
     const roof = kind === "brick" ? "#782c40" : "tile";
@@ -2648,8 +2819,6 @@ export function buildCircuit(
         house ? facade : "steel",
       );
   }
-  // A distant silhouette. Flat strips keep the rim
-  // and spokes in the scenery batch alongside the cabins.
   for (const [
     m,
     side,
@@ -2662,46 +2831,25 @@ export function buildCircuit(
   ] of detail.ferrisWheels ?? []) {
     const f = gate(m);
     const hub = roadside(m, side, setback, radius + 4);
+    if (statue)
+      hub.y = roadside(statue[0], statue[1], statue[2]).y + radius - 1.6;
     const axis = angle ?? Math.atan2(f.nx, -f.nz);
-    const point = (x: number, y: number) =>
+    const point = (x: number, y: number, z = 0) =>
       new T.Vector3(
-        hub.x + Math.cos(axis) * x,
+        hub.x + Math.cos(axis) * x - Math.sin(axis) * z,
         hub.y + y,
-        hub.z + Math.sin(axis) * x,
+        hub.z + Math.sin(axis) * x + Math.cos(axis) * z,
       );
-    if (cabins > 24) block(hub, 0, 4, 5, 4, "pearl");
-    const rim = (i: number, r: number) => {
-      const a = (i * Math.PI * 2) / cabins;
-      return point(r * Math.cos(a), r * Math.sin(a));
-    };
-    for (let i = 0; i < cabins; i++) {
-      const p = rim(i, radius);
-      face(
-        p,
-        rim(i + 1, radius),
-        rim(i + 1, radius - 0.6),
-        rim(i, radius - 0.6),
-        "steel",
+    if (statue) monument(point, face, radius);
+    else
+      ferrisWheel(
+        point,
+        face,
+        radius,
+        cabins,
+        accent ?? "pearl",
+        spokes ?? "rail",
       );
-      face(
-        hub,
-        rim(i - 0.03, radius),
-        rim(i + 0.03, radius),
-        hub,
-        spokes ?? (accent ? "pearl" : "rail"),
-      );
-      block(p, 0, 1.8, 2.2, 1.8, accent ?? "glass");
-    }
-    for (const s of [-1, 1]) {
-      const foot = s * radius * 0.42;
-      face(
-        point(-0.6, 0),
-        point(0.6, 0),
-        point(foot + 0.8, -radius - 6),
-        point(foot - 0.8, -radius - 6),
-        accent ?? "steel",
-      );
-    }
   }
   for (const [s, a, b, o, h] of detail.cableways ?? []) {
     const start = roadside(a, s, o, h),
@@ -2732,16 +2880,7 @@ export function buildCircuit(
   ] of detail.flags ?? [])
     for (let m = a, i = 0; m <= b; m += step, i++) {
       const put = local(m, s, o);
-      put(0, h / 2 - 3, 0, 0.075, h + 6, 0.075, "steel");
-      put(
-        w / 2,
-        h - 0.02 - drop / 2,
-        0,
-        w,
-        drop,
-        0.04,
-        colors[i % colors.length],
-      );
+      flag(put, w, h, drop, colors[i % colors.length], i);
     }
   for (const [s, a, b, step, o, h, width = 3.5] of detail.poles)
     for (let m = a, i = 0; m <= b; m += step, i++) {
@@ -2758,14 +2897,15 @@ export function buildCircuit(
         put(-1.7, h - 0.15, 0, width, 0.23, 0.65, "glow");
         continue;
       }
-      put(0, h / 2 - 3, 0, 0.22, h + 6, 0.22, light.lamps ? "pearl" : "steel");
-      put(0, h, 0, width, (width * 0.95) / 3.5, (width * 1.62) / 3.5, "glow");
+      mast(put, h, width, !!light.lamps);
     }
-  for (const [m, s, o, w, h, y] of detail.screens) {
-    const put = local(m, s, o);
-    put(0, y / 2, 0, 0.52, y, 0.5, "steel");
-    put(0, y + h / 2, 0, w, h, 0.45, "carbon");
-    put(0, y + 0.22, -0.24, w, 0.35, 0.08, "red");
+  if (detail.screens.length) {
+    const screens = panels(scene, broadcast(title, detail, light));
+    for (const [m, s, o, w, h, y] of detail.screens) {
+      const { corners, uv } = screen(local(m, s, o), w, h, y, sign(s));
+      screens.add(corners, uv);
+    }
+    screens.finish();
   }
   const leaf = (
     wood === "conifer"

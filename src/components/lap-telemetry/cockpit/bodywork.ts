@@ -34,6 +34,7 @@ function panel(
   geometry.setAttribute("color", new T.Float32BufferAttribute(colors, 3));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
+  geometry.userData.grid = [spans, profile.length - 1];
   // Lacquered carbon shows its weave; paint is smooth and glossier.
   const finishes = profile.map(
     ([, , ink]): Finish =>

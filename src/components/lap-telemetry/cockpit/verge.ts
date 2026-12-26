@@ -1,4 +1,5 @@
 import * as T from "three";
+import { BOUNCE, bounced } from "./bounce";
 import { GROUND_AT } from "./ground";
 import type { Lighting } from "./lighting";
 import { sunlit, SUNLIT } from "./sunlit";
@@ -108,9 +109,14 @@ export function blades(light: Lighting, ink: T.Color, shared: Shared) {
       const mat = new T.MeshLambertMaterial({ color: ink, side: T.DoubleSide });
       mat.onBeforeCompile = (shader) => {
         sunlit(shader, light);
+        bounced(shader);
         Object.assign(
           shader.uniforms,
           {
+            bounceMap: shared.bounceMap,
+            skyShare: shared.skyShare,
+            bounceView: shared.bounceView,
+            bounceScale: shared.bounceScale,
             reach,
             groundMap: shared.groundMap,
             groundMean: shared.groundMean,
@@ -135,7 +141,7 @@ export function blades(light: Lighting, ink: T.Color, shared: Shared) {
  vRoot=at.xyz; vWorld=transformed; vUp=position.y;`,
           );
         shader.fragmentShader =
-          `uniform float reach; varying vec3 vWorld,vRoot; varying float vUp;\n${NOISE}${GROUND_AT}${TURF}${SUNLIT}${VEIL}` +
+          `uniform float reach; varying vec3 vWorld,vRoot; varying float vUp;\n${NOISE}${GROUND_AT}${TURF}${SUNLIT}${VEIL}${BOUNCE}` +
           shader.fragmentShader
             .replace(
               "#include <color_fragment>",

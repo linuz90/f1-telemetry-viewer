@@ -1,3 +1,4 @@
+import { tyreLoad, type RubberPass } from "./rubber";
 import {
   buildTipGapAt,
   type LapTip,
@@ -101,7 +102,7 @@ const SHIFT_LABEL_M = 12;
  * to label, the later one stays: the gear the corner is taken in. Worked out
  * once for the lap, so numbers never come and go as the trace scrolls.
  */
-export function gearShifts(grid: Float64Array, gears: Float32Array) {
+export function gearShifts(grid: ArrayLike<number>, gears: ArrayLike<number>) {
   const shifts: { distance: number; gear: number }[] = [];
   let last = gears[0];
   for (let i = 1; i < grid.length; i++) {
@@ -155,6 +156,15 @@ export function carSpec(formula: string | undefined) {
 }
 export type CarSpec = ReturnType<typeof carSpec>;
 
+/** Of 15 shift lights, how many are lit; null when revs weren't recorded. */
+export function litLights(
+  { shiftLights: { first, all } }: CarSpec,
+  rpm: number | undefined,
+) {
+  if (!rpm || !(rpm > 0)) return null;
+  return clamp(Math.round(((rpm - first) / (all - first)) * 15), 0, 15);
+}
+
 /**
  * What a lap may take back into the battery, and spend from it, MJ: the full
  * length of the two bars on the wheel's screen. The 2026 limit is the
@@ -178,6 +188,55 @@ function roadUnder(edges: RoadEdges, x: number, z: number, station: number) {
   }
   const offset = (x - road.x) * road.nx + (z - road.z) * road.nz;
   return { ...road, x, y: road.y + offset * road.bank, z, offset, station };
+}
+
+/** The road is sampled this finely for its rubber, metres. */
+const PASS_STEP_M = 4;
+
+/** A lap as the rubber it leaves: where on the drawn road, and how hard. */
+export function rubberPass(
+  edges: RoadEdges,
+  trackLengthM: number,
+  lap: {
+    /** Lap distance, never falling. */
+    d: ArrayLike<number>;
+    x: ArrayLike<number>;
+    z: ArrayLike<number>;
+    speed: ArrayLike<number>;
+    /** 0 to 100. */
+    throttle: ArrayLike<number>;
+    brake: ArrayLike<number>;
+  },
+): RubberPass {
+  const station: number[] = [],
+    offset: number[] = [],
+    load: number[] = [],
+    braking: number[] = [];
+  let next = -Infinity;
+  for (let i = 0; i < lap.d.length; i++) {
+    const d = lap.d[i];
+    if (!(d >= next) || !Number.isFinite(lap.x[i] + lap.z[i])) continue;
+    next = d + PASS_STEP_M;
+    const road = roadUnder(
+      edges,
+      lap.x[i],
+      lap.z[i],
+      (d * edges.length) / trackLengthM,
+    );
+    // Off the road there is nothing to lay it on.
+    if (Math.abs(road.offset) > road.width / 2 + 2) continue;
+    const before = roadSection(edges, road.station - 7),
+      after = roadSection(edges, road.station + 7);
+    const bend = Math.hypot(after.nx - before.nx, after.nz - before.nz) / 14;
+    const throttle = (lap.throttle[i] || 0) / 100,
+      brake = (lap.brake[i] || 0) / 100;
+    if (station.length && road.station <= station[station.length - 1]) continue;
+    station.push(road.station);
+    offset.push(road.offset);
+    load.push(tyreLoad(lap.speed[i] || 0, throttle, brake, bend));
+    braking.push(brake);
+  }
+  return { station, offset, load, braking };
 }
 
 /** Session cars can be sideways or facing backwards. Turn the road's grade
@@ -329,7 +388,6 @@ export function buildLapCoach(
   // A car without ERS records a flat zero store.
   const hasBattery =
     a.ersRecorded.store && a.channels.ersMj.some((mj) => mj > 0);
-  const { shiftLights } = spec;
   // What the battery has taken back and given up since the line.
   const recovered = new Float32Array(grid.length),
     spent = new Float32Array(grid.length);
@@ -392,19 +450,7 @@ export function buildLapCoach(
             },
       time,
       rpm,
-      /** Of 15 shift lights, how many are lit; null when revs weren't recorded. */
-      lights:
-        rpm > 0
-          ? clamp(
-              Math.round(
-                ((rpm - shiftLights.first) /
-                  (shiftLights.all - shiftLights.first)) *
-                  15,
-              ),
-              0,
-              15,
-            )
-          : null,
+      lights: litLights(spec, rpm),
       gear: a.channels.gear[i],
       /** Null for a car without one. */
       battery:
@@ -428,31 +474,18 @@ export function buildLapCoach(
   }
   // Bake a faint pair of tyre tracks into the road around the available
   // driven lines. Pressure averaged over 30 m, heading change over 14 m.
-  function wear(m: number) {
-    const d = m / scale;
-    const recorded = lines.flatMap((line, i) =>
-      line.recorded ? [point(i, d).offset] : [],
-    );
-    const offset = recorded.reduce((sum, v) => sum + v, 0) / recorded.length;
-    const first = roadSection(edges, m - 7),
-      last = roadSection(edges, m + 7);
-    const curve = Math.hypot(last.nx - first.nx, last.nz - first.nz);
-    let pressure = 0;
-    for (const lap of laps)
-      for (let k = -15; k <= 15; k += 5)
-        pressure += valueAt(
-          grid,
-          lap.channels.brake,
-          (d + k + trackLengthM) % trackLengthM,
-        );
-    return {
-      offset,
-      strength: Math.min(
-        1,
-        (pressure / (700 * laps.length)) * 1.25 + curve * 3.4,
-      ),
-    };
-  }
+  const wear = lines.flatMap(({ recorded, x, y: z }, i) =>
+    recorded
+      ? [
+          rubberPass(edges, trackLengthM, {
+            d: grid,
+            x,
+            z,
+            ...laps[i].channels,
+          }),
+        ]
+      : [],
+  );
   return {
     spec,
     recorded: a.recorded,

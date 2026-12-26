@@ -24,6 +24,45 @@ export const GROUND_AT = `
  return vec4(t.r/mean.r,t.g-mean.g,(t.ba-mean.ba)*2.);
  }`;
 
+/**
+ * Asphalt from a hand's breadth to a hundred metres. `asphaltAt` is the stones,
+ * read as `groundAt` is: three patches of the tile, each turned and shifted
+ * its own way, share every spot, so nothing comes round twice. `cloudy` is
+ * the unevenness of a laid road, about 0. Goes after `NOISE` and `GROUND_AT`, outside branches.
+ */
+export const ASPHALT = `
+ vec4 aggregate(vec2 at,vec2 cell,vec2 dx,vec2 dy){
+ float a=6.2832*hash2(cell+vec2(19.,43.)); mat2 turn=mat2(cos(a),sin(a),-sin(a),cos(a));
+ vec4 t=groundAt(turn*at+vec2(hash2(cell),hash2(cell+vec2(71.,113.))),turn*dx,turn*dy,${GROUND.asphalt.layer}.);
+ return vec4(t.x-1.,t.y,t.zw*turn);
+ }
+ vec4 asphaltAt(vec2 ground,float away){
+ vec2 at=ground/${GROUND.asphalt.metres.toFixed(2)}, dx=dFdx(at), dy=dFdy(at);
+ // Once the stones are too fine to resolve, use their average.
+ float detail=1.-smoothstep(45.,95.,away);
+ if(detail<=0.) return vec4(1.,0.,0.,0.);
+ vec2 grid=vec2(at.x-at.y*.57735,at.y*1.1547)*1.37;
+ vec2 cell=floor(grid), f=fract(grid);
+ float upper=step(1.,f.x+f.y);
+ vec3 weights=vec3(abs(1.-f.x-f.y),mix(f,1.-f.yx,upper));
+ // Preserve the contrast of the stone chips through the crossfade.
+ weights=normalize(weights*weights*weights)*detail;
+ return vec4(1.,0.,0.,0.)
+ +weights.x*aggregate(at,cell+upper,dx,dy)
+ +weights.y*aggregate(at,cell+vec2(1.,0.),dx,dy)
+ +weights.z*aggregate(at,cell+vec2(0.,1.),dx,dy);
+ }
+ // Each octave is turned against the last, or their lattices line up and the
+ // road looks woven.
+ float cloudy(vec2 p){
+ const mat2 turn=mat2(.7986,.6018,-.6018,.7986);
+ float s=soft2d(p*.057)*.3; p=turn*p;
+ s+=soft2d(p*.171+7.)*.26; p=turn*p;
+ s+=soft2d(p*.63+3.)*.2; p=turn*p;
+ s+=soft2d(p*2.3+11.)*.13; p=turn*p;
+ return s+soft2d(p*8.7+5.)*.11-.5;
+ }`;
+
 const VERTEX =
   "varying vec2 vUv; void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}";
 
@@ -157,7 +196,6 @@ function stones() {
  warm=mix(warm,.4+.2*fract(c.w*17.),rim*.6);
  lean=mix(lean,c.xy*.62+(vec2(fract(c.w*7.),fract(c.w*29.))-.5)*.4,rim*.8);
  }
- bright*=.86+.28*smooth2(vUv,14.);
  bright*=.75;
  }else{
  // Cast concrete: cloudy, with a few holes where air was caught.

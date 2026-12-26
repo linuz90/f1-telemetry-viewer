@@ -1,10 +1,19 @@
 import * as T from "three";
 import { mirroring } from "./lens";
 import type { Lighting } from "./lighting";
+import { BOUNCE, bounced, type BounceLight } from "./bounce";
 import { GROUND, GROUND_AT } from "./ground";
 import { CAR_SHADE, type CarShade } from "./shade";
 import { SKY } from "./sky";
 import { sunlit, SUNLIT } from "./sunlit";
+import type { RoadRubber } from "./surface";
+import {
+  castFar,
+  FAR_SHADE,
+  FIELD_SHADE,
+  type FarShade,
+  type FieldShade,
+} from "./sunshade";
 
 /** Repeatable random numbers from 0 to 1, so a circuit is the same each time. */
 export function seeded(seed: number) {
@@ -55,16 +64,20 @@ export const TURF = `
  // Past where a pixel can show them, both settle to their average.
  bool shows=away<140.;
  float clumps=shows?noise2d(ground*1.15)*.6+noise2d(ground*3.1)*.4:.5;
- // The photographed lawn at two sizes, turned, so it never shows its repeats.
- const mat2 round_=mat2(.79,.61,-.61,.79); const float one=1./${GROUND.grass.metres.toFixed(1)}, two=one*.31;
+ // The lawn, and again turned and a little larger, so neither shows its
+ // repeats. Any larger and its blades read as straw.
+ const mat2 round_=mat2(.79,.61,-.61,.79); const float one=1./${GROUND.grass.metres.toFixed(1)}, two=one*.73;
  vec4 fine=shows?groundAt(ground*one,dx*one,dy*one,${GROUND.grass.layer}.):vec4(1.,0.,0.,0.);
- vec4 broad=rich>.5&&away<400.?groundAt(round_*ground*two,round_*dx*two,round_*dy*two,${GROUND.grass.layer}.):vec4(1.,0.,0.,0.);
- lean=fine.zw+broad.zw*.6;
- vec3 c=mix(ink,straw,smoothstep(.45,.95,patches)*.5+smoothstep(.62,.9,clumps)*.22+max(0.,fine.y)*1.1);
+ vec4 other=rich>.5&&shows?groundAt(round_*ground*two,round_*dx*two,round_*dy*two,${GROUND.grass.layer}.):fine;
+ float share=noise2d(ground*.7+19.);
+ fine=mix(fine,other,smoothstep(.35,.65,share));
+ lean=fine.zw;
+ // From further off a lawn is a soft surface, not a heap of blades.
+ float crisp=mix(.3,.8,1.-smoothstep(4.,26.,away));
+ vec3 c=mix(ink,straw,smoothstep(.5,1.,patches)*.32+smoothstep(.66,.95,clumps)*.12+max(0.,fine.y)*.7*crisp);
  // Lusher where it is not dry.
- c*=mix(vec3(.72,.86,.7),vec3(1.),smoothstep(.12,.5,patches));
- float light=mix(1.,fine.x,.85)*mix(1.,broad.x,.38);
- return c*(.84+.3*patches+(clumps-.5)*.34)*light;
+ c*=mix(vec3(.74,.9,.7),vec3(1.),smoothstep(.12,.55,patches));
+ return c*(.88+.24*patches+(clumps-.5)*.26)*mix(1.,fine.x,crisp);
  }
  `;
 export const turfUniforms = (grass: T.ColorRepresentation = "#9b9250") => ({
@@ -83,20 +96,25 @@ export function withoutNormals(shader: { vertexShader: string }) {
 }
 
 /** What every material of the world is lit by or made of. */
-export type Shared = CarShade & {
-  /** From `bakeGround()`, for `GROUND_AT`. */
-  groundMap: { value: T.Texture };
-  groundMean: { value: T.Vector4[] };
-  /** From `bakeSky()`, for `SKY`. */
-  skyMap: { value: T.Texture };
-  /** 1 on a machine with power to spare: finer ground, and a lens that draws
-   * what a wet surface mirrors. */
-  rich: { value: number };
-};
+export type Shared = CarShade &
+  FarShade &
+  FieldShade &
+  RoadRubber &
+  BounceLight & {
+    /** From `bakeGround()`, for `GROUND_AT`. */
+    groundMap: { value: T.Texture };
+    groundMean: { value: T.Vector4[] };
+    /** From `bakeSky()`, for `SKY`. */
+    skyMap: { value: T.Texture };
+    /** 1 on a machine with power to spare: finer ground, and a lens that draws
+     * what a wet surface mirrors. */
+    rich: { value: number };
+  };
 
 /** Shader lines for anything the car can stand over or cast its shadow on. */
 export const underCar = `
- if(length(vWorld-cameraPosition)<12.){
+ reflectedLight.directDiffuse*=fieldSun(vWorld);
+ if(carHere>0.&&length(vWorld-cameraPosition)<12.){
  reflectedLight.directDiffuse*=carSun(vWorld);
  reflectedLight.indirectDiffuse*=carGround(vWorld);
  }`;
@@ -186,6 +204,8 @@ export function worldMaterial(
   mat.onBeforeCompile = (shader) => {
     withoutNormals(shader);
     sunlit(shader, light);
+    castFar(shader);
+    bounced(shader);
     Object.assign(shader.uniforms, shade, veilUniforms(light), {
       ...grainUniforms,
       ...turfUniforms(grass),
@@ -210,6 +230,9 @@ export function worldMaterial(
  ${VEIL}
  ${SKY}
  ${CAR_SHADE}
+ ${FAR_SHADE}
+ ${FIELD_SHADE}
+ ${BOUNCE}
  ${WET}
  uniform float rain; vec3 bump; float film;
  ` +
@@ -256,9 +279,10 @@ export function worldMaterial(
  diffuseColor.rgb*=mix(.88+.26*room*room,1.,max(sill,smoothstep(150.,500.,away)));
  diffuseColor.rgb*=1.+(.75*sill-.21)*step(abs(facet.y),.6);
  }else if(vKind<1.5){
- vec2 lie; diffuseColor.rgb=turf(diffuseColor.rgb,ground,away,gx,gy,lie);
+ // Down a steep bank, along its face: from above it would smear.
+ vec2 lie; diffuseColor.rgb=turf(diffuseColor.rgb,face,away,fx,fy,lie);
  bump=vec3(lie.x,0.,lie.y)*.55*(1.-smoothstep(20.,160.,away));
- sunlit=true; given=grassGives(diffuseColor.rgb,upward,ground,gx,gy,lie,eye,sunSide(eye));
+ sunlit=true; given=grassGives(diffuseColor.rgb,upward,face,fx,fy,lie,eye,sunSide(eye));
  }else if(vKind>1.5&&vKind<2.5){
  const float bed=1./${GROUND.gravel.metres.toFixed(1)};
  vec4 stones=groundAt(ground*bed,gx*bed,gy*bed,${GROUND.gravel.layer}.), more=groundAt(ground.yx*bed*.37,gx.yx*bed*.37,gy.yx*bed*.37,${GROUND.gravel.layer}.);
@@ -486,10 +510,15 @@ export function sunlight(renderer: T.WebGLRenderer, light: Lighting) {
   const texel = (2 * SHADOW_REACH) / mapPx;
   return {
     sun,
-    /** Keeps the shadows ahead of a car at `p` driving along `heading`. */
-    follow(p: { x: number; y: number; z: number }, heading: number) {
+    /** Keeps the finest shadows ahead of a car at `p`, along the way the camera
+     * looks. `share` is 0 for a camera that looks straight down on it. */
+    follow(
+      p: { x: number; y: number; z: number },
+      heading: number,
+      share: number,
+    ) {
       if (!sun.castShadow) return;
-      const ahead = SHADOW_REACH * 0.72;
+      const ahead = SHADOW_REACH * 0.72 * share;
       centre.set(
         p.x + Math.cos(heading) * ahead,
         p.y,

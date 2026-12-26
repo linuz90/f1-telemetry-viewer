@@ -506,3 +506,32 @@ test("an overhead orbit stays upright through dragging and reopening its link", 
   );
   assert.equal(orbitParam(preset("chase")), null);
 });
+
+test("only cars with a battery show one, though F2 records its channels as zeros", () => {
+  const at = (formula: string) => {
+    const recording = {
+      ...manifest("Race", [[recordedLap(1, 60_000)]]),
+      formula,
+    };
+    const { drivers } = indexReplay(
+      session("Race", [driver(0, [60_000])]),
+      recording,
+    );
+    const trace = {
+      ...framedTrace([1000, 1001, 1002, 1003], 0, [10, 11, 12, 13], 4),
+      "ers.store_energy_j": new Float32Array(4),
+      "ers.deploy_mode": new Float32Array(4),
+    };
+    const tracks = buildReplayWindow(
+      recording,
+      drivers,
+      [{ ...drivers[0].laps[0], trace }],
+      0,
+      [],
+    );
+    return sampleField(tracks, 0.03, geometry)[0];
+  };
+  assert.equal(at("F1 26").battery, 0);
+  assert.equal(at("F2").battery, undefined);
+  assert.equal(at("F2").ersMode, undefined);
+});

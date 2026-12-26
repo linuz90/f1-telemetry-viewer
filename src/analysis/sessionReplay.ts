@@ -7,7 +7,7 @@ import type {
 } from "../utils/lapRecording/types";
 import { getTeamColor } from "../utils/colors";
 import { getRaceControlEvents } from "../utils/raceControl";
-import { isRaceSessionType } from "../utils/sessionTypes";
+import { hasErs, isRaceSessionType } from "../utils/sessionTypes";
 import { curveThrough, eased } from "./carMotion";
 import { driverRaceClock, raceIncident } from "./raceIncidents";
 import {
@@ -253,6 +253,15 @@ export function buildReplayWindow(
   const byCar = drivers.map((driver) =>
     laps.filter((l) => l.driver.index === driver.index),
   );
+  // F2 records both ERS channels too, as zeros.
+  const ers = hasErs(manifest.formula);
+  const track = (driver: ReplayDriver, timeline: CarTimeline | null) =>
+    replayTrack(
+      driver,
+      timeline && !ers
+        ? { ...timeline, battery: undefined, ersMode: undefined }
+        : timeline,
+    );
   const anchor =
     laps.every((l) => l.trace.frame_id) &&
     frameClock(byCar, nearS, manifest.playerIndex);
@@ -271,7 +280,7 @@ export function buildReplayWindow(
       },
     );
     if (timelines.some(Boolean)) {
-      return drivers.map((driver, i) => replayTrack(driver, timelines[i]));
+      return drivers.map((driver, i) => track(driver, timelines[i]));
     }
   }
   return drivers.map((driver, i): ReplayTrack => {
@@ -293,7 +302,7 @@ export function buildReplayWindow(
     }
     const timeline = buildCarTimeline(timed);
     if (timeline) timeline.maxGapS = MAX_FRAME_GAP_S;
-    return replayTrack(driver, timeline);
+    return track(driver, timeline);
   });
 }
 
@@ -351,6 +360,11 @@ export function locateMoment(moment: ReplayMoment, tracks: ReplayTrack[]) {
   };
 }
 
+/** The chase camera looks where the car pointed this long ago, so a corner
+ * shows the car turning. Read from the recording, a seek and a pause show
+ * the same picture as playing through. */
+const TRAIL_S = 0.16;
+
 export function sampleField(
   tracks: ReplayTrack[],
   atS: number,
@@ -362,6 +376,8 @@ export function sampleField(
     if (!state) return [];
     const { index, color, name, number } = driver;
     const p = mapPoint(geometry, state, timeline.trackLengthM, 0.5);
+    const before =
+      state.yaw === undefined ? null : carStateAt(timeline, atS - TRAIL_S);
     const lap = driver.laps.find((l) => l.lap.lapNumber === state.lap);
     return [
       {
@@ -370,11 +386,16 @@ export function sampleField(
         name,
         number,
         compound: lap?.lap.tyreCompound,
+        trackLengthM: timeline.trackLengthM,
         state,
         time: lap ? atS - lap.startS : undefined,
         x: p.x,
         z: p.y,
         heading: p.angle,
+        trail:
+          before?.yaw === undefined
+            ? p.angle
+            : mapPoint(geometry, before, timeline.trackLengthM, 0.5).angle,
         d: state.d,
         // Runs on over the laps, for anything that turns with the wheels.
         travelled: (state.lap - 1) * timeline.trackLengthM + state.d,
@@ -383,6 +404,7 @@ export function sampleField(
         steer: (steeringAt?.(atS) ?? state.steering) / 100,
         throttle: state.throttle / 100,
         brake: state.brake / 100,
+        rpm: state.rpm,
         battery: state.battery,
         ersMode: state.ersMode,
         positioned:

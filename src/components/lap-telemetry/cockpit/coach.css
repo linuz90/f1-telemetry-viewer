@@ -152,6 +152,13 @@
     bottom: auto;
   }
 }
+/* From outside there is no halo: the car sits lower in the view, and the HUD
+   lies under it. */
+.coach-hud[data-outside] {
+  top: auto;
+  bottom: max(10px, 2.2cqh);
+  translate: -50%;
+}
 /* Dragged: `LapHud` gives its place as shares of the room around it. */
 .coach-hud[data-placed] {
   left: calc(var(--hud-edge) + (100% - 2 * var(--hud-edge)) * var(--hud-x));
@@ -194,11 +201,17 @@
   background: var(--color-chart-compare);
 }
 @media (pointer: coarse) {
-  .lap-coach button {
+  .lap-coach button:not(.replay-tag) {
     min-height: 36px;
     min-width: 36px;
   }
   .coach-help {
+    display: none;
+  }
+}
+/* The followed car is named above the view too: narrow ones keep the trace. */
+@container (max-width: 640px) {
+  .coach-hud-lead {
     display: none;
   }
 }
