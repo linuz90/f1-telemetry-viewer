@@ -9,6 +9,7 @@ import { sunlit, SUNLIT } from "./sunlit";
 import type { RoadRubber } from "./surface";
 import {
   castFar,
+  casts,
   FAR_SHADE,
   FIELD_SHADE,
   type FarShade,
@@ -482,7 +483,7 @@ export function sunlight(renderer: T.WebGLRenderer, light: Lighting) {
   sun.position.copy(light.key);
   const strength = light.shadow;
   const mapPx = shadowPx();
-  if (strength > 0.05) {
+  if (casts(light)) {
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = T.PCFSoftShadowMap;
     renderer.shadowMap.autoUpdate = false;

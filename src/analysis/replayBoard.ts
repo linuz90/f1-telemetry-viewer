@@ -1,6 +1,8 @@
-import type { TelemetrySession } from "../types/telemetry";
+import type { DriverData, TelemetrySession } from "../types/telemetry";
 import type { RecordedLap } from "../utils/lapRecording/types";
-import type { CarTimeline } from "./incidentReplay";
+import { getCompletedStints, getDriverStints } from "../utils/stats/tyres";
+import { withStintFallback } from "../utils/stats/drivers";
+import { carStateAt, type CarTimeline } from "./incidentReplay";
 import { valueAt } from "./lapTelemetryAnalysis";
 import { buildPositionTrace } from "./raceStory";
 import type {
@@ -14,7 +16,8 @@ import type {
 export interface BoardRow {
   driver: ReplayDriver;
   position: number;
-  /** The lap being driven; undefined once a car has stopped for good. */
+  /** The lap being driven, in a race. Undefined on one nobody recorded and
+   * once a car is done. */
   lap?: RecordedLap;
   /** Seconds behind the car ahead: when both last started the same lap, or
    * by the road between them if they have swapped places since. */
@@ -24,15 +27,26 @@ export interface BoardRow {
   status: "running" | "finished" | "out";
 }
 
+/** A car is recorded only once it crosses the line, so for this long into a
+ * race one without samples is still on the grid. */
+const GRID_S = 10;
+
 /**
  * The running order at a moment: by distance driven for the cars on the
- * road, and by the laps they completed for those that are done.
+ * road, and by the laps they completed for those that are done. Outside
+ * races every driver's laps have a clock of their own, so there is none.
  */
 export function raceBoard(
-  { drivers }: Pick<ReplayIndex, "drivers">,
+  { race, drivers }: Pick<ReplayIndex, "race" | "drivers">,
   cars: readonly FieldCar[],
   atS: number,
 ): BoardRow[] {
+  if (!race)
+    return drivers.map((driver, i) => ({
+      driver,
+      position: i + 1,
+      status: "running",
+    }));
   const raceLaps = Math.max(
     ...drivers.map((d) => d.laps.at(-1)!.lap.lapNumber),
   );
@@ -48,23 +62,27 @@ export function raceBoard(
     const current =
       driver.laps.find((l) => l.startS <= atS && l.endS > atS) ??
       (atS < driver.laps[0].startS ? driver.laps[0] : undefined);
-    if (car && current) {
+    const running = { driver, current, status: "running" as const };
+    // Lap distance alone would put a car just over the line a lap back.
+    if (car && current)
       return {
-        driver,
-        current,
-        // Lap distance alone would put a car just over the line a lap back.
+        ...running,
         laps: car.state.lap - 1 + car.state.d / car.trackLengthM,
-        status: "running" as const,
       };
-    }
     if (current) {
+      const { lapNumber } = current.lap;
+      if (lapNumber === 1 && atS - current.startS < GRID_S)
+        return { ...running, laps: -(driver.grid ?? 99) / 1000, waiting: true };
       const share = (atS - current.startS) / (current.endS - current.startS);
-      return {
-        driver,
-        current,
-        laps: current.lap.lapNumber - 1 + Math.max(0, share),
-        status: "running" as const,
-      };
+      return { ...running, laps: lapNumber - 1 + Math.max(0, share) };
+    }
+    if (atS < last.endS) {
+      // Between two recorded laps, on ones nobody recorded.
+      const before = driver.laps.filter((l) => l.endS <= atS).at(-1)!,
+        after = driver.laps.find((l) => l.startS > atS)!;
+      const share = (atS - before.endS) / (after.startS - before.endS);
+      const missing = after.lap.lapNumber - 1 - before.lap.lapNumber;
+      return { ...running, laps: before.lap.lapNumber + share * missing };
     }
     // Lapped cars take the flag a lap or more short of the winner.
     const finished = !!last.lap.lapTime && last.endS >= leaderEndS - 0.001;
@@ -80,7 +98,8 @@ export function raceBoard(
       b.laps - a.laps ||
       a.driver.laps.at(-1)!.endS - b.driver.laps.at(-1)!.endS,
   );
-  return rows.map(({ driver, current, status }, i) => {
+  return rows.map((entry, i) => {
+    const { driver, current, status } = entry;
     const ahead = rows[i - 1];
     const row: BoardRow = {
       driver,
@@ -89,22 +108,26 @@ export function raceBoard(
       status,
     };
     if (!ahead || status === "out" || ahead.status === "out") return row;
+    // Nothing recorded places it: no gap is better than a made-up one.
+    if ("waiting" in entry || (status === "running" && !current)) return row;
+    const lapsDown = Math.floor(ahead.laps - entry.laps);
+    if (lapsDown >= 1) return { ...row, lapsDown };
     // At the flag the last lap's end is what counts, on the road its start.
     const own = current ?? driver.laps.at(-1)!;
     const same = ahead.driver.laps.find(
       (l) => l.lap.lapNumber === own.lap.lapNumber,
     );
-    const lapsDown = Math.floor(ahead.laps - rows[i].laps);
-    if (lapsDown >= 1) row.lapsDown = lapsDown;
-    else if (same) {
-      const gap = current ? own.startS - same.startS : own.endS - same.endS;
-      const car = cars.find((c) => c.index === driver.index),
-        leader = cars.find((c) => c.index === ahead.driver.index);
-      if (gap > 0) row.intervalS = gap;
-      else if (car && leader && car.speed > 0)
-        row.intervalS =
-          (leader.travelled - car.travelled) / Math.max(15, car.speed / 3.6);
-    }
+    const gap = !same
+      ? 0
+      : current
+        ? own.startS - same.startS
+        : own.endS - same.endS;
+    const car = cars.find((c) => c.index === driver.index),
+      leader = cars.find((c) => c.index === ahead.driver.index);
+    if (gap > 0) row.intervalS = gap;
+    else if (car && leader && car.speed > 0)
+      row.intervalS =
+        (leader.travelled - car.travelled) / Math.max(15, car.speed / 3.6);
     return row;
   });
 }
@@ -122,6 +145,43 @@ export interface LapRow {
   contacts: number;
   /** The tyres' run this lap belongs to, counting from 1. */
   stint: number;
+}
+
+/** Which run on a set of tyres each of a driver's laps belongs to, from 1. */
+function stintNumbers(
+  session: TelemetrySession,
+  entry: DriverData | undefined,
+  laps: ReplayDriver["laps"],
+) {
+  // A car that crashed out can get a set of its own for its last, unfinished
+  // lap, with its age back at 0. Nobody stopped for that.
+  const crashed = !laps.at(-1)!.lap.lapTime;
+  const saved = entry ? getDriverStints(withStintFallback(session, entry)) : [];
+  if (saved.length) {
+    const stints = crashed ? getCompletedStints(saved) : saved;
+    return laps.map(({ lap }) =>
+      Math.max(
+        1,
+        stints.filter((stint) => stint["start-lap"] <= lap.lapNumber).length,
+      ),
+    );
+  }
+  let stint = 1;
+  return laps.map(({ lap }, i) => {
+    const before = laps[i - 1]?.lap;
+    const younger =
+      lap.tyreLaps !== undefined &&
+      before?.tyreLaps !== undefined &&
+      lap.tyreLaps < before.tyreLaps;
+    const unfinished = crashed && i === laps.length - 1;
+    if (
+      before &&
+      !unfinished &&
+      (younger || before.tyreCompound !== lap.tyreCompound)
+    )
+      stint++;
+    return stint;
+  });
 }
 
 /** Every recorded lap of a driver, told apart by tyres, pace and incidents. */
@@ -157,24 +217,16 @@ export function lapRows(
         m.atS >= from &&
         m.atS < to,
     ).length;
-  /** Races don't always flag the laps into and out of a stop: fresh tyres do. */
-  const changed = (i: number) => {
-    const before = driver.laps[i - 1]?.lap,
-      after = driver.laps[i]?.lap;
-    return (
-      !!before &&
-      !!after &&
-      (before.tyreCompound !== after.tyreCompound ||
-        (after.tyreLaps ?? 0) < (before.tyreLaps ?? 0))
-    );
-  };
-  let stint = 1;
+  const stints = stintNumbers(session, entry, driver.laps);
+  // Races don't always flag the laps into and out of a stop: new tyres do.
+  // In qualifying they are fitted in the garage.
+  const stopped = (i: number) =>
+    index.race && i > 0 && i < stints.length && stints[i] > stints[i - 1];
   return driver.laps.map(({ lap, startS, endS }, i) => {
-    if (changed(i)) stint++;
     const sc = slowed.get(lap.lapNumber);
     const notes: LapRow["notes"] = [];
-    if (lap.pitInLap || changed(i + 1)) notes.push("Pit in");
-    if (lap.pitOutLap || changed(i)) notes.push("Pit out");
+    if (lap.pitInLap || stopped(i + 1)) notes.push("Pit in");
+    if (lap.pitOutLap || stopped(i)) notes.push("Pit out");
     if (sc === "VIRTUAL_SAFETY_CAR") notes.push("VSC");
     else if (sc && sc !== "NO_SAFETY_CAR") notes.push("SC");
     if (!lap.valid) notes.push("Invalid");
@@ -190,13 +242,15 @@ export function lapRows(
           : undefined,
       notes,
       contacts: contacts(startS, endS),
-      stint,
+      stint: stints[i],
     };
   });
 }
 
 /** Metres between two points of a pedal trace. */
 const STEP_M = 2;
+/** How far from the moment asked for two cars may still be compared, seconds. */
+const SEARCH_S = 40;
 
 /** The followed car's inputs along the road, and another's at the same places. */
 export interface ReplaySeries {
@@ -210,27 +264,33 @@ export interface ReplaySeries {
 }
 
 function alongRoad(timeline: CarTimeline, grid: Float64Array, shiftM: number) {
-  const { t, lap, d, trackLengthM } = timeline;
+  const { t, lap, d, trackLengthM, maxGapS = Infinity } = timeline;
   // Only what takes the car further: one that spins or backs up holds its place.
   const keep: number[] = [],
-    at: number[] = [];
-  let furthest = -Infinity;
+    at: number[] = [],
+    /** Nobody recorded the road between this point and the one before. */
+    unknown: boolean[] = [];
+  let furthest = -Infinity,
+    gap = false;
   for (let i = 0; i < t.length; i++) {
+    gap ||= i > 0 && (t[i] - t[i - 1] > maxGapS || lap[i] - lap[i - 1] > 1);
     const place = (lap[i] - 1) * trackLengthM + d[i] + shiftM;
     if (!(place > furthest)) continue;
     furthest = place;
     keep.push(i);
     at.push(place);
+    unknown.push(gap);
+    gap = false;
   }
   const read = (values: ArrayLike<number>, step = false) => {
     const picked = keep.map((i) => values[i] || 0);
-    return Float32Array.from(grid, (m) =>
-      at.length < 2 || m < at[0] || m > at[at.length - 1]
-        ? Number.NaN
-        : step
-          ? picked[Math.max(0, nearest(at, m))]
-          : valueAt(at, picked, m),
-    );
+    return Float32Array.from(grid, (m) => {
+      if (at.length < 2 || m < at[0] || m > at[at.length - 1])
+        return Number.NaN;
+      const k = nearest(at, m);
+      if (m > at[k] && unknown[k + 1]) return Number.NaN;
+      return step ? picked[k] : valueAt(at, picked, m);
+    });
   };
   const drawn = (values: ArrayLike<number>, step?: boolean) =>
     read(values, step).map((v) => (Number.isFinite(v) ? v : 0));
@@ -255,32 +315,46 @@ function nearest(sorted: readonly number[], x: number) {
   return lo;
 }
 
-/** What the HUD's pedal trace draws: one car, or two compared by place. */
+/**
+ * What the HUD's pedal trace draws: one car, or two compared by place around
+ * the moment `nearS`. A car that stands still has a graph too, an empty one.
+ */
 export function replaySeries(
   own: CarTimeline,
   other?: CarTimeline | null,
-): ReplaySeries | null {
+  nearS = 0,
+): ReplaySeries {
   const { lap, d, trackLengthM } = own;
-  const place = (i: number) => (lap[i] - 1) * trackLengthM + d[i];
   let from = Infinity,
     to = -Infinity;
   for (let i = 0; i < lap.length; i++) {
-    from = Math.min(from, place(i));
-    to = Math.max(to, place(i));
+    const place = (lap[i] - 1) * trackLengthM + d[i];
+    from = Math.min(from, place);
+    to = Math.max(to, place);
   }
-  if (!(to - from > STEP_M)) return null;
   const start = Math.floor(from / STEP_M) * STEP_M;
   const grid = Float64Array.from(
-    { length: Math.ceil((to - start) / STEP_M) + 1 },
+    { length: Math.ceil((to - start) / STEP_M) + 2 },
     (_, i) => start + i * STEP_M,
   );
   const laps = [alongRoad(own, grid, 0)];
   if (other) {
-    // A lapped car is compared where the two are on the road, not in the race.
-    const middle = Math.floor(other.lap.length / 2);
-    const theirs = (other.lap[middle] - 1) * trackLengthM + other.d[middle];
-    const shift = Math.round(((from + to) / 2 - theirs) / trackLengthM);
-    laps.push(alongRoad(other, grid, shift * trackLengthM));
+    // Compared where the two are on the road, whatever lap each is on: read
+    // off one moment, since how many laps each timeline holds says nothing.
+    const place = (timeline: CarTimeline, atS: number) => {
+      const state = carStateAt(timeline, atS);
+      return state ? (state.lap - 1) * trackLengthM + state.d : undefined;
+    };
+    // The nearest moment both were recorded.
+    for (let i = 0; i <= 2 * SEARCH_S; i++) {
+      const atS = nearS + Math.ceil(i / 2) * (i % 2 ? 1 : -1);
+      const mine = place(own, atS),
+        theirs = place(other, atS);
+      if (mine === undefined || theirs === undefined) continue;
+      const shift = Math.round((mine - theirs) / trackLengthM);
+      laps.push(alongRoad(other, grid, shift * trackLengthM));
+      break;
+    }
   }
   return { grid, laps };
 }

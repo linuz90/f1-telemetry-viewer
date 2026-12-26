@@ -151,6 +151,7 @@ export function LapHud({
             ? "overtake"
             : undefined
       }
+      data-over-scene
       data-outside={outside || undefined}
       data-placed={place ? (place.y < 0.5 ? "high" : "low") : undefined}
       style={

@@ -37,6 +37,8 @@ interface Session {
   lapNumber?: number;
   /** Decides what the wheel calls the manual burst; the 2026 car if unsaid. */
   is2026?: boolean;
+  /** Other cars stand on the road with it, and cast shadows. */
+  field?: boolean;
 }
 
 /** The circuit, lighting and driver's cockpit live for the whole replay.
@@ -90,7 +92,7 @@ export function createScene(
   );
   const probe = liveSurroundings();
   const far = farShade(renderer, light),
-    field = fieldShade(renderer, light),
+    field = fieldShade(renderer, light, !!session.field),
     bounce = bounceLight(renderer);
   const paint = fitOut(
     car.root,
@@ -254,13 +256,13 @@ export function createScene(
 
 type Scene = ReturnType<typeof createScene>;
 
-/** The level a lap last settled at, and the highest that kept up: a machine
- * is the same one from lap to lap. */
-let settled = 0,
-  ceiling = LEVELS.length - 1;
+/** The level a view last settled at, and the highest that kept up: a machine
+ * is the same one from visit to visit, but each kind of view asks its own of it. */
+export const paceMemory = () => ({ settled: 0, ceiling: LEVELS.length - 1 });
+const onboard = paceMemory();
 
 /** Draws a scene as well as this machine can afford, and no better. */
-export function paced(stage: Scene) {
+export function paced(stage: Scene, memory: ReturnType<typeof paceMemory>) {
   const slowed = slowdown();
   let tuning = false;
   let level = 0,
@@ -312,8 +314,8 @@ export function paced(stage: Scene) {
       };
       tuning = true;
       const next = pickLevel(
-        settled,
-        ceiling,
+        memory.settled,
+        memory.ceiling,
         (l) => {
           use(l);
           return affords(interval, time);
@@ -324,13 +326,13 @@ export function paced(stage: Scene) {
       );
       tuning = false;
       use(next);
-      settled = next;
+      memory.settled = next;
     },
     /** Call before each frame: steps down when playback falls behind. */
     watch(moving: boolean) {
       if (tuning || !slowed(performance.now(), moving) || !level) return;
-      ceiling = settled = level - 1;
-      use(ceiling);
+      memory.ceiling = memory.settled = level - 1;
+      use(memory.ceiling);
     },
   };
 }
@@ -355,7 +357,7 @@ export function createRenderer(
     stage.unseen.push(ghost.root);
   }
   const tag = new T.Vector3();
-  const pace = paced(stage);
+  const pace = paced(stage, onboard);
   const view = {
     use: pace.use,
     resize: pace.resize,

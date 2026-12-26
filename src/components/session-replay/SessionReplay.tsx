@@ -176,12 +176,15 @@ function Player({
       ? "This event has no recorded lap."
       : "",
   );
+  const across = selected?.drivers.find((i) => i !== driver.index);
+  const other = byIndex(across);
   const { tracks, failed, retry } = useSessionReplay(
     manifest,
     index,
     driver,
     atS,
     pending,
+    across,
   );
   const cars = useMemo(
     () => (tracks ? sampleField(tracks, atS, geometry) : []),
@@ -307,8 +310,6 @@ function Player({
     setAtS(Math.min(lap.endS, lap.startS + 0.1));
   }
   const currentLap = driver.laps.find((l) => l.startS <= atS && l.endS > atS);
-  const across = selected?.drivers.find((i) => i !== driver.index);
-  const other = byIndex(across);
   const rival = cars.find((c) => c.index === across);
   const rivalTimeline = tracks?.find((t) => t.driver === other)?.timeline;
   const missing = selected?.event["involved-drivers"]
@@ -549,8 +550,10 @@ function Player({
                 rival={rival}
                 rivalTimeline={rivalTimeline}
                 row={board.find((row) => row.driver === driver)}
+                tyreLaps={currentLap?.lap.tyreLaps}
                 race={race}
                 atS={atS}
+                nearS={mark ?? undefined}
                 outside={inMap || camera !== "onboard"}
               />
             )}

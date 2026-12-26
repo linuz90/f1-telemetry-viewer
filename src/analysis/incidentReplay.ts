@@ -433,7 +433,7 @@ export function buildFrameTimelines(
     /** A full session has one car's lap timer as a shared time base. */
     clock?: { frames: number[]; seconds: number[] };
     /** Raw laps can be minutes long. Decode only the needed part of them. */
-    span?: readonly [number, number];
+    span?: (car: number) => readonly [number, number];
     /** Frames of the save's `FLASHBACK` messages. */
     flashbackFrames: readonly number[];
     trackLengthM: number;
@@ -483,14 +483,14 @@ export function buildFrameTimelines(
     );
   };
 
-  return cars.map((laps) => {
+  return cars.map((laps, car) => {
     const samples: { lapNumber: number; trace: LapTrace; index: number }[] = [];
     for (const { lapNumber, trace } of [...laps].sort(
       (a, b) => a.lapNumber - b.lapNumber,
     )) {
       const ids = trace.frame_id;
       if (!ids) continue;
-      const span = incident.span;
+      const span = incident.span?.(car);
       // Include a point across each edge so a seek on it can interpolate.
       let from = 0,
         to = ids.length;

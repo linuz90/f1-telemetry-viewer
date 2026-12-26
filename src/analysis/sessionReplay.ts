@@ -37,6 +37,8 @@ export interface ReplayDriver {
   name: string;
   /** The race number on the car. */
   number?: number;
+  /** Where it started the race. */
+  grid?: number;
   color: string;
   laps: ReplayLap[];
 }
@@ -100,6 +102,7 @@ export function indexReplay(
       index: driver.index,
       name: duplicate ? `${name} #${driver.carNumber ?? driver.index}` : name,
       number: driver.carNumber,
+      grid: entry?.["final-classification"]?.["grid-position"] || undefined,
       color: getTeamColor(entry?.team ?? driver.team ?? ""),
       laps,
     });
@@ -241,27 +244,77 @@ function frameClock(byCar: LoadedLap[][], nearS: number, player?: number) {
   return { frames, seconds, eventFrame: frames[i] };
 }
 
+/** What one window worked out that the next can use again: each lap prepared,
+ * and each car's last two tracks with the laps they were joined from. */
+export const replayCache = () => ({
+  laps: new WeakMap<LapTrace, PreparedLap | null>(),
+  cars: new Map<number, { traces: LapTrace[]; track: ReplayTrack }[]>(),
+});
+
+function fieldTrack(
+  { formula }: LapRecordingManifest,
+  driver: ReplayDriver,
+  timeline: CarTimeline | null,
+) {
+  // F2 records both ERS channels too, as zeros.
+  if (timeline && !hasErs(formula))
+    timeline = { ...timeline, battery: undefined, ersMode: undefined };
+  return replayTrack(driver, timeline);
+}
+
+/** A car's whole laps on the race clock, in a save without frame numbers. It
+ * takes some ten milliseconds, so playback does the next window's ahead. */
+export function joinCar(
+  manifest: LapRecordingManifest,
+  driver: ReplayDriver,
+  laps: readonly LoadedLap[],
+  cache: ReturnType<typeof replayCache>,
+): ReplayTrack {
+  const traces = laps.map((l) => l.trace);
+  const known = cache.cars.get(driver.index) ?? [];
+  const same = known.find(
+    (built) =>
+      built.track.driver === driver &&
+      built.traces.length === traces.length &&
+      traces.every((trace, k) => trace === built.traces[k]),
+  );
+  if (same) return same.track;
+  const timed: TimedLap[] = [];
+  for (const { driver: recorded, lap, startS, trace } of laps) {
+    if (!cache.laps.has(trace)) {
+      const prepared = prepareReplayLap(manifest, recorded, lap, trace);
+      if (prepared) {
+        // Use the onboard clock, steadied against late motion packets.
+        prepared.t = prepared.clock;
+        for (const name of ["gear", "throttle", "brake", "steering"] as const)
+          if (!trace[name]?.some(Number.isFinite)) prepared[name].fill(NaN);
+      }
+      cache.laps.set(trace, prepared);
+    }
+    const prepared = cache.laps.get(trace);
+    if (prepared)
+      timed.push({ lapNumber: lap.lapNumber, startS, lap: prepared });
+  }
+  const timeline = buildCarTimeline(timed);
+  if (timeline) timeline.maxGapS = MAX_FRAME_GAP_S;
+  const track = fieldTrack(manifest, driver, timeline);
+  cache.cars.set(driver.index, [{ traces, track }, ...known.slice(0, 1)]);
+  return track;
+}
+
 export function buildReplayWindow(
   manifest: LapRecordingManifest,
   drivers: ReplayDriver[],
   laps: LoadedLap[],
   nearS: number,
   flashbacks: number[],
-  cache = new WeakMap<LapTrace, PreparedLap | null>(),
-  span?: readonly [number, number],
+  cache = replayCache(),
+  /** The seconds to decode, which can differ by car. */
+  span?: (driver: ReplayDriver) => readonly [number, number],
 ) {
   const byCar = drivers.map((driver) =>
     laps.filter((l) => l.driver.index === driver.index),
   );
-  // F2 records both ERS channels too, as zeros.
-  const ers = hasErs(manifest.formula);
-  const track = (driver: ReplayDriver, timeline: CarTimeline | null) =>
-    replayTrack(
-      driver,
-      timeline && !ers
-        ? { ...timeline, battery: undefined, ersMode: undefined }
-        : timeline,
-    );
   const anchor =
     laps.every((l) => l.trace.frame_id) &&
     frameClock(byCar, nearS, manifest.playerIndex);
@@ -273,37 +326,19 @@ export function buildReplayWindow(
       {
         eventFrame: anchor.eventFrame,
         clock: anchor,
-        span,
+        span: span && ((car) => span(drivers[car])),
         flashbackFrames: flashbacks,
         trackLengthM: manifest.trackLengthM,
         ersMaxCapacityJ: manifest.ersMaxCapacityJ,
       },
     );
     if (timelines.some(Boolean)) {
-      return drivers.map((driver, i) => track(driver, timelines[i]));
+      return drivers.map((driver, i) =>
+        fieldTrack(manifest, driver, timelines[i]),
+      );
     }
   }
-  return drivers.map((driver, i): ReplayTrack => {
-    const timed: TimedLap[] = [];
-    for (const { driver, lap, startS, trace } of byCar[i]) {
-      if (!cache.has(trace)) {
-        const prepared = prepareReplayLap(manifest, driver, lap, trace);
-        if (prepared) {
-          // Use the onboard clock, steadied against late motion packets.
-          prepared.t = prepared.clock;
-          for (const name of ["gear", "throttle", "brake", "steering"] as const)
-            if (!trace[name]?.some(Number.isFinite)) prepared[name].fill(NaN);
-        }
-        cache.set(trace, prepared);
-      }
-      const prepared = cache.get(trace);
-      if (prepared)
-        timed.push({ lapNumber: lap.lapNumber, startS, lap: prepared });
-    }
-    const timeline = buildCarTimeline(timed);
-    if (timeline) timeline.maxGapS = MAX_FRAME_GAP_S;
-    return track(driver, timeline);
-  });
+  return drivers.map((driver, i) => joinCar(manifest, driver, byCar[i], cache));
 }
 
 /** Refine the coarse lap-history jump once the actual cars have loaded. */

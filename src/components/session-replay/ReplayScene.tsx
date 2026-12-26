@@ -235,6 +235,22 @@ export function ReplayScene({
     }
   }
   useLayoutEffect(measure, [shot, cars.length > 0]);
+  // The HUD settles where it was dropped once React has drawn it there.
+  useEffect(() => {
+    const view = canvas.current!.parentElement!;
+    const moved = () =>
+      requestAnimationFrame(() => {
+        if (!canvas.current) return;
+        measure();
+        draw();
+      });
+    view.addEventListener("pointerup", moved);
+    view.addEventListener("dblclick", moved);
+    return () => {
+      view.removeEventListener("pointerup", moved);
+      view.removeEventListener("dblclick", moved);
+    };
+  }, []);
   useLayoutEffect(() => {
     latest.current = {
       cars,
@@ -355,7 +371,7 @@ export function ReplayScene({
         <Skeleton className="absolute inset-0 size-full bg-tone-800" />
       )}
       <div className="pointer-events-none absolute inset-0 isolate overflow-hidden *:pointer-events-auto">
-        {drivers.map((d) => (
+        {(labels ? drivers : []).map((d) => (
           <ReplayTag
             key={d.index}
             ref={(el) => {

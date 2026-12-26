@@ -62,7 +62,7 @@ test("the order follows the road, with a gap even just after a pass", () => {
   ];
   // Driver 1 crossed the line second and has since gone by.
   const board = raceBoard(
-    { drivers },
+    { race: true, drivers },
     [car(0, 2, 1900), car(1, 2, 2000), car(2, 1, 3500)],
     118,
   );
@@ -82,7 +82,7 @@ test("cars that took the flag stay classified ahead of one that stopped", () => 
     // Crashed on lap 2.
     driver(2, [{ s: 79 }, { s: 30, lapTime: null }]),
   ];
-  const board = raceBoard({ drivers }, [], 400);
+  const board = raceBoard({ race: true, drivers }, [], 400);
   assert.deepEqual(
     board.map((row) => [row.driver.index, row.status]),
     [
@@ -92,6 +92,124 @@ test("cars that took the flag stay classified ahead of one that stopped", () => 
     ],
   );
   assert.equal(board[1].lapsDown, 1);
+});
+
+test("cars nobody has recorded yet hold their grid places, without a gap", () => {
+  const drivers = [8, 3, 5].map((grid, i) => ({
+    // The quickest lap 1 comes from the back of the grid.
+    ...driver(i, [{ s: 80 + i }, { s: 80 }]),
+    grid,
+  }));
+  // Only pole's car is over the line, two seconds in.
+  const board = raceBoard({ race: true, drivers }, [car(1, 1, 30)], 2);
+  assert.deepEqual(
+    board.map((row) => row.driver.index),
+    [1, 2, 0],
+  );
+  assert.ok(board.every((row) => row.intervalS === undefined));
+});
+
+test("a lap missing from the recording neither ends a car's race nor moves it up", () => {
+  const whole = driver(0, [{ s: 80 }, { s: 80 }, { s: 80 }, { s: 80 }]);
+  const missing = driver(1, [{ s: 81 }, { s: 81 }, { s: 81 }, { s: 81 }]);
+  missing.laps.splice(1, 1);
+  const board = raceBoard(
+    { race: true, drivers: [whole, missing] },
+    [car(0, 2, 2100)],
+    120,
+  );
+  assert.deepEqual(
+    board.map((row) => [row.driver.index, row.status, row.lapsDown]),
+    [
+      [0, "running", undefined],
+      [1, "running", undefined],
+    ],
+  );
+});
+
+test("drivers keep their places outside a race, where their clocks are unrelated", () => {
+  const drivers = [driver(0, [{ s: 70 }]), driver(1, [{ s: 69 }, { s: 68 }])];
+  for (const atS of [10, 100, 500])
+    assert.deepEqual(
+      raceBoard({ race: false, drivers }, [], atS).map((row) => [
+        row.driver.index,
+        row.status,
+      ]),
+      [
+        [0, "running"],
+        [1, "running"],
+      ],
+    );
+});
+
+/** A save's own tyre history for driver 0. */
+const saved = (stints: [from: number, to: number, compound: string][]) =>
+  ({
+    "classification-data": [
+      {
+        index: 0,
+        "driver-name": "Driver 0",
+        "tyre-set-history": stints.map(([from, to, compound]) => ({
+          "tyre-set-key": `set-${from}`,
+          "start-lap": from,
+          "end-lap": to,
+          "stint-length": to - from + 1,
+          "tyre-set-data": { "visual-tyre-compound": compound },
+        })),
+      },
+    ],
+  }) as unknown as TelemetrySession;
+
+test("the save's own stints decide, but not a lap a crash cut short", () => {
+  const hard = { tyreCompound: "Hard" };
+  const drivers = [
+    driver(0, [
+      { s: 80, ...hard, tyreLaps: 0 },
+      { s: 80, ...hard, tyreLaps: 1 },
+      { s: 80, ...hard, tyreLaps: 2 },
+      { s: 20, ...hard, tyreLaps: 0, lapTime: null },
+    ]),
+  ];
+  const index = { race: true, drivers, moments: [] };
+  for (const session of [
+    saved([
+      [1, 3, "Hard"],
+      [4, 4, "Hard"],
+    ]),
+    { "classification-data": [] } as unknown as TelemetrySession,
+  ]) {
+    const rows = lapRows(session, index, drivers[0]);
+    assert.deepEqual(
+      rows.map((row) => row.stint),
+      [1, 1, 1, 1],
+    );
+    assert.ok(rows.every((row) => !row.notes.length));
+  }
+});
+
+test("a new set of the same compound in qualifying is a stint, not a stop", () => {
+  const soft = { tyreCompound: "Soft", tyreLaps: 0 };
+  const drivers = [
+    driver(0, [
+      { s: 70, ...soft },
+      { s: 69, ...soft },
+    ]),
+  ];
+  const rows = lapRows(
+    saved([
+      [1, 1, "Soft"],
+      [2, 2, "Soft"],
+    ]),
+    { race: false, drivers, moments: [] },
+    drivers[0],
+  );
+  assert.deepEqual(
+    rows.map((row) => [row.stint, row.notes.length]),
+    [
+      [1, 0],
+      [2, 0],
+    ],
+  );
 });
 
 test("a change of tyres starts a stint and marks the laps either side", () => {
@@ -156,6 +274,70 @@ test("two cars' pedals meet at the same place on the road, even a lap apart", ()
   assert.ok(gap !== null && Math.abs(gap - 1) < 0.05, `gap ${gap}`);
 });
 
+test("the other car is compared at the moment, however many laps are loaded", () => {
+  const own = steady(LAP_M + 1000, 50, 1500);
+  const near = steady(LAP_M + 1050, 50, 1500);
+  // Its lap before is loaded too, which puts most of its samples a lap back.
+  const before = steady(1000, 50, 1500);
+  const some = near.d.length / 2;
+  const join = (
+    key: "d" | "speed" | "throttle" | "brake" | "steering" | "gear",
+  ) => Float64Array.from([...before[key], ...near[key].slice(0, some)]);
+  const other: CarTimeline = {
+    ...near,
+    t: Float64Array.from(
+      [...before.t].map((t) => t - 60).concat(...near.t.slice(0, some)),
+    ),
+    lap: Int16Array.from([...before.lap, ...near.lap.slice(0, some)]),
+    d: join("d"),
+    speed: join("speed"),
+    throttle: join("throttle"),
+    brake: join("brake"),
+    steering: join("steering"),
+    gear: join("gear"),
+  };
+  const gap = gapTo(replaySeries(own, other, 10), LAP_M + 1500, own.t[125]);
+  assert.ok(gap !== null && Math.abs(gap - 1) < 0.05, `gap ${gap}`);
+});
+
+test("nothing is read across a stretch nobody recorded", () => {
+  const own = steady(LAP_M + 1000, 50, 1500);
+  const whole = steady(LAP_M + 1050, 50, 1500);
+  const keep = [...whole.d.keys()].filter(
+    (i) => whole.d[i] < 1480 || whole.d[i] > 1580,
+  );
+  const pick = (values: Float64Array) =>
+    Float64Array.from(keep, (i) => values[i]);
+  const other: CarTimeline = {
+    ...whole,
+    maxGapS: 0.25,
+    t: pick(whole.t),
+    lap: Int16Array.from(keep, (i) => whole.lap[i]),
+    d: pick(whole.d),
+    speed: pick(whole.speed),
+    throttle: pick(whole.throttle).fill(100),
+    brake: pick(whole.brake),
+    steering: pick(whole.steering),
+    gear: pick(whole.gear),
+  };
+  const series = replaySeries(own, other, 10);
+  const at = (m: number) => Math.round((m - series.grid[0]) / 2);
+  assert.equal(gapTo(series, LAP_M + 1530, 10), null);
+  assert.notEqual(gapTo(series, LAP_M + 1700, 14), null);
+  assert.equal(series.laps[1].channels.throttle[at(LAP_M + 1530)], 0);
+  assert.equal(series.laps[1].channels.throttle[at(LAP_M + 1700)], 100);
+});
+
+test("a car standing still keeps its instruments, over an empty graph", () => {
+  const still = steady(1000, 50, 0);
+  const { grid, laps } = replaySeries({
+    ...still,
+    d: new Float64Array(still.d.length).fill(1000),
+  });
+  assert.ok(grid.length >= 2);
+  assert.ok(laps[0].channels.throttle.every((v) => v === 0));
+});
+
 test("rubber lies where cars drove, darkest where they worked their tyres", () => {
   const widths = new Array(200).fill(12);
   const station = [0, 100, 101, 200],
@@ -182,13 +364,23 @@ test("the racing line comes from different drivers' clean laps", () => {
       lapNumber,
       lapTime,
       complete: true,
+      valid: true,
       pitInLap: false,
       pitOutLap: false,
       ...more,
     }) as RecordedLap;
   const manifest = {
     drivers: [
-      { index: 0, name: "", laps: [lap(1, 60), lap(2, 70), lap(3, 71)] },
+      {
+        index: 0,
+        name: "",
+        laps: [
+          lap(1, 60),
+          lap(2, 70),
+          lap(3, 71),
+          lap(4, 65, { valid: false }),
+        ],
+      },
       {
         index: 1,
         name: "",

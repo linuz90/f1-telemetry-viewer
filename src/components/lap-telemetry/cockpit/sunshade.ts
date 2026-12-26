@@ -10,11 +10,18 @@ const UNIT = new T.Matrix4()
 /** Phones haven't the memory for maps this fine. */
 const small = () => matchMedia("(pointer: coarse)").matches;
 
+/** Under cloud and floodlights nothing is dark enough to be worth a map. */
+export const casts = (light: Lighting) => light.shadow > 0.05;
+
 function depthMap(px: number, type: T.TextureDataType) {
   const depth = new T.DepthTexture(px, px, type);
   depth.compareFunction = T.LessEqualCompare;
   depth.minFilter = depth.magFilter = T.LinearFilter;
-  const target = new T.WebGLRenderTarget(px, px, { depthTexture: depth });
+  // Only the depth is read: a byte of colour is the least a target can have.
+  const target = new T.WebGLRenderTarget(px, px, {
+    depthTexture: depth,
+    format: T.RedFormat,
+  });
   return { depth, target };
 }
 
@@ -55,7 +62,7 @@ export function castFar(shader: { fragmentShader: string }) {
 
 /** Draws the shadows of the whole circuit once. */
 export function farShade(renderer: T.WebGLRenderer, light: Lighting) {
-  const px = small() ? 2048 : 4096;
+  const px = !casts(light) ? 1 : small() ? 2048 : 4096;
   // Two bytes of depth over a kilometre of light is 2 cm, and half the memory.
   const { depth, target } = depthMap(px, T.UnsignedShortType);
   const uniforms = {
@@ -198,8 +205,13 @@ export const FIELD_SHADE = `
  }
 `;
 
-export function fieldShade(renderer: T.WebGLRenderer, light: Lighting) {
-  const px = small() ? 1024 : 2048;
+/** `cars` is whether any will ever cast one. */
+export function fieldShade(
+  renderer: T.WebGLRenderer,
+  light: Lighting,
+  cars: boolean,
+) {
+  const px = !cars || !casts(light) ? 1 : small() ? 1024 : 2048;
   const maps = REACH_M.map((reach) => {
     const camera = new T.OrthographicCamera(
       -reach,
@@ -256,8 +268,9 @@ export function fieldShade(renderer: T.WebGLRenderer, light: Lighting) {
       look: { x: number; z: number },
     ) {
       casters.children = [...bodies];
-      uniforms.fieldShadow.value = casters.children.length ? light.shadow : 0;
-      if (uniforms.fieldShadow.value < 0.01) return;
+      uniforms.fieldShadow.value =
+        casters.children.length && casts(light) ? light.shadow : 0;
+      if (!uniforms.fieldShadow.value) return;
       for (const body of casters.children) {
         body.updateMatrixWorld();
         if (known.has(body)) continue;

@@ -8,7 +8,7 @@ import {
 } from "../../../analysis/lapCoach";
 import type { Circuit } from "./circuit";
 import { fieldCars, type ReplayPose } from "./fieldCars";
-import { createScene, paced } from "./renderer";
+import { createScene, paced, paceMemory } from "./renderer";
 import type { ReplayView } from "./replayCamera";
 
 /** Where a car's tag goes in the view, 0 to 1, and how far off the car is. */
@@ -80,6 +80,8 @@ function aim(
   camera.updateProjectionMatrix();
 }
 
+const memory = paceMemory();
+
 export function createReplayRenderer(
   canvas: HTMLCanvasElement,
   track: Circuit,
@@ -93,9 +95,14 @@ export function createReplayRenderer(
   },
 ) {
   const spec = carSpec(session.formula);
-  const stage = createScene(canvas, track, { spec, wear: [] }, session);
+  const stage = createScene(
+    canvas,
+    track,
+    { spec, wear: [] },
+    { ...session, field: true },
+  );
   const grid = fieldCars(stage, spec);
-  const pace = paced(stage);
+  const pace = paced(stage, memory);
   const external = new T.PerspectiveCamera(43, 16 / 9, 0.11, 9000);
   stage.driver.add(external);
   const point = new T.Vector3();

@@ -23,6 +23,7 @@ export function rubberLaps(manifest: LapRecordingManifest) {
         .filter(
           (lap) =>
             lap.complete &&
+            lap.valid &&
             lap.lapTime &&
             !lap.pitInLap &&
             !lap.pitOutLap &&
