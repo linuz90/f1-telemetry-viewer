@@ -3,8 +3,11 @@ import test from "node:test";
 import {
   buildReplayWindow,
   indexReplay,
+  joinCar,
+  joins,
   lapsInView,
   locateMoment,
+  replayCache,
   sampleField,
 } from "../src/analysis/sessionReplay";
 import {
@@ -505,4 +508,143 @@ test("an overhead orbit stays upright through dragging and reopening its link", 
     preset("onboard"),
   );
   assert.equal(orbitParam(preset("chase")), null);
+});
+
+test("only cars with a battery show one, though F2 records its channels as zeros", () => {
+  const at = (formula: string) => {
+    const recording = {
+      ...manifest("Race", [[recordedLap(1, 60_000)]]),
+      formula,
+    };
+    const { drivers } = indexReplay(
+      session("Race", [driver(0, [60_000])]),
+      recording,
+    );
+    const trace = {
+      ...framedTrace([1000, 1001, 1002, 1003], 0, [10, 11, 12, 13], 4),
+      "ers.store_energy_j": new Float32Array(4),
+      "ers.deploy_mode": new Float32Array(4),
+    };
+    const tracks = buildReplayWindow(
+      recording,
+      drivers,
+      [{ ...drivers[0].laps[0], trace }],
+      0,
+      [],
+    );
+    return sampleField(tracks, 0.03, geometry)[0];
+  };
+  assert.equal(at("F1 26").battery, 0);
+  assert.equal(at("F2").battery, undefined);
+  assert.equal(at("F2").ersMode, undefined);
+});
+
+test("a car prepared ahead is used again, whichever copy of its lap turns up", () => {
+  const recording = manifest("Race", [
+    [recordedLap(1, 60_000), recordedLap(2, 60_000)],
+  ]);
+  const { drivers } = indexReplay(
+    session("Race", [driver(0, [60_000, 60_000])]),
+    recording,
+  );
+  const n = 400;
+  const [one, two] = drivers[0].laps.map((lap) => ({
+    ...lap,
+    trace: {
+      lap_distance: Float32Array.from({ length: n }, (_, i) => i * 10),
+      lap_time_ms: Float32Array.from({ length: n }, (_, i) => 1 + i * 150),
+      speed: new Float32Array(n).fill(240),
+    } as LapTrace,
+  }));
+  const cache = replayCache();
+  const ahead = joinCar(recording, drivers[0], [one, two], cache);
+  assert.ok(ahead.timeline);
+  // TanStack copies the object around the arrays, and lists laps as it likes.
+  const copy = { ...one, trace: { ...one.trace } };
+  assert.equal(joinCar(recording, drivers[0], [two, copy], cache), ahead);
+  assert.notEqual(joinCar(recording, drivers[0], [one], cache), ahead);
+});
+
+test("rewinding over a lap line finds the car as it was left", () => {
+  const times = [60_000, 60_000, 60_000, 60_000];
+  const recording = manifest("Race", [
+    times.map((ms, i) => recordedLap(i + 1, ms)),
+  ]);
+  const { drivers } = indexReplay(
+    session("Race", [driver(0, times)]),
+    recording,
+  );
+  const n = 400;
+  const laps = drivers[0].laps.map((lap) => ({
+    ...lap,
+    trace: {
+      lap_distance: Float32Array.from({ length: n }, (_, i) => i * 10),
+      lap_time_ms: Float32Array.from({ length: n }, (_, i) => 1 + i * 150),
+    } as LapTrace,
+  }));
+  const cache = replayCache();
+  const at = (i: number) => joinCar(recording, drivers[0], [laps[i]], cache);
+  // On the second lap, with the third and the first ready either side.
+  const [second, , first] = [at(1), at(2), at(0)];
+  assert.equal(at(0), first, "back over the line");
+  assert.equal(at(1), second, "and forwards again");
+  // Driving on lets go of what is furthest behind.
+  at(2);
+  at(3);
+  assert.notEqual(at(0), first);
+});
+
+test("a lap without a position doesn't join ones that have it", () => {
+  const whole = framedTrace([1, 2, 3], 0, [1, 2, 3], 4);
+  const { "motion.position.x": _, ...without } = whole;
+  assert.equal(joins(whole, [whole]), true);
+  assert.equal(joins(without, [whole]), false);
+  assert.equal(joins(whole, [without]), true, "there is nothing to lose");
+  assert.equal(joins(without, []), true);
+  // A track needs most of a channel, so a few samples of it are none.
+  const n = 100;
+  const lap = (positioned: number) =>
+    ({
+      lap_distance: new Float32Array(n),
+      "motion.position.x": Float32Array.from({ length: n }, (_, i) =>
+        i < positioned ? i : NaN,
+      ),
+    }) as LapTrace;
+  assert.equal(joins(lap(10), [lap(n)]), false);
+  assert.equal(joins(lap(95), [lap(n)]), true);
+  const { frame_id: _frames, ...unframed } = whole;
+  assert.equal(joins(unframed, [whole]), false);
+});
+
+test("the shared clock reads laps in order, however they were loaded", () => {
+  const save = session("Race", [driver(0, [60_000, 60_000])]);
+  const recording = manifest("Race", [
+    [recordedLap(1, 60_000), recordedLap(2, 60_000)],
+  ]);
+  const { drivers } = indexReplay(save, recording);
+  const [first, second] = drivers[0].laps;
+  // The game ran at 50 frames a second, then at 100.
+  const lap = (from: number, frameMs: number) => {
+    const frames = Array.from({ length: 60_000 / frameMs }, (_, i) => from + i);
+    return {
+      ...framedTrace(
+        frames,
+        0,
+        frames.map((f) => ((f - from) * frameMs * TRACK_LENGTH_M) / 60_000),
+        4,
+      ),
+      lap_time_ms: Float32Array.from(frames, (f) => (f - from + 1) * frameMs),
+    };
+  };
+  const laps = [
+    { ...first, trace: lap(1000, 20) },
+    { ...second, trace: lap(4000, 10) },
+  ];
+  const read = (order: typeof laps) =>
+    sampleField(
+      buildReplayWindow(recording, drivers, order, 68, []),
+      50,
+      geometry,
+    )[0].d;
+  assert.equal(read([laps[1], laps[0]]), read(laps));
 });

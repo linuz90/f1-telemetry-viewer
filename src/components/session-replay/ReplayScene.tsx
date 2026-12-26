@@ -10,8 +10,14 @@ import {
 } from "react";
 import type { FieldCar, ReplayDriver } from "../../analysis/sessionReplay";
 import { lapConditions } from "../../analysis/lapConditions";
-import type { TrackMapGeometry } from "../../analysis/trackMap";
-import type { LapRecordingManifest } from "../../utils/lapRecording/types";
+import { rubberPass, type RoadEdges } from "../../analysis/lapCoach";
+import { rubberLaps } from "../../analysis/rubber";
+import { toMapFrame, type TrackMapGeometry } from "../../analysis/trackMap";
+import { useLapTraces } from "../../hooks/useLapRecordings";
+import type {
+  LapRecordingManifest,
+  LapTrace,
+} from "../../utils/lapRecording/types";
 import { getTrackId } from "../../utils/tracks";
 import { cn } from "../../utils/cn";
 import { cockpitQueryOptions } from "../lap-telemetry/LapStage";
@@ -21,6 +27,7 @@ import type { createReplayRenderer } from "../lap-telemetry/cockpit/replay";
 import { preset, type ReplayView } from "../lap-telemetry/cockpit/replayCamera";
 import { useCameraGestures } from "./ReplayCameraControls";
 import { Skeleton } from "../ui/Skeleton";
+import { placeTags, ReplayTag, type Box } from "./ReplayTags";
 
 export function FieldMap({
   geometry,
@@ -84,12 +91,37 @@ export function FieldMap({
   );
 }
 
+/** A recorded lap in the drawn road's own frame. */
+function drivenPass(
+  edges: RoadEdges,
+  { trackLengthM }: LapRecordingManifest,
+  { data }: TrackMapGeometry,
+  trace: LapTrace,
+) {
+  const none = new Float32Array(0);
+  const read = (name: string) => trace[name] ?? none;
+  const z = read("motion.position.z");
+  const places = Array.from(read("motion.position.x"), (x, i) =>
+    toMapFrame(data, x, z[i]),
+  );
+  return rubberPass(edges, trackLengthM, {
+    d: read("lap_distance"),
+    x: places.map(([x]) => x),
+    z: places.map(([, y]) => y),
+    speed: read("speed"),
+    throttle: read("throttle"),
+    brake: read("brake"),
+  });
+}
+
 type View = ReturnType<typeof createReplayRenderer>;
 export function ReplayScene({
   manifest,
+  geometry,
   cars,
   driver,
   drivers,
+  positions,
   shot,
   setShot,
   moving,
@@ -98,9 +130,12 @@ export function ReplayScene({
   labels,
 }: {
   manifest: LapRecordingManifest;
+  geometry: TrackMapGeometry;
   cars: FieldCar[];
   driver: ReplayDriver;
   drivers: ReplayDriver[];
+  /** The running order, in a race. */
+  positions?: ReadonlyMap<number, number>;
   shot: ReplayView;
   setShot: Dispatch<SetStateAction<ReplayView>>;
   moving: boolean;
@@ -112,22 +147,68 @@ export function ReplayScene({
   const { data, isError } = useQuery({
     queryKey: ["session-circuit", layout],
     queryFn: async ({ client }) => {
-      const [{ track }, { createReplayRenderer }] = await Promise.all([
-        client.fetchQuery(cockpitQueryOptions(layout)),
-        import("../lap-telemetry/cockpit/replay"),
-      ]);
-      return { track, createReplayRenderer };
+      const [{ track, interval }, { createReplayRenderer }] = await Promise.all(
+        [
+          client.fetchQuery(cockpitQueryOptions(layout)),
+          import("../lap-telemetry/cockpit/replay"),
+        ],
+      );
+      return { track, interval, createReplayRenderer };
     },
     staleTime: Infinity,
     retry: false,
   });
+  // The racing line is the field's own: its best laps, laid as rubber. They
+  // load beside the scene, which is worth seeing before them.
+  const refs = useMemo(
+    () =>
+      rubberLaps(manifest).map((lap) => ({
+        recordingSlug: manifest.id,
+        ...lap,
+      })),
+    [manifest],
+  );
+  const best = useLapTraces(refs);
+  const passes = useMemo(() => {
+    if (!data || best.some((lap) => !lap.trace && !lap.error)) return;
+    return best.flatMap(({ trace }) =>
+      trace?.["motion.position.x"]
+        ? [drivenPass(data.track.edges, manifest, geometry, trace)]
+        : [],
+    );
+  }, [data, best, manifest, geometry]);
   const canvas = useRef<HTMLCanvasElement>(null);
   const { camera } = shot;
   useCameraGestures(canvas, camera, setShot);
   const view = useRef<View | null>(null);
   const tags = useRef(new Map<number, HTMLButtonElement>());
+  const taken = useRef<Box[]>([]);
+  // Measured when the layout can have changed, never while the cars move.
+  const over = () =>
+    canvas.current!.parentElement!.querySelectorAll("[data-over-scene]");
+  function measure() {
+    const el = canvas.current!;
+    const view = el.getBoundingClientRect();
+    taken.current = [...over()].map((part) => {
+      const { left, right, top, bottom } = part.getBoundingClientRect();
+      return {
+        left: left - view.left,
+        right: right - view.left,
+        top: top - view.top,
+        bottom: bottom - view.top,
+      };
+    });
+  }
   const [drawn, setDrawn] = useState(false);
-  const latest = useRef({ cars, driver, shot, moving, onFailure, labels });
+  const latest = useRef({
+    cars,
+    driver,
+    shot,
+    moving,
+    onFailure,
+    labels,
+    passes,
+  });
 
   function draw() {
     const renderer = view.current;
@@ -140,48 +221,77 @@ export function ReplayScene({
         shot,
         moving,
       );
-      for (const tag of tags.current.values()) tag.hidden = true;
-      const visible: { x: number; y: number }[] = [];
-      const canvasEl = canvas.current!;
-      const w = canvasEl.clientWidth,
-        h = canvasEl.clientHeight;
-      if (labels)
-        for (const point of points) {
-          const { index, x } = point;
-          // From overhead the projection lands on the driver's helmet.
-          // Keep tags on the far side of the nose, clear of an impact.
-          const y = point.y - (shot.camera === "overhead" ? 0.15 : 0);
-          if (
-            shot.camera === "overhead" &&
-            Math.abs(x - 0.5) * w < 50 + w * 0.045 &&
-            Math.abs(y - 0.5) < 0.15
-          )
-            continue;
-          const tag = tags.current.get(index);
-          if (
-            !tag ||
-            x * w < 48 ||
-            x * w > w - 48 ||
-            y * h < 35 ||
-            visible.some(
-              (p) => Math.abs(p.x - x) * w < 95 && Math.abs(p.y - y) * h < 23,
-            )
-          )
-            continue;
-          tag.style.left = `${x * 100}%`;
-          tag.style.top = `${y * 100}%`;
-          tag.hidden = false;
-          visible.push({ x, y });
-        }
+      // The HUD and the map come and go with the car they are about.
+      if (over().length !== taken.current.length) measure();
+      const { clientWidth: width, clientHeight: height } = canvas.current!;
+      placeTags(tags.current, labels ? points : [], {
+        width,
+        height,
+        overhead: shot.camera === "overhead",
+        taken: taken.current,
+      });
       setDrawn(true);
-    } catch {
+    } catch (error) {
+      console.error("The replay scene failed to draw", error);
       onFailure();
     }
   }
+  useLayoutEffect(measure, [shot]);
+  // The HUD settles where it was dropped once React has drawn it there.
+  useEffect(() => {
+    const view = canvas.current!.parentElement!;
+    const moved = () =>
+      requestAnimationFrame(() => {
+        if (!canvas.current) return;
+        measure();
+        draw();
+      });
+    view.addEventListener("pointerup", moved);
+    view.addEventListener("dblclick", moved);
+    return () => {
+      view.removeEventListener("pointerup", moved);
+      view.removeEventListener("dblclick", moved);
+    };
+  }, []);
   useLayoutEffect(() => {
-    latest.current = { cars, driver, shot, moving, onFailure, labels };
+    latest.current = {
+      cars,
+      driver,
+      shot,
+      moving,
+      onFailure,
+      labels,
+      passes,
+    };
     draw();
-  }, [cars, driver, shot, moving, onFailure, labels]);
+  }, [cars, driver, shot, moving, onFailure, labels, passes]);
+  useEffect(() => {
+    if (!passes) return;
+    view.current?.layRubber(passes);
+    draw();
+  }, [passes]);
+  // How fine a picture the machine can draw depends on its size and on how
+  // many cars are about, so a new size is timed again at the next pause.
+  const untuned = useRef(true);
+  function tune() {
+    const { cars, driver, shot, moving } = latest.current;
+    if (!view.current || !data || !untuned.current || moving) return;
+    const positioned = cars.filter((c) => c.positioned);
+    if (!positioned.some((c) => c.index === driver.index)) return;
+    untuned.current = false;
+    try {
+      view.current.tune(positioned, driver.index, shot, data.interval);
+    } catch (error) {
+      console.error("The replay scene failed to draw", error);
+      latest.current.onFailure();
+      return;
+    }
+    draw();
+  }
+  const ready = cars.length > 0;
+  useEffect(() => {
+    if (!moving && ready) tune();
+  }, [moving, ready]);
   useEffect(() => {
     if (isError) {
       latest.current.onFailure();
@@ -203,25 +313,39 @@ export function ReplayScene({
       latest.current.onFailure();
     };
     el.addEventListener("webglcontextlost", lost);
+    let settling = 0;
     const observer = new ResizeObserver(() => {
       if (!el.clientWidth || !el.clientHeight) return;
       try {
-        view.current ??= data.createReplayRenderer(el, data.track, {
-          layout,
-          formula: manifest.formula,
-          trackLengthM: manifest.trackLengthM,
-          timeOfDay: light.timeOfDay,
-          weather: light.weather === "Overcast" ? "Overcast" : "Light Cloud",
-          is2026: isF126(manifest),
-        });
+        if (!view.current) {
+          view.current = data.createReplayRenderer(el, data.track, {
+            layout,
+            formula: manifest.formula,
+            trackLengthM: manifest.trackLengthM,
+            timeOfDay: light.timeOfDay,
+            // Unsaid, the sky is drawn clear, as in Lap telemetry.
+            weather: /rain|storm/i.test(light.weather ?? "")
+              ? undefined
+              : light.weather,
+            is2026: isF126(manifest),
+          });
+          const { passes } = latest.current;
+          if (passes) view.current.layRubber(passes);
+        }
         view.current.resize(el.clientWidth, el.clientHeight);
+        measure();
         draw();
-      } catch {
+        untuned.current = true;
+        clearTimeout(settling);
+        settling = window.setTimeout(tune, 250);
+      } catch (error) {
+        console.error("The replay scene failed to start", error);
         latest.current.onFailure();
       }
     });
     observer.observe(el);
     return () => {
+      clearTimeout(settling);
       observer.disconnect();
       el.removeEventListener("webglcontextlost", lost);
       view.current?.dispose();
@@ -248,26 +372,22 @@ export function ReplayScene({
       {!drawn && (
         <Skeleton className="absolute inset-0 size-full bg-tone-800" />
       )}
-      {drivers.map((d) => (
-        <button
-          type="button"
-          ref={(el) => {
-            if (el) tags.current.set(d.index, el);
-            else tags.current.delete(d.index);
-          }}
-          key={d.index}
-          hidden
-          onClick={() => select(d)}
-          aria-label={`Follow ${d.name}`}
-          className="absolute flex max-w-24 -translate-x-1/2 -translate-y-[130%] items-center gap-1 rounded bg-black/70 px-1.5 py-0.5 text-2xs font-medium text-white hover:bg-black"
-        >
-          <span
-            className="size-1.5 shrink-0 rounded-full"
-            style={{ background: d.color }}
+      <div className="pointer-events-none absolute inset-0 isolate overflow-hidden *:pointer-events-auto">
+        {(labels ? drivers : []).map((d) => (
+          <ReplayTag
+            key={d.index}
+            ref={(el) => {
+              if (el) tags.current.set(d.index, el);
+              else tags.current.delete(d.index);
+            }}
+            car={cars.find((c) => c.index === d.index)}
+            name={d.name}
+            color={d.color}
+            position={positions?.get(d.index)}
+            select={() => select(d)}
           />
-          <span className="truncate">{d.name}</span>
-        </button>
-      ))}
+        ))}
+      </div>
     </>
   );
 }

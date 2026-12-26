@@ -1,5 +1,6 @@
 import type { RaceControlEvent, TelemetrySession } from "../types/telemetry";
 import type {
+  LapChannel,
   LapRecordingManifest,
   LapTrace,
   RecordedDriver,
@@ -7,9 +8,13 @@ import type {
 } from "../utils/lapRecording/types";
 import { getTeamColor } from "../utils/colors";
 import { getRaceControlEvents } from "../utils/raceControl";
-import { isRaceSessionType } from "../utils/sessionTypes";
+import { hasErs, isRaceSessionType } from "../utils/sessionTypes";
 import { curveThrough, eased } from "./carMotion";
-import { driverRaceClock, raceIncident } from "./raceIncidents";
+import {
+  driverRaceClock,
+  raceIncident,
+  type DriverRaceClock,
+} from "./raceIncidents";
 import {
   MAX_FRAME_GAP_S,
   buildCarTimeline,
@@ -21,7 +26,12 @@ import {
   type CarTimeline,
   type TimedLap,
 } from "./incidentReplay";
-import { lowerBound, valueAt, type PreparedLap } from "./lapTelemetryAnalysis";
+import {
+  lowerBound,
+  RECORDED_MIN_SHARE,
+  valueAt,
+  type PreparedLap,
+} from "./lapTelemetryAnalysis";
 import { mapPoint } from "./replayGeometry";
 import type { TrackMapGeometry } from "./trackMap";
 
@@ -35,6 +45,13 @@ export interface ReplayLap {
 export interface ReplayDriver {
   index: number;
   name: string;
+  /** The race number on the car. */
+  number?: number;
+  /** Where it started the race. */
+  grid?: number;
+  /** When it ended each of its laps by the save's own history, which holds
+   * ones the recording lacks. */
+  lapEndsS?: number[];
   color: string;
   laps: ReplayLap[];
 }
@@ -43,6 +60,13 @@ export interface ReplayMoment {
   event: RaceControlEvent;
   atS: number;
   drivers: number[];
+}
+
+function lapEnds(clock: DriverRaceClock) {
+  const ends: number[] = [];
+  for (let endS; (endS = clock.lapStartS(ends.length + 2)) !== undefined; )
+    ends.push(endS);
+  return ends;
 }
 
 /** Manifests supplied by a host need not be in lap order. */
@@ -97,6 +121,9 @@ export function indexReplay(
     drivers.push({
       index: driver.index,
       name: duplicate ? `${name} #${driver.carNumber ?? driver.index}` : name,
+      number: driver.carNumber,
+      grid: entry?.["final-classification"]?.["grid-position"] || undefined,
+      lapEndsS: race ? lapEnds(clock) : undefined,
       color: getTeamColor(entry?.team ?? driver.team ?? ""),
       laps,
     });
@@ -238,17 +265,116 @@ function frameClock(byCar: LoadedLap[][], nearS: number, player?: number) {
   return { frames, seconds, eventFrame: frames[i] };
 }
 
+/** What one window worked out that the next can use again: each lap prepared,
+ * and each car's last three tracks with the laps they were joined from. */
+export const replayCache = () => ({
+  laps: new WeakMap<object, PreparedLap | null>(),
+  cars: new Map<number, { traces: object[]; track: ReplayTrack }[]>(),
+});
+/** Tells one lap's trace from another's. The query cache can hand out a copy
+ * of the object that holds the arrays, but never of the arrays. */
+const traceKey = (trace: LapTrace): object => trace.lap_distance ?? trace;
+
+/** Channels a car has only when every lap joined into its track does. Without
+ * frame numbers the whole field loses its common clock. */
+const SHARED_CHANNELS: readonly LapChannel[] = [
+  "frame_id",
+  "motion.position.x",
+  "motion.position.z",
+  "motion.yaw",
+  "ers.store_energy_j",
+  "ers.store_energy",
+  "ers.deploy_mode",
+  "engine_rpm",
+];
+/** Whether a lap nobody needs can join those on screen without costing them a
+ * channel it was recorded without. */
+export function joins(trace: LapTrace, onScreen: readonly LapTrace[]) {
+  // As much of it as a track needs to use it.
+  const has = (of: LapTrace, name: LapChannel) => {
+    const values = of[name];
+    if (!values?.length) return false;
+    let finite = 0;
+    for (const value of values) if (Number.isFinite(value)) finite++;
+    return finite >= values.length * RECORDED_MIN_SHARE;
+  };
+  return onScreen.every((own) =>
+    SHARED_CHANNELS.every((name) => !has(own, name) || has(trace, name)),
+  );
+}
+
+function fieldTrack(
+  { formula }: LapRecordingManifest,
+  driver: ReplayDriver,
+  timeline: CarTimeline | null,
+) {
+  // F2 records both ERS channels too, as zeros.
+  if (timeline && !hasErs(formula))
+    timeline = { ...timeline, battery: undefined, ersMode: undefined };
+  return replayTrack(driver, timeline);
+}
+
+/** A car's whole laps on the race clock, in a save without frame numbers. It
+ * takes some ten milliseconds, so playback does the next window's ahead. */
+export function joinCar(
+  manifest: LapRecordingManifest,
+  driver: ReplayDriver,
+  laps: readonly LoadedLap[],
+  cache: ReturnType<typeof replayCache>,
+): ReplayTrack {
+  const ordered = [...laps].sort((a, b) => a.startS - b.startS);
+  const traces = ordered.map((l) => traceKey(l.trace));
+  const known = cache.cars.get(driver.index) ?? [];
+  const same = known.find(
+    (built) =>
+      built.track.driver === driver &&
+      built.traces.length === traces.length &&
+      traces.every((trace, k) => trace === built.traces[k]),
+  );
+  const others = known.filter((built) => built !== same);
+  if (same) {
+    cache.cars.set(driver.index, [same, ...others]);
+    return same.track;
+  }
+  const timed: TimedLap[] = [];
+  for (const { driver: recorded, lap, startS, trace } of ordered) {
+    const key = traceKey(trace);
+    if (!cache.laps.has(key)) {
+      const prepared = prepareReplayLap(manifest, recorded, lap, trace);
+      if (prepared) {
+        // Use the onboard clock, steadied against late motion packets.
+        prepared.t = prepared.clock;
+        for (const name of ["gear", "throttle", "brake", "steering"] as const)
+          if (!trace[name]?.some(Number.isFinite)) prepared[name].fill(NaN);
+      }
+      cache.laps.set(key, prepared);
+    }
+    const prepared = cache.laps.get(key);
+    if (prepared)
+      timed.push({ lapNumber: lap.lapNumber, startS, lap: prepared });
+  }
+  const timeline = buildCarTimeline(timed);
+  if (timeline) timeline.maxGapS = MAX_FRAME_GAP_S;
+  const track = fieldTrack(manifest, driver, timeline);
+  // The window on screen, the next and the one before.
+  cache.cars.set(driver.index, [{ traces, track }, ...others.slice(0, 2)]);
+  return track;
+}
+
 export function buildReplayWindow(
   manifest: LapRecordingManifest,
   drivers: ReplayDriver[],
   laps: LoadedLap[],
   nearS: number,
   flashbacks: number[],
-  cache = new WeakMap<LapTrace, PreparedLap | null>(),
-  span?: readonly [number, number],
+  cache = replayCache(),
+  /** The seconds to decode, which can differ by car. */
+  span?: (driver: ReplayDriver) => readonly [number, number],
 ) {
   const byCar = drivers.map((driver) =>
-    laps.filter((l) => l.driver.index === driver.index),
+    laps
+      .filter((l) => l.driver.index === driver.index)
+      .sort((a, b) => a.startS - b.startS),
   );
   const anchor =
     laps.every((l) => l.trace.frame_id) &&
@@ -261,36 +387,19 @@ export function buildReplayWindow(
       {
         eventFrame: anchor.eventFrame,
         clock: anchor,
-        span,
+        span: span && ((car) => span(drivers[car])),
         flashbackFrames: flashbacks,
         trackLengthM: manifest.trackLengthM,
+        ersMaxCapacityJ: manifest.ersMaxCapacityJ,
       },
     );
     if (timelines.some(Boolean)) {
-      return drivers.map((driver, i) => replayTrack(driver, timelines[i]));
+      return drivers.map((driver, i) =>
+        fieldTrack(manifest, driver, timelines[i]),
+      );
     }
   }
-  return drivers.map((driver, i): ReplayTrack => {
-    const timed: TimedLap[] = [];
-    for (const { driver, lap, startS, trace } of byCar[i]) {
-      if (!cache.has(trace)) {
-        const prepared = prepareReplayLap(manifest, driver, lap, trace);
-        if (prepared) {
-          // Use the onboard clock, steadied against late motion packets.
-          prepared.t = prepared.clock;
-          for (const name of ["gear", "throttle", "brake", "steering"] as const)
-            if (!trace[name]?.some(Number.isFinite)) prepared[name].fill(NaN);
-        }
-        cache.set(trace, prepared);
-      }
-      const prepared = cache.get(trace);
-      if (prepared)
-        timed.push({ lapNumber: lap.lapNumber, startS, lap: prepared });
-    }
-    const timeline = buildCarTimeline(timed);
-    if (timeline) timeline.maxGapS = MAX_FRAME_GAP_S;
-    return replayTrack(driver, timeline);
-  });
+  return drivers.map((driver, i) => joinCar(manifest, driver, byCar[i], cache));
 }
 
 /** Refine the coarse lap-history jump once the actual cars have loaded. */
@@ -347,6 +456,11 @@ export function locateMoment(moment: ReplayMoment, tracks: ReplayTrack[]) {
   };
 }
 
+/** The chase camera looks where the car pointed this long ago, so a corner
+ * shows the car turning. Read from the recording, a seek and a pause show
+ * the same picture as playing through. */
+const TRAIL_S = 0.16;
+
 export function sampleField(
   tracks: ReplayTrack[],
   atS: number,
@@ -356,25 +470,39 @@ export function sampleField(
     if (!timeline) return [];
     const state = carStateAt(timeline, atS);
     if (!state) return [];
-    const { index, color, name } = driver;
+    const { index, color, name, number } = driver;
     const p = mapPoint(geometry, state, timeline.trackLengthM, 0.5);
+    const before =
+      state.yaw === undefined ? null : carStateAt(timeline, atS - TRAIL_S);
     const lap = driver.laps.find((l) => l.lap.lapNumber === state.lap);
     return [
       {
         index,
         color,
         name,
+        number,
+        compound: lap?.lap.tyreCompound,
+        trackLengthM: timeline.trackLengthM,
         state,
         time: lap ? atS - lap.startS : undefined,
         x: p.x,
         z: p.y,
         heading: p.angle,
+        trail:
+          before?.yaw === undefined
+            ? p.angle
+            : mapPoint(geometry, before, timeline.trackLengthM, 0.5).angle,
         d: state.d,
+        // Runs on over the laps, for anything that turns with the wheels.
+        travelled: (state.lap - 1) * timeline.trackLengthM + state.d,
         speed: state.speed,
         gear: state.gear,
         steer: (steeringAt?.(atS) ?? state.steering) / 100,
         throttle: state.throttle / 100,
         brake: state.brake / 100,
+        rpm: state.rpm,
+        battery: state.battery,
+        ersMode: state.ersMode,
         positioned:
           state.x !== undefined &&
           state.z !== undefined &&

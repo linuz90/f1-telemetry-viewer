@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useState,
   useRef,
@@ -28,6 +29,7 @@ import {
   type ReplayIndex,
   type ReplayMoment,
 } from "../../analysis/sessionReplay";
+import { lapRows, raceBoard } from "../../analysis/replayBoard";
 import { estimatedClearance } from "../../analysis/replayGeometry";
 import { carSize } from "../lap-telemetry/RoadMapLayers";
 import {
@@ -37,13 +39,11 @@ import {
 } from "../../analysis/incidentReplay";
 import type { TrackMapGeometry } from "../../analysis/trackMap";
 import { INCIDENT_QUERY_PARAM } from "../../constants/routes";
-import { CHART_THEME } from "../../constants/colors";
 import { useDriverParams } from "../../hooks/useDriverParams";
 import { useReplayIndex, useSessionReplay } from "../../hooks/useSessionReplay";
 import { useTrackMap } from "../../hooks/useTrackMap";
 import type { TelemetrySession } from "../../types/telemetry";
 import type { LapRecordingManifest } from "../../utils/lapRecording/types";
-import { msToLapTime } from "../../utils/format";
 import { getTrackId } from "../../utils/tracks";
 import { cn } from "../../utils/cn";
 import { hasCockpit } from "../lap-telemetry/LapStage";
@@ -62,9 +62,18 @@ import { Button } from "../ui/Button";
 import { CopyButton } from "../ui/CopyButton";
 import { PillSelect } from "../ui/PillSelect";
 import { ReplayCameraControls } from "./ReplayCameraControls";
-import { Skeleton } from "../ui/Skeleton";
+import { LoadingRegion, Skeleton } from "../ui/Skeleton";
+import { ReplayHud } from "./ReplayHud";
+import { DriverPicker, ReplayLapPicker } from "./ReplayPickers";
 import { ReplayRail } from "./ReplayRail";
 import { FieldMap, ReplayScene } from "./ReplayScene";
+import "../lap-telemetry/cockpit/coach.css";
+
+const NO_CARS: FieldCar[] = [];
+
+/** The arrows' step in seconds and how fast they glide, alone and with Shift. */
+const FINE: readonly [stepS: number, boost: number] = [0.1, 1];
+const FAST: typeof FINE = [5, 4];
 
 function stamp(t: number) {
   const n = Math.max(0, Math.round(t * 100));
@@ -94,6 +103,7 @@ export default function SessionReplay({
   }
   return (
     <Player
+      session={session}
       index={index}
       manifest={manifest}
       geometry={map}
@@ -103,11 +113,13 @@ export default function SessionReplay({
 }
 
 function Player({
+  session,
   index,
   manifest,
   geometry,
   initialDriver,
 }: {
+  session: TelemetrySession;
   index: ReplayIndex;
   manifest: LapRecordingManifest;
   geometry: TrackMapGeometry;
@@ -172,20 +184,60 @@ function Player({
       ? "This event has no recorded lap."
       : "",
   );
+  const across = selected?.drivers.find((i) => i !== driver.index);
+  const other = byIndex(across);
   const { tracks, failed, retry } = useSessionReplay(
     manifest,
     index,
     driver,
     atS,
     pending,
+    across,
   );
-  const cars = useMemo(
-    () => (tracks ? sampleField(tracks, atS, geometry) : []),
-    [tracks, atS, geometry],
+  const live = useMemo(
+    () =>
+      tracks && !pending
+        ? {
+            tracks,
+            driver,
+            across,
+            mark,
+            measured: tracks.some((t) => t.timeline?.frames),
+            atS,
+            cars: sampleField(tracks, atS, geometry),
+          }
+        : null,
+    [tracks, pending, driver, across, mark, atS, geometry],
   );
-  const car = cars.find((c) => c.index === driver.index);
-  const measured = tracks?.some((t) => t.timeline?.frames);
-  const timeline = tracks?.find((t) => t.driver === driver)?.timeline;
+  // While laps load the last picture stays up, with the car, the instruments
+  // and the order that belong to it.
+  const last = useRef(live);
+  useLayoutEffect(() => {
+    if (live) last.current = live;
+  }, [live]);
+  const shown = live ?? last.current;
+  const cars = shown?.cars ?? NO_CARS;
+  const onScreen = shown?.driver ?? driver;
+  const shownS = shown?.atS ?? atS;
+  const car = cars.find((c) => c.index === onScreen.index);
+  const board = useMemo(
+    () => raceBoard(index, cars, shownS),
+    [index, cars, shownS],
+  );
+  const positions = useMemo(
+    () =>
+      race
+        ? new Map(board.map((row) => [row.driver.index, row.position]))
+        : undefined,
+    [board, race],
+  );
+  const laps = useMemo(
+    () => lapRows(session, index, driver),
+    [session, index, driver],
+  );
+  const timelineOf = (id: number | undefined) =>
+    shown?.tracks.find((t) => t.driver.index === id)?.timeline;
+  const timeline = timelineOf(onScreen.index);
   const first = timeline?.t[0];
   const nextSample =
     !car && timeline ? timeline.t.find((t) => t > atS) : undefined;
@@ -194,7 +246,7 @@ function Player({
   const replayFrom =
     first !== undefined && first >= from && first - from < 1 ? first : from;
   const clock = useReplayTransport(atS, setAtS, from, to, {
-    buffering: !tracks || !!pending,
+    buffering: !live,
     loop,
     restartS: replayFrom,
   });
@@ -283,6 +335,15 @@ function Player({
     setWarning("");
     setLoop(false);
   }
+  /** A place chosen by hand wins over an incident that is still loading. */
+  function seek(t: number) {
+    if (pending) leaveReview();
+    clock.seek(t);
+  }
+  const press: typeof clock.press = (...how) => {
+    if (pending) leaveReview();
+    clock.press(...how);
+  };
   function seekLap(n: number) {
     const lap = driver.laps.find((l) => l.lap.lapNumber === n);
     if (!lap) return;
@@ -291,9 +352,7 @@ function Player({
     setAtS(Math.min(lap.endS, lap.startS + 0.1));
   }
   const currentLap = driver.laps.find((l) => l.startS <= atS && l.endS > atS);
-  const across = selected?.drivers.find((i) => i !== driver.index);
-  const other = byIndex(across);
-  const rival = cars.find((c) => c.index === across);
+  const rival = cars.find((c) => c.index === shown?.across);
   const missing = selected?.event["involved-drivers"]
     .filter((id) => !cars.some((c) => c.index === id))
     .map((id) => byIndex(id)?.name ?? `Car ${id}`)
@@ -321,7 +380,7 @@ function Player({
   };
   // Replace a paused address, never push a history entry per camera or tick.
   useEffect(() => {
-    if (clock.playing || pending || !tracks || warning) return;
+    if (clock.playing || clock.gliding || pending || !tracks || warning) return;
     const timer = setTimeout(() => {
       const next = new URL(link()).searchParams;
       if (next.toString() !== params.toString())
@@ -332,7 +391,18 @@ function Player({
         });
     }, 300);
     return () => clearTimeout(timer);
-  }, [atS, driver, shot, inMap, mark, clock.playing, pending, tracks, warning]);
+  }, [
+    atS,
+    driver,
+    shot,
+    inMap,
+    mark,
+    clock.playing,
+    clock.gliding,
+    pending,
+    tracks,
+    warning,
+  ]);
   const key = useEffectEvent((e: KeyboardEvent) => {
     if (
       e.altKey ||
@@ -377,12 +447,11 @@ function Player({
     if (e.key === "Escape" && selected) leaveReview();
     else if (
       (e.key === "ArrowLeft" || e.key === "ArrowRight") &&
-      !target.closest('input,[role="radio"]')
-    )
-      clock.seek(
-        atS + (e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 5 : 0.1),
-      );
-    else if (e.key.toLowerCase() === "c" && available) {
+      !target.closest('[role="radio"]')
+    ) {
+      const way = e.key === "ArrowLeft" ? -1 : 1;
+      if (!e.repeat) press(way, ...(e.shiftKey ? FAST : FINE));
+    } else if (e.key.toLowerCase() === "c" && available) {
       chooseCamera(
         cameras[
           (cameras.findIndex((c) => c.value === camera) + 1) % cameras.length
@@ -400,36 +469,35 @@ function Player({
       );
     } else return;
     e.preventDefault();
+    // A focused menu button would take the letter as a search of its options.
+    e.stopPropagation();
+  });
+  const keyUp = useEffectEvent((e: KeyboardEvent) => {
+    if (e.key === "ArrowLeft") clock.release(-1);
+    else if (e.key === "ArrowRight") clock.release(1);
   });
   useEffect(() => {
     window.addEventListener("keydown", key, true);
-    return () => window.removeEventListener("keydown", key, true);
+    window.addEventListener("keyup", keyUp, true);
+    return () => {
+      window.removeEventListener("keydown", key, true);
+      window.removeEventListener("keyup", keyUp, true);
+    };
   }, []);
   const controls = (
     <div className="flex min-w-0 flex-wrap items-center gap-2 lg:gap-3">
-      <PillSelect
-        value={driver.index}
-        onChange={(v) => select(byIndex(Number(v))!)}
-        ariaLabel="Follow driver"
-        className="max-w-48 max-lg:flex-1 max-lg:[&_button]:h-9"
-        dotColor={driver.color}
-        options={drivers.map((d) => ({ label: d.name, value: d.index }))}
+      <DriverPicker
+        driver={driver}
+        board={board}
+        race={race}
+        select={(id) => select(byIndex(id)!)}
+        className="max-lg:flex-1"
       />
-      <PillSelect
-        value={currentLap?.lap.lapNumber ?? -1}
-        onChange={(v) => seekLap(Number(v))}
-        ariaLabel="Jump to lap"
-        className="max-lg:[&_button]:h-9"
-        leadingIcon={Repeat}
-        options={[
-          ...(!currentLap
-            ? [{ label: "Jump to lap", value: -1, disabled: true }]
-            : []),
-          ...driver.laps.map((l) => ({
-            label: `Lap ${l.lap.lapNumber}${!race && l.lap.lapTime ? " · " + msToLapTime(l.lap.lapTime) : ""}`,
-            value: l.lap.lapNumber,
-          })),
-        ]}
+      <ReplayLapPicker
+        rows={laps}
+        current={currentLap?.lap.lapNumber}
+        race={race}
+        seek={seekLap}
       />
       <div className="ml-auto">
         {available && !inMap && (
@@ -465,85 +533,111 @@ function Player({
       <div ref={main} className="flex min-h-0 min-w-0 flex-col gap-2 lg:gap-3">
         {slot && createPortal(controls, slot)}
         <div className="lg:hidden">{controls}</div>
-        <div className="relative isolate min-h-52 overflow-hidden rounded-xl bg-canvas ring-1 ring-tone-800 max-lg:aspect-[16/10] lg:flex-1">
-          {!inMap && (
-            <ReplayScene
-              manifest={manifest}
-              cars={cars}
-              driver={driver}
-              drivers={drivers}
-              shot={shot}
-              setShot={setShot}
-              moving={clock.playing}
-              select={select}
-              onFailure={failScene}
-              labels={labels}
-            />
-          )}
-          {(inMap || mapFallback) && (
-            <div
-              className={cn(
-                "absolute inset-0 bg-canvas lg:pb-20",
-                available && "pt-12 sm:pt-14",
-              )}
-            >
-              <FieldMap geometry={geometry} cars={cars} focus={driver.index} />
-            </div>
-          )}
-          {car && !inMap && !mapFallback && (
-            <div className="pointer-events-none absolute top-4 right-4 h-24 w-36 max-sm:top-2 max-sm:right-2 max-sm:h-12 max-sm:w-18">
-              <FieldMap
+        <div className="lap-coach flex min-h-0 flex-col overflow-hidden rounded-xl bg-canvas ring-1 ring-tone-800 lg:flex-1">
+          <div className="coach-view relative isolate min-h-52 max-lg:aspect-[16/10] lg:flex-1">
+            {!inMap && (
+              <ReplayScene
+                manifest={manifest}
                 geometry={geometry}
                 cars={cars}
-                focus={driver.index}
-                mini
+                driver={onScreen}
+                drivers={drivers}
+                positions={positions}
+                shot={shot}
+                setShot={setShot}
+                moving={clock.playing || clock.gliding}
+                select={select}
+                onFailure={failScene}
+                labels={labels}
               />
-            </div>
-          )}
-          {!tracks || pending ? (
-            <div
-              role="status"
-              className="absolute inset-0 grid place-items-center bg-canvas text-sm text-tone-400"
-            >
-              Loading recorded laps…
-            </div>
-          ) : !car ? (
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-canvas/90 text-sm text-tone-400">
-              <p>{driver.name} wasn’t recorded here.</p>
-              {nextSample !== undefined && nextSample <= to ? (
-                <Button size="sm" onClick={() => clock.seek(nextSample)}>
-                  Jump to next sample
-                </Button>
-              ) : (
-                <Button
-                  size="sm"
-                  onClick={() => seekLap(nextLap.lap.lapNumber)}
-                >
-                  Jump to lap {nextLap.lap.lapNumber}
-                </Button>
-              )}
-            </div>
-          ) : null}
-          {car && (
-            <div className="pointer-events-none absolute inset-x-4 bottom-4 hidden items-end justify-between gap-4 lg:flex">
-              <Telemetry car={car} />
-              {rival && <Telemetry car={rival} />}
-            </div>
-          )}
-          {available && (
-            <ReplayCameraControls
-              view={shot}
-              map={inMap}
-              choose={chooseCamera}
-            />
-          )}
-        </div>
-        {car && (
-          <div className="flex gap-2 lg:hidden">
-            <Telemetry car={car} />
-            {rival && <Telemetry car={rival} />}
+            )}
+            {(inMap || mapFallback) && (
+              <div
+                className={cn(
+                  "absolute inset-0 bg-canvas lg:pb-20",
+                  available && "pt-12 sm:pt-14",
+                )}
+              >
+                <FieldMap
+                  geometry={geometry}
+                  cars={cars}
+                  focus={onScreen.index}
+                />
+              </div>
+            )}
+            {car && !inMap && !mapFallback && (
+              <div
+                data-over-scene
+                className="pointer-events-none absolute top-4 right-4 h-26 w-38 rounded-xl bg-zinc-950/55 p-1.5 ring-1 ring-white/10 ring-inset max-sm:top-2 max-sm:right-2 max-sm:h-14 max-sm:w-20 max-sm:rounded-lg max-sm:p-1"
+              >
+                <FieldMap
+                  geometry={geometry}
+                  cars={cars}
+                  focus={onScreen.index}
+                  mini
+                />
+              </div>
+            )}
+            {!shown ? (
+              <div
+                role="status"
+                className="absolute inset-0 grid place-items-center bg-canvas text-sm text-tone-400"
+              >
+                Loading recorded laps…
+              </div>
+            ) : !live ? (
+              <LoadingRegion
+                label="Loading recorded laps"
+                className="absolute top-4 left-1/2 flex h-9 -translate-x-1/2 items-center rounded-lg bg-zinc-950 px-3 text-xs font-medium whitespace-nowrap text-white max-sm:top-13 max-sm:left-2 max-sm:translate-x-0"
+              >
+                Loading{currentLap ? ` lap ${currentLap.lap.lapNumber}` : ""}…
+              </LoadingRegion>
+            ) : !car ? (
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-canvas/90 text-sm text-tone-400">
+                <p>{driver.name} wasn’t recorded here.</p>
+                {nextSample !== undefined && nextSample <= to ? (
+                  <Button size="sm" onClick={() => clock.seek(nextSample)}>
+                    Jump to next sample
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    onClick={() => seekLap(nextLap.lap.lapNumber)}
+                  >
+                    Jump to lap {nextLap.lap.lapNumber}
+                  </Button>
+                )}
+              </div>
+            ) : null}
+            {car && timeline && (
+              <ReplayHud
+                manifest={manifest}
+                geometry={geometry}
+                car={car}
+                timeline={timeline}
+                rival={rival}
+                rivalTimeline={timelineOf(shown?.across)}
+                row={board.find((row) => row.driver === onScreen)}
+                tyreLaps={
+                  onScreen.laps.find(
+                    (l) => l.startS <= shownS && l.endS > shownS,
+                  )?.lap.tyreLaps
+                }
+                race={race}
+                atS={shownS}
+                nearS={shown?.mark ?? undefined}
+                outside={inMap || camera !== "onboard"}
+              />
+            )}
+            {available && (
+              <ReplayCameraControls
+                view={shot}
+                map={inMap}
+                choose={chooseCamera}
+              />
+            )}
           </div>
-        )}
+        </div>
         <div className="space-y-2">
           {(warning || failed || failedScene || (car && !car.positioned)) && (
             <div className="flex items-center gap-2 text-xs text-tone-400">
@@ -566,7 +660,7 @@ function Player({
               )}
             </div>
           )}
-          {missing && !!tracks && !pending && (
+          {missing && live && (
             <p className="text-xs text-tone-400">
               No samples here for {missing}.
             </p>
@@ -622,7 +716,7 @@ function Player({
             start={from}
             end={to}
             atS={atS}
-            seek={clock.seek}
+            seek={seek}
             mark={mark}
             driver={driver}
             moments={moments}
@@ -656,25 +750,37 @@ function Player({
             </div>
             {(
               [
-                [-5, Rewind],
-                [-0.1, ChevronLeft],
-                [0.1, ChevronRight],
-                [5, FastForward],
+                [-1, FAST, Rewind],
+                [-1, FINE, ChevronLeft],
+                [1, FINE, ChevronRight],
+                [1, FAST, FastForward],
               ] as const
-            ).map(([step, Icon]) => {
-              const label = `${step < 0 ? "Back" : "Forward"} ${Math.abs(step)} s`;
+            ).map(([way, pace, Icon]) => {
+              const [step] = pace;
+              const label = `${way < 0 ? "Back" : "Forward"} ${step} s`;
+              const keys = `${pace === FAST ? "⇧" : ""}${way < 0 ? "←" : "→"}`;
               return (
                 <Button
-                  key={step}
+                  key={way * step}
                   size="icon"
                   variant="ghost"
                   className={cn(
-                    "text-tone-400",
-                    Math.abs(step) > 1 && "max-sm:hidden",
+                    "touch-none text-tone-400 select-none",
+                    step > 1 && "max-sm:hidden",
                   )}
-                  title={label}
+                  title={`${label} (${keys}) · Hold to ${way < 0 ? "rewind" : "fast-forward"}`}
                   aria-label={label}
-                  onClick={() => clock.seek(atS + step)}
+                  onPointerDown={(e) => {
+                    if (e.button) return;
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    press(way, ...pace);
+                  }}
+                  onLostPointerCapture={() => clock.release(way)}
+                  onContextMenu={(e) => e.preventDefault()}
+                  // A pointer's own click has already stepped.
+                  onClick={(e) => {
+                    if (!e.detail) seek(atS + way * step);
+                  }}
                 >
                   <Icon className="size-4" />
                 </Button>
@@ -699,7 +805,7 @@ function Player({
           <div className="flex items-center justify-between gap-2 text-xs text-tone-400">
             <span title="Positions, timing and vehicle dimensions can differ from the game. Use race-control reports to confirm contact.">
               {race
-                ? measured
+                ? shown?.measured
                   ? "Synced by game frame"
                   : "Estimated sync from lap times"
                 : "Individual playback · Recorded laps only"}
@@ -724,70 +830,9 @@ function Player({
           jump={jump}
           driver={driver}
           select={select}
-          cars={cars}
+          board={board}
         />
       )}
-    </div>
-  );
-}
-
-function Telemetry({ car }: { car: FieldCar }) {
-  const { speed, gear, throttle, brake } = car.state;
-  return (
-    <div className="flex min-w-0 items-center gap-4 rounded-lg px-3 py-2 text-xs tabular-nums max-lg:flex-1 max-lg:bg-canvas max-lg:text-tone-100 max-sm:flex-col max-sm:items-stretch max-sm:gap-1 lg:bg-black/75 lg:text-white">
-      <div className="min-w-0 ">
-        <div className="flex min-w-0 items-center gap-1.5" title={car.name}>
-          <span
-            className="size-2 shrink-0 rounded-full"
-            style={{ background: car.color }}
-          />
-          <span className="max-w-40 truncate font-medium max-sm:max-w-full">
-            {car.name}
-          </span>
-        </div>
-        <div className="mt-1 whitespace-nowrap">
-          <b className="text-xl font-medium leading-none max-sm:text-sm">
-            {Number.isFinite(speed) ? Math.round(speed) : "–"}
-          </b>{" "}
-          <span className="text-2xs opacity-75">km/h</span>{" "}
-          <b
-            className="ml-1 inline-block min-w-4 rounded bg-white/15 text-center font-medium max-lg:bg-tone-800"
-            title="Gear"
-          >
-            {Number.isFinite(gear)
-              ? gear < 0
-                ? "R"
-                : gear === 0
-                  ? "N"
-                  : Math.round(gear)
-              : "–"}
-          </b>
-        </div>
-      </div>
-      <div className="space-y-1.5">
-        {(
-          [
-            ["Throttle", throttle, CHART_THEME.ahead],
-            ["Brake", brake, CHART_THEME.behind],
-          ] as const
-        ).map(([label, v, color]) => (
-          <div key={label} className="flex items-center gap-2 text-2xs">
-            <span className="w-10 opacity-75">{label}</span>
-            <div className="h-1 w-16 overflow-hidden rounded-full bg-white/25 max-lg:bg-tone-700 max-sm:flex-1">
-              <div
-                className="h-full"
-                style={{
-                  background: color,
-                  width: `${Number.isFinite(v) ? v : 0}%`,
-                }}
-              />
-            </div>
-            <span className="w-7 text-right">
-              {Number.isFinite(v) ? Math.round(v) + "%" : "–"}
-            </span>
-          </div>
-        ))}
-      </div>
     </div>
   );
 }

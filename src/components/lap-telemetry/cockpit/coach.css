@@ -67,7 +67,8 @@
   background: var(--color-chart-you);
 }
 .coach-hud {
-  font-size: clamp(10px, 1.43cqw, 20px);
+  font-size: clamp(10px, 1.43cqw, var(--hud-max));
+  --hud-max: 20px;
   gap: 1em;
   padding: 0.75em 0.9em;
   left: 50%;
@@ -139,18 +140,29 @@
 .coach-view {
   container-type: size;
 }
+/* Past a laptop's window it stops growing: more room is for the view. */
+.coach-view .coach-hud {
+  --hud-max: 15px;
+}
 @container (min-width: 600px) and (min-aspect-ratio: 6/5) and (min-height: 170px) {
   .coach-hud {
     /* Match the halo as the camera widens to keep the mirrors in view. */
     top: calc(50% + min(10cqw, 18cqh));
     bottom: auto;
     translate: -50% -50%;
-    font-size: clamp(11px, min(1.25cqw, 2.45cqh), 20px);
+    font-size: clamp(11px, min(1.25cqw, 2.45cqh), var(--hud-max));
   }
   .coach-hud:not([data-placed]) .coach-check {
     top: 100%;
     bottom: auto;
   }
+}
+/* From outside there is no halo: the car sits lower in the view, and the HUD
+   lies under it. */
+.coach-hud[data-outside] {
+  top: auto;
+  bottom: max(10px, 2.2cqh);
+  translate: -50%;
 }
 /* Dragged: `LapHud` gives its place as shares of the room around it. */
 .coach-hud[data-placed] {
@@ -194,11 +206,17 @@
   background: var(--color-chart-compare);
 }
 @media (pointer: coarse) {
-  .lap-coach button {
+  .lap-coach button:not(.replay-tag) {
     min-height: 36px;
     min-width: 36px;
   }
   .coach-help {
+    display: none;
+  }
+}
+/* The followed car is named above the view too: narrow ones keep the trace. */
+@container (max-width: 640px) {
+  .coach-hud-lead {
     display: none;
   }
 }

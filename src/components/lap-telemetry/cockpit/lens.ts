@@ -93,7 +93,7 @@ export function addLens(
   let rich = false;
   const lensing = { value: new T.Vector4() };
   const occlude = pass(
-    `varying vec2 vUv; uniform vec2 texel; ${PLACE}
+    `varying vec2 vUv; uniform vec2 texel; uniform sampler2D view; ${PLACE} ${ALPHA}
  void main(){
  // The middle of one full-size pixel: this one's own middle falls between four.
  vec2 mid=(floor(gl_FragCoord.xy)*2.+.5)*texel;
@@ -109,14 +109,17 @@ export function addLens(
  float shut=0.;
  for(int i=0;i<14;i++){
  float k=(float(i)+.5)/14., a=float(i)*2.4+turn;
- vec3 v=placeAt(mid+vec2(cos(a),sin(a))*span*k)-p;
- float vv=dot(v,v), f=max(0.,1.-vv/r2);
+ vec2 at=mid+vec2(cos(a),sin(a))*span*k;
+ vec3 v=placeAt(at)-p;
+ // Cars bring the shade under them along: counted here too, it rings them.
+ float vv=dot(v,v), f=max(0.,1.-vv/r2)*outside(textureLod(view,at,0.).a);
  shut+=f*f*max(0.,(dot(v,n)-.004*away-.01)/sqrt(vv+.0004));
  }
  // Never black: light still finds its way between leaves.
  gl_FragColor=vec4(mix(max(.45,1.-shut/14.*7.),1.,smoothstep(120.,220.,away)),away,0.,1.);
  }`,
     {
+      view: { value: view.texture },
       depth: { value: view.depthTexture },
       texel: { value: new T.Vector2() },
       lensing,

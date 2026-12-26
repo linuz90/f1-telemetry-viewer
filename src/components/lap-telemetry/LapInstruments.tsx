@@ -5,11 +5,7 @@ import {
   isBoost,
   OVERTAKE_BOOST_MODE,
 } from "../../analysis/lapEnergy";
-import {
-  lowerBound,
-  valueAt,
-  type LapSeriesSet,
-} from "../../analysis/lapTelemetryAnalysis";
+import { lowerBound, valueAt } from "../../analysis/lapTelemetryAnalysis";
 import {
   CHART_THEME,
   ERS_MODE_COLORS,
@@ -21,6 +17,14 @@ import { cn } from "../../utils/cn";
  * The instruments the onboard's HUD and the Track panel's readout share, sized
  * in ems so each sets its own scale.
  */
+
+/** Inputs along the road, for one lap or for two at the same places. */
+export interface PedalSeries {
+  grid: ArrayLike<number>;
+  laps: readonly {
+    channels: Record<"throttle" | "brake" | "gear", ArrayLike<number>>;
+  }[];
+}
 
 /** The road a pedal trace shows behind and ahead of the car, metres. */
 const BACK_M = 200;
@@ -49,7 +53,7 @@ export function PedalTrace({
   at,
   className,
 }: {
-  series: LapSeriesSet;
+  series: PedalSeries;
   /** The car's distance in metres, or null for an empty graph. */
   at: number | null;
   className?: string;
@@ -63,9 +67,9 @@ export function PedalTrace({
   // One grid point past each edge, so the lines leave through the sides.
   const from = Math.max(0, lowerBound(grid, start) - 1);
   const to = Math.min(grid.length - 1, lowerBound(grid, start + SPAN_M));
-  const point = (values: Float32Array, i: number) =>
+  const point = (values: ArrayLike<number>, i: number) =>
     `${(grid[i] - start).toFixed(1)} ${height(values[i]).toFixed(1)}`;
-  const line = (values: Float32Array, first = from) => {
+  const line = (values: ArrayLike<number>, first = from) => {
     let path = "";
     let down = false;
     for (let i = first + 1; i <= to; i++) {
@@ -78,12 +82,12 @@ export function PedalTrace({
   };
   // From where the pedal went down, off the graph or not: dashes count from a
   // line's start, so cutting it at the edge would make them crawl in playback.
-  const pressedFrom = (values: Float32Array) => {
+  const pressedFrom = (values: ArrayLike<number>) => {
     let i = from;
     while (i > 0 && values[i] > PRESSED_PCT) i--;
     return i;
   };
-  const area = (values: Float32Array) => {
+  const area = (values: ArrayLike<number>) => {
     let path = `M${(grid[from] - start).toFixed(1)} 100`;
     for (let i = from; i <= to; i++) path += `L${point(values, i)}`;
     return `${path}L${(grid[to] - start).toFixed(1)} 100Z`;

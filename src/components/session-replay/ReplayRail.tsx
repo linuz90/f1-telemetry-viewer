@@ -4,14 +4,16 @@ import type {
   ReplayIndex,
   ReplayDriver,
   ReplayMoment,
-  FieldCar,
 } from "../../analysis/sessionReplay";
+import type { BoardRow } from "../../analysis/replayBoard";
 import { collisionSeverity } from "../../analysis/collisionSeverity";
 import { formatRaceControlLocation } from "../../utils/raceControl";
 import { cn } from "../../utils/cn";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { ScrollArea } from "../ui/ScrollArea";
 import { listItemClass } from "../ui/surfaces";
+import { TyreMark } from "../ui/TyreMark";
+import { interval } from "./ReplayPickers";
 
 const Events = memo(function Events({
   moments,
@@ -104,14 +106,15 @@ export function ReplayRail({
   jump,
   driver,
   select,
-  cars,
+  board,
 }: {
   index: ReplayIndex;
   selected?: ReplayMoment;
   jump: (m: ReplayMoment) => void;
   driver: ReplayDriver;
   select: (d: ReplayDriver) => void;
-  cars: FieldCar[];
+  /** Every driver, in running order in a race. */
+  board: readonly BoardRow[];
 }) {
   const options = useMemo(() => {
     const tabs: { value: Filter; label: string }[] = [];
@@ -174,8 +177,8 @@ export function ReplayRail({
       </div>
       {filter === "field" ? (
         <ScrollArea tone="subtle" className="min-h-0 flex-1">
-          {index.drivers.map((d) => {
-            const car = cars.find((c) => c.index === d.index);
+          {board.map((row) => {
+            const { driver: d, lap, status } = row;
             return (
               <button
                 key={d.index}
@@ -184,21 +187,51 @@ export function ReplayRail({
                 onClick={() => select(d)}
                 className={cn(
                   listItemClass,
-                  "flex w-full items-center gap-2 rounded-none px-3 py-2.5 text-left text-[13px]",
+                  "flex w-full items-center gap-2.5 rounded-none px-3 py-2 text-left text-[13px]",
                 )}
               >
+                {index.race && (
+                  <span className="w-4 shrink-0 text-right tabular-nums text-tone-500">
+                    {row.position}
+                  </span>
+                )}
                 <span
-                  className="size-2 shrink-0 rounded-full"
+                  aria-hidden
+                  className="h-4 w-1 shrink-0 rounded-full"
                   style={{ background: d.color }}
                 />
-                <span className="min-w-0 flex-1 truncate">{d.name}</span>
-                <span className="text-xs tabular-nums text-tone-400">
-                  {index.race
-                    ? car
-                      ? `Lap ${car.state.lap}`
-                      : "No samples"
-                    : `${d.laps.length} lap${d.laps.length === 1 ? "" : "s"}`}
+                <span
+                  className={cn(
+                    "min-w-0 flex-1 truncate font-medium text-tone-100",
+                    status === "out" && "text-tone-500",
+                  )}
+                >
+                  {d.name}
                 </span>
+                {index.race ? (
+                  <>
+                    {lap?.tyreCompound && (
+                      <span className="flex items-center gap-1 text-xs tabular-nums text-tone-500">
+                        <span title="Laps on these tyres">
+                          {lap.tyreLaps ?? ""}
+                        </span>
+                        <TyreMark compound={lap.tyreCompound} />
+                      </span>
+                    )}
+                    <span
+                      className="w-14 shrink-0 text-right text-xs tabular-nums text-tone-400"
+                      title="Behind the car ahead when both started this lap"
+                    >
+                      {row.position === 1 && status === "running"
+                        ? `Lap ${lap?.lapNumber}`
+                        : interval(row)}
+                    </span>
+                  </>
+                ) : (
+                  <span className="text-xs tabular-nums text-tone-400">
+                    {d.laps.length} lap{d.laps.length === 1 ? "" : "s"}
+                  </span>
+                )}
               </button>
             );
           })}
