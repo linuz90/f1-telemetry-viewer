@@ -778,7 +778,12 @@ function Cockpit({
             )}
           </div>
         </div>
-        <LapHud frame={frame} series={series} at={d} is2026={is2026}>
+        <LapHud
+          frame={{ ...frame, speed: frame.car.speed }}
+          series={series}
+          at={d}
+          is2026={is2026}
+        >
           {check && !stop?.tip.check && (
             <span className="coach-check coach-panel absolute left-1/2 flex -translate-x-1/2 items-center rounded-lg font-medium whitespace-nowrap text-zinc-300">
               {check.label}

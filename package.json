@@ -24,7 +24,7 @@
     "test:race-pace": "tsx --test tests/race-pace.test.ts tests/matched-pace.test.ts tests/race-results.test.ts",
     "test:race-incidents": "tsx --test tests/race-incidents.test.ts",
     "test:overtake-mode": "tsx --test tests/overtake-mode.test.ts",
-    "test:incident-replay": "tsx --test tests/incident-replay.test.ts tests/session-replay.test.ts",
+    "test:incident-replay": "tsx --test tests/incident-replay.test.ts tests/session-replay.test.ts tests/replay-board.test.ts",
     "test:energy-stats": "tsx --test tests/energy-stats.test.ts",
     "test:fuel": "tsx --test src/utils/stats/energy.test.ts src/utils/stats/trackAggregates.test.ts",
     "test:speed": "tsx --test tests/speed-analysis.test.ts",

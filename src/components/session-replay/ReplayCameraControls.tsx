@@ -35,7 +35,10 @@ export function ReplayCameraControls({
   const active = map ? "map" : view.camera;
   const name = views.find((c) => c.value === active)!.label;
   return (
-    <div className="absolute left-2 top-2 flex items-center gap-1.5 sm:left-4 sm:top-4">
+    <div
+      data-over-scene
+      className="absolute left-2 top-2 flex items-center gap-1.5 sm:left-4 sm:top-4"
+    >
       {small ? (
         <PillSelect
           ariaLabel="Camera"

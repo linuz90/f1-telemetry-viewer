@@ -23,11 +23,11 @@ import {
 import {
   locateMoment,
   sampleField,
-  type FieldCar,
   type ReplayDriver,
   type ReplayIndex,
   type ReplayMoment,
 } from "../../analysis/sessionReplay";
+import { lapRows, raceBoard } from "../../analysis/replayBoard";
 import { estimatedClearance } from "../../analysis/replayGeometry";
 import { carSize } from "../lap-telemetry/RoadMapLayers";
 import {
@@ -37,13 +37,11 @@ import {
 } from "../../analysis/incidentReplay";
 import type { TrackMapGeometry } from "../../analysis/trackMap";
 import { INCIDENT_QUERY_PARAM } from "../../constants/routes";
-import { CHART_THEME } from "../../constants/colors";
 import { useDriverParams } from "../../hooks/useDriverParams";
 import { useReplayIndex, useSessionReplay } from "../../hooks/useSessionReplay";
 import { useTrackMap } from "../../hooks/useTrackMap";
 import type { TelemetrySession } from "../../types/telemetry";
 import type { LapRecordingManifest } from "../../utils/lapRecording/types";
-import { msToLapTime } from "../../utils/format";
 import { getTrackId } from "../../utils/tracks";
 import { cn } from "../../utils/cn";
 import { hasCockpit } from "../lap-telemetry/LapStage";
@@ -63,8 +61,11 @@ import { CopyButton } from "../ui/CopyButton";
 import { PillSelect } from "../ui/PillSelect";
 import { ReplayCameraControls } from "./ReplayCameraControls";
 import { Skeleton } from "../ui/Skeleton";
+import { ReplayHud } from "./ReplayHud";
+import { DriverPicker, ReplayLapPicker } from "./ReplayPickers";
 import { ReplayRail } from "./ReplayRail";
 import { FieldMap, ReplayScene } from "./ReplayScene";
+import "../lap-telemetry/cockpit/coach.css";
 
 function stamp(t: number) {
   const n = Math.max(0, Math.round(t * 100));
@@ -94,6 +95,7 @@ export default function SessionReplay({
   }
   return (
     <Player
+      session={session}
       index={index}
       manifest={manifest}
       geometry={map}
@@ -103,11 +105,13 @@ export default function SessionReplay({
 }
 
 function Player({
+  session,
   index,
   manifest,
   geometry,
   initialDriver,
 }: {
+  session: TelemetrySession;
   index: ReplayIndex;
   manifest: LapRecordingManifest;
   geometry: TrackMapGeometry;
@@ -184,6 +188,18 @@ function Player({
     [tracks, atS, geometry],
   );
   const car = cars.find((c) => c.index === driver.index);
+  const board = useMemo(() => raceBoard(index, cars, atS), [index, cars, atS]);
+  const positions = useMemo(
+    () =>
+      race
+        ? new Map(board.map((row) => [row.driver.index, row.position]))
+        : undefined,
+    [board, race],
+  );
+  const laps = useMemo(
+    () => lapRows(session, index, driver),
+    [session, index, driver],
+  );
   const measured = tracks?.some((t) => t.timeline?.frames);
   const timeline = tracks?.find((t) => t.driver === driver)?.timeline;
   const first = timeline?.t[0];
@@ -294,6 +310,7 @@ function Player({
   const across = selected?.drivers.find((i) => i !== driver.index);
   const other = byIndex(across);
   const rival = cars.find((c) => c.index === across);
+  const rivalTimeline = tracks?.find((t) => t.driver === other)?.timeline;
   const missing = selected?.event["involved-drivers"]
     .filter((id) => !cars.some((c) => c.index === id))
     .map((id) => byIndex(id)?.name ?? `Car ${id}`)
@@ -407,29 +424,18 @@ function Player({
   }, []);
   const controls = (
     <div className="flex min-w-0 flex-wrap items-center gap-2 lg:gap-3">
-      <PillSelect
-        value={driver.index}
-        onChange={(v) => select(byIndex(Number(v))!)}
-        ariaLabel="Follow driver"
-        className="max-w-48 max-lg:flex-1 max-lg:[&_button]:h-9"
-        dotColor={driver.color}
-        options={drivers.map((d) => ({ label: d.name, value: d.index }))}
+      <DriverPicker
+        driver={driver}
+        board={board}
+        race={race}
+        select={(id) => select(byIndex(id)!)}
+        className="max-lg:flex-1"
       />
-      <PillSelect
-        value={currentLap?.lap.lapNumber ?? -1}
-        onChange={(v) => seekLap(Number(v))}
-        ariaLabel="Jump to lap"
-        className="max-lg:[&_button]:h-9"
-        leadingIcon={Repeat}
-        options={[
-          ...(!currentLap
-            ? [{ label: "Jump to lap", value: -1, disabled: true }]
-            : []),
-          ...driver.laps.map((l) => ({
-            label: `Lap ${l.lap.lapNumber}${!race && l.lap.lapTime ? " · " + msToLapTime(l.lap.lapTime) : ""}`,
-            value: l.lap.lapNumber,
-          })),
-        ]}
+      <ReplayLapPicker
+        rows={laps}
+        current={currentLap?.lap.lapNumber}
+        race={race}
+        seek={seekLap}
       />
       <div className="ml-auto">
         {available && !inMap && (
@@ -465,85 +471,98 @@ function Player({
       <div ref={main} className="flex min-h-0 min-w-0 flex-col gap-2 lg:gap-3">
         {slot && createPortal(controls, slot)}
         <div className="lg:hidden">{controls}</div>
-        <div className="relative isolate min-h-52 overflow-hidden rounded-xl bg-canvas ring-1 ring-tone-800 max-lg:aspect-[16/10] lg:flex-1">
-          {!inMap && (
-            <ReplayScene
-              manifest={manifest}
-              cars={cars}
-              driver={driver}
-              drivers={drivers}
-              shot={shot}
-              setShot={setShot}
-              moving={clock.playing}
-              select={select}
-              onFailure={failScene}
-              labels={labels}
-            />
-          )}
-          {(inMap || mapFallback) && (
-            <div
-              className={cn(
-                "absolute inset-0 bg-canvas lg:pb-20",
-                available && "pt-12 sm:pt-14",
-              )}
-            >
-              <FieldMap geometry={geometry} cars={cars} focus={driver.index} />
-            </div>
-          )}
-          {car && !inMap && !mapFallback && (
-            <div className="pointer-events-none absolute top-4 right-4 h-24 w-36 max-sm:top-2 max-sm:right-2 max-sm:h-12 max-sm:w-18">
-              <FieldMap
+        <div className="lap-coach flex min-h-0 flex-col overflow-hidden rounded-xl bg-canvas ring-1 ring-tone-800 lg:flex-1">
+          <div className="coach-view relative isolate min-h-52 max-lg:aspect-[16/10] lg:flex-1">
+            {!inMap && (
+              <ReplayScene
+                manifest={manifest}
                 geometry={geometry}
                 cars={cars}
-                focus={driver.index}
-                mini
+                driver={driver}
+                drivers={drivers}
+                positions={positions}
+                shot={shot}
+                setShot={setShot}
+                moving={clock.playing}
+                select={select}
+                onFailure={failScene}
+                labels={labels}
               />
-            </div>
-          )}
-          {!tracks || pending ? (
-            <div
-              role="status"
-              className="absolute inset-0 grid place-items-center bg-canvas text-sm text-tone-400"
-            >
-              Loading recorded laps…
-            </div>
-          ) : !car ? (
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-canvas/90 text-sm text-tone-400">
-              <p>{driver.name} wasn’t recorded here.</p>
-              {nextSample !== undefined && nextSample <= to ? (
-                <Button size="sm" onClick={() => clock.seek(nextSample)}>
-                  Jump to next sample
-                </Button>
-              ) : (
-                <Button
-                  size="sm"
-                  onClick={() => seekLap(nextLap.lap.lapNumber)}
-                >
-                  Jump to lap {nextLap.lap.lapNumber}
-                </Button>
-              )}
-            </div>
-          ) : null}
-          {car && (
-            <div className="pointer-events-none absolute inset-x-4 bottom-4 hidden items-end justify-between gap-4 lg:flex">
-              <Telemetry car={car} />
-              {rival && <Telemetry car={rival} />}
-            </div>
-          )}
-          {available && (
-            <ReplayCameraControls
-              view={shot}
-              map={inMap}
-              choose={chooseCamera}
-            />
-          )}
-        </div>
-        {car && (
-          <div className="flex gap-2 lg:hidden">
-            <Telemetry car={car} />
-            {rival && <Telemetry car={rival} />}
+            )}
+            {(inMap || mapFallback) && (
+              <div
+                className={cn(
+                  "absolute inset-0 bg-canvas lg:pb-20",
+                  available && "pt-12 sm:pt-14",
+                )}
+              >
+                <FieldMap
+                  geometry={geometry}
+                  cars={cars}
+                  focus={driver.index}
+                />
+              </div>
+            )}
+            {car && !inMap && !mapFallback && (
+              <div
+                data-over-scene
+                className="pointer-events-none absolute top-4 right-4 h-26 w-38 rounded-xl bg-zinc-950/55 p-1.5 ring-1 ring-white/10 ring-inset max-sm:top-2 max-sm:right-2 max-sm:h-14 max-sm:w-20 max-sm:rounded-lg max-sm:p-1"
+              >
+                <FieldMap
+                  geometry={geometry}
+                  cars={cars}
+                  focus={driver.index}
+                  mini
+                />
+              </div>
+            )}
+            {!tracks || pending ? (
+              <div
+                role="status"
+                className="absolute inset-0 grid place-items-center bg-canvas text-sm text-tone-400"
+              >
+                Loading recorded laps…
+              </div>
+            ) : !car ? (
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-canvas/90 text-sm text-tone-400">
+                <p>{driver.name} wasn’t recorded here.</p>
+                {nextSample !== undefined && nextSample <= to ? (
+                  <Button size="sm" onClick={() => clock.seek(nextSample)}>
+                    Jump to next sample
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    onClick={() => seekLap(nextLap.lap.lapNumber)}
+                  >
+                    Jump to lap {nextLap.lap.lapNumber}
+                  </Button>
+                )}
+              </div>
+            ) : null}
+            {car && timeline && !pending && (
+              <ReplayHud
+                manifest={manifest}
+                geometry={geometry}
+                car={car}
+                timeline={timeline}
+                rival={rival}
+                rivalTimeline={rivalTimeline}
+                row={board.find((row) => row.driver === driver)}
+                race={race}
+                atS={atS}
+                outside={inMap || camera !== "onboard"}
+              />
+            )}
+            {available && (
+              <ReplayCameraControls
+                view={shot}
+                map={inMap}
+                choose={chooseCamera}
+              />
+            )}
           </div>
-        )}
+        </div>
         <div className="space-y-2">
           {(warning || failed || failedScene || (car && !car.positioned)) && (
             <div className="flex items-center gap-2 text-xs text-tone-400">
@@ -724,70 +743,9 @@ function Player({
           jump={jump}
           driver={driver}
           select={select}
-          cars={cars}
+          board={board}
         />
       )}
-    </div>
-  );
-}
-
-function Telemetry({ car }: { car: FieldCar }) {
-  const { speed, gear, throttle, brake } = car.state;
-  return (
-    <div className="flex min-w-0 items-center gap-4 rounded-lg px-3 py-2 text-xs tabular-nums max-lg:flex-1 max-lg:bg-canvas max-lg:text-tone-100 max-sm:flex-col max-sm:items-stretch max-sm:gap-1 lg:bg-black/75 lg:text-white">
-      <div className="min-w-0 ">
-        <div className="flex min-w-0 items-center gap-1.5" title={car.name}>
-          <span
-            className="size-2 shrink-0 rounded-full"
-            style={{ background: car.color }}
-          />
-          <span className="max-w-40 truncate font-medium max-sm:max-w-full">
-            {car.name}
-          </span>
-        </div>
-        <div className="mt-1 whitespace-nowrap">
-          <b className="text-xl font-medium leading-none max-sm:text-sm">
-            {Number.isFinite(speed) ? Math.round(speed) : "–"}
-          </b>{" "}
-          <span className="text-2xs opacity-75">km/h</span>{" "}
-          <b
-            className="ml-1 inline-block min-w-4 rounded bg-white/15 text-center font-medium max-lg:bg-tone-800"
-            title="Gear"
-          >
-            {Number.isFinite(gear)
-              ? gear < 0
-                ? "R"
-                : gear === 0
-                  ? "N"
-                  : Math.round(gear)
-              : "–"}
-          </b>
-        </div>
-      </div>
-      <div className="space-y-1.5">
-        {(
-          [
-            ["Throttle", throttle, CHART_THEME.ahead],
-            ["Brake", brake, CHART_THEME.behind],
-          ] as const
-        ).map(([label, v, color]) => (
-          <div key={label} className="flex items-center gap-2 text-2xs">
-            <span className="w-10 opacity-75">{label}</span>
-            <div className="h-1 w-16 overflow-hidden rounded-full bg-white/25 max-lg:bg-tone-700 max-sm:flex-1">
-              <div
-                className="h-full"
-                style={{
-                  background: color,
-                  width: `${Number.isFinite(v) ? v : 0}%`,
-                }}
-              />
-            </div>
-            <span className="w-7 text-right">
-              {Number.isFinite(v) ? Math.round(v) + "%" : "–"}
-            </span>
-          </div>
-        ))}
-      </div>
     </div>
   );
 }
