@@ -12,7 +12,6 @@ import {
 } from "../../constants/routes";
 import {
   pageTabsBottom,
-  revealPageTabBar,
   scrollBelowPageTabsClass,
 } from "../../components/ui/pageTabs";
 import { useTelemetry } from "../../context/TelemetryContext";
@@ -21,6 +20,7 @@ import { useTrackHistory } from "../../hooks/useTrackHistory";
 import { useStintComparison } from "../../hooks/useStintComparison";
 import { useIncidentTraceLinks } from "../../hooks/useLapRecordings";
 import { useReplayAvailability } from "../../hooks/useIncidentReplay";
+import { LAP_TELEMETRY_ENTRY } from "../../components/lap-telemetry/LapTelemetryFrame";
 import { IncidentReplay } from "../../components/race-control/IncidentReplay";
 import { useDriverParams } from "../../hooks/useDriverParams";
 import { buildRaceStory, buildRaceHeadline } from "../../analysis/raceStory";
@@ -338,10 +338,9 @@ export function RaceView({
     if (typeof target === "object") {
       // Push the tab and message together so Back returns to Worth a look.
       const next = new URLSearchParams(params);
-      next.set(SESSION_TAB_QUERY_PARAM, "race-control");
+      next.set(SESSION_TAB_QUERY_PARAM, "replay");
       next.set(INCIDENT_QUERY_PARAM, String(target.incidentId));
-      revealPageTabBar();
-      setParams(next);
+      setParams(next, { state: LAP_TELEMETRY_ENTRY });
       return;
     }
     if (target === "track") {

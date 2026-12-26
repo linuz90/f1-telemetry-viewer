@@ -1,8 +1,16 @@
 import type { RaceControlEvent, TelemetrySession } from "../types/telemetry";
-import type { LapTrace } from "../utils/lapRecording/types";
+import { isStandingStart } from "../utils/lapRecording/reader";
+import type {
+  LapTrace,
+  LapRecordingManifest,
+  RecordedLap,
+  RecordedDriver,
+} from "../utils/lapRecording/types";
 import {
   fillGaps,
+  prepareLap,
   lowerBound,
+  valueAt,
   RECORDED_MIN_SHARE,
   type PreparedLap,
 } from "./lapTelemetryAnalysis";
@@ -37,7 +45,7 @@ const NEARBY_CANDIDATE_M = 500;
  * history's estimate of the moment (pit laps put it seconds out), and so how
  * much wider than the window laps are loaded.
  */
-const MOMENT_SLACK_S = 20;
+export const MOMENT_SLACK_S = 20;
 
 export interface ReplayCarPlan {
   driverIndex: number;
@@ -234,8 +242,48 @@ export interface CarTimeline {
   maxGapS?: number;
   /** Raw frame IDs, aligned with t after flashbacks have been cut out. */
   frames?: Float64Array;
+  /** A game frame inside a flashback cannot be recovered by interpolation. */
+  cuts?: ReadonlyMap<number, number>;
   /** A held position can keep a marker visible, but cannot measure clearance. */
   recordedPose?: Uint8Array;
+}
+
+/** A lap a crash or the save's end cut short has no official time: its clock's last value stands in. */
+export function lastClockMs(trace: LapTrace): number {
+  const clock = trace.lap_time_ms;
+  let last = 0;
+  if (clock) for (const value of clock) if (value > last) last = value;
+  return last;
+}
+
+/** The same repaired lap clock for Race control and full-session playback. */
+export function prepareReplayLap(
+  manifest: LapRecordingManifest,
+  driver: RecordedDriver,
+  lap: RecordedLap,
+  trace: LapTrace,
+) {
+  try {
+    return prepareLap(
+      trace,
+      {
+        key: `${driver.index}~${lap.lapNumber}`,
+        driverName: driver.name,
+        isPlayer: manifest.playerIndex === driver.index,
+        sessionType: manifest.type,
+        lapNumber: lap.lapNumber,
+        standingStart: isStandingStart(lap, manifest.type),
+        lapTimeMs: lap.lapTime ?? lastClockMs(trace),
+        untimed: lap.lapTime === null,
+        sectorEndsMs: lap.sectorEndsMs,
+      },
+      manifest.trackLengthM,
+      manifest.sectorStartsM,
+    );
+  } catch {
+    // A very short fragment may not have two usable samples.
+    return null;
+  }
 }
 
 export interface TimedLap {
@@ -300,7 +348,7 @@ export interface RawLap {
 }
 
 /** Longest gap between samples a car is drawn through. Judgement. */
-const MAX_FRAME_GAP_S = 0.25;
+export const MAX_FRAME_GAP_S = 0.25;
 /** No frame takes this long: the game corrected the lap timer. */
 const MAX_FRAME_MS = 100;
 /** Nor this little (500 fps): a timer that barely moved over many frames crossed a flashback's gap. */
@@ -370,6 +418,10 @@ export function buildFrameTimelines(
   cars: readonly (readonly RawLap[])[],
   incident: {
     eventFrame: number;
+    /** A full session has one car's lap timer as a shared time base. */
+    clock?: { frames: number[]; seconds: number[] };
+    /** Raw laps can be minutes long. Decode only the needed part of them. */
+    span?: readonly [number, number];
     /** Frames of the save's `FLASHBACK` messages. */
     flashbackFrames: readonly number[];
     trackLengthM: number;
@@ -404,14 +456,44 @@ export function buildFrameTimelines(
     return count;
   };
   const eventAt = played(eventFrame);
+  const clock = incident.clock;
+  const ticks = clock?.frames.map(played);
+  const timeAt = (frame: number) => {
+    const at = played(frame);
+    if (!clock || !ticks) return ((at - eventAt) * frameMs) / 1000;
+    // Outside the reference lap continue at the measured local rate.
+    const nearest = Math.max(ticks[0], Math.min(at, ticks[ticks.length - 1]));
+    return (
+      valueAt(ticks, clock.seconds, nearest) + ((at - nearest) * frameMs) / 1000
+    );
+  };
 
   return cars.map((laps) => {
     const samples: { lapNumber: number; trace: LapTrace; index: number }[] = [];
     for (const { lapNumber, trace } of [...laps].sort(
       (a, b) => a.lapNumber - b.lapNumber,
     )) {
-      const count = trace.frame_id?.length ?? 0;
-      for (let index = 0; index < count; index += 1)
+      const ids = trace.frame_id;
+      if (!ids) continue;
+      const span = incident.span;
+      // Include a point across each edge so a seek on it can interpolate.
+      let from = 0,
+        to = ids.length;
+      if (span) {
+        const bound = (target: number) => {
+          let lo = 0,
+            hi = ids.length;
+          while (lo < hi) {
+            const mid = (lo + hi) >> 1;
+            if (timeAt(ids[mid]) < target) lo = mid + 1;
+            else hi = mid;
+          }
+          return lo;
+        };
+        from = Math.max(0, bound(span[0]) - 1);
+        to = Math.min(ids.length, bound(span[1]) + 1);
+      }
+      for (let index = from; index < to; index += 1)
         if (Number.isFinite(trace.lap_distance?.[index]))
           samples.push({ lapNumber, trace, index });
     }
@@ -426,9 +508,13 @@ export function buildFrameTimelines(
       fillGaps(values);
       return values;
     };
-    const recorded = (name: string) =>
-      raw(name).filter(Number.isFinite).length >=
-      samples.length * RECORDED_MIN_SHARE;
+    const recorded = (name: string) => {
+      let valid = 0;
+      for (const { trace, index } of samples)
+        if (Number.isFinite(trace[name]?.[index])) valid++;
+      return valid >= samples.length * RECORDED_MIN_SHARE;
+    };
+    const input = clock ? raw : channel;
     const hasPosition =
       recorded("motion.position.x") && recorded("motion.position.z");
     const hasYaw = recorded("motion.yaw");
@@ -436,6 +522,7 @@ export function buildFrameTimelines(
     return {
       trackLengthM,
       frames,
+      cuts,
       recordedPose:
         hasPosition && hasYaw
           ? Uint8Array.from(samples, ({ trace, index }) =>
@@ -447,17 +534,17 @@ export function buildFrameTimelines(
             )
           : undefined,
       maxGapS: MAX_FRAME_GAP_S,
-      t: frames.map((frame) => ((played(frame) - eventAt) * frameMs) / 1000),
+      t: frames.map(timeAt),
       lap: Int16Array.from(samples, ({ lapNumber }) => lapNumber),
       d: raw("lap_distance"),
       x: hasPosition ? channel("motion.position.x") : undefined,
       z: hasPosition ? channel("motion.position.z") : undefined,
       yaw: hasYaw ? channel("motion.yaw") : undefined,
       speed: raw("speed"),
-      throttle: channel("throttle"),
-      brake: channel("brake"),
-      steering: channel("steering"),
-      gear: channel("gear"),
+      throttle: input("throttle"),
+      brake: input("brake"),
+      steering: input("steering"),
+      gear: input("gear"),
     };
   });
 }
@@ -496,9 +583,24 @@ export function carStateAt(
   const j = Math.max(1, lowerBound(t, atS));
   const i = j - 1;
   // A sample either side of a gap is still a sample.
-  if (atS > t[i] && atS < t[j] && gapBefore(timeline, j)) return null;
-  const w = t[j] === t[i] ? 0 : (atS - t[i]) / (t[j] - t[i]);
-  const mix = (values: Float64Array) => values[i] + (values[j] - values[i]) * w;
+  const between = atS > t[i] && atS < t[j];
+  const gap = between && gapBefore(timeline, j);
+  // Before v3 a stopped car didn't produce samples until distance advanced.
+  // Hold the pose only if its next point is still within a metre of this one.
+  if (
+    gap &&
+    (timeline.frames ||
+      timeline.lap[i] !== timeline.lap[j] ||
+      Math.abs(timeline.d[j] - timeline.d[i]) > 1)
+  )
+    return null;
+  const w = gap || t[j] === t[i] ? 0 : (atS - t[i]) / (t[j] - t[i]);
+  const mix = (values: Float64Array) =>
+    w === 0
+      ? values[i]
+      : w === 1
+        ? values[j]
+        : values[i] + (values[j] - values[i]) * w;
   // Across the line distance runs on past the lap's end into the next lap.
   const crossing = timeline.lap[j] === timeline.lap[i] + 1;
   const runOn = crossing
@@ -528,17 +630,12 @@ export function carStateAt(
       !!timeline.recordedPose &&
       (w === 1 || !!timeline.recordedPose[i]) &&
       (w === 0 || !!timeline.recordedPose[j]),
-    speed:
-      w === 0
-        ? timeline.speed[i]
-        : w === 1
-          ? timeline.speed[j]
-          : mix(timeline.speed),
-    throttle: mix(timeline.throttle),
-    brake: mix(timeline.brake),
+    speed: gap ? NaN : mix(timeline.speed),
+    throttle: gap ? NaN : mix(timeline.throttle),
+    brake: gap ? NaN : mix(timeline.brake),
     steering: mix(timeline.steering),
     // A step: blending two gears would invent one.
-    gear: timeline.gear[w < 0.5 ? i : j],
+    gear: gap ? NaN : timeline.gear[w < 0.5 ? i : j],
   };
 }
 

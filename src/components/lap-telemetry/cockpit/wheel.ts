@@ -1,8 +1,7 @@
 import * as T from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { addGloves } from "./gloves";
-import { addScreen, type ScreenLap } from "./wheelScreen";
-import type { CoachFrame } from "../../../analysis/lapCoach";
+import { addScreen, type ScreenLap, type WheelFrame } from "./wheelScreen";
 
 // Everything here is in wheel millimetres: x to the right, y up the wheel, z
 // towards the driver. The grips and paddles fit the same hands on both cars.
@@ -610,7 +609,7 @@ export function addWheel(
   const updateGloves = addGloves(car, rim, brand);
   // In place from the start: the car's shading is baked before any frame.
   updateGloves(0);
-  return (frame: CoachFrame, moving: boolean, timing: boolean) => {
+  return (frame: WheelFrame, moving: boolean, timing: boolean) => {
     rim.rotation.z = -frame.car.steer * Math.PI;
     updateGloves(frame.car.steer);
     updateScreen(frame, moving, timing);

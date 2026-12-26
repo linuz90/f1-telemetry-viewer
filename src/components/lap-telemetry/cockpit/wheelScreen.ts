@@ -3,6 +3,11 @@ import type { CoachFrame } from "../../../analysis/lapCoach";
 import { ersModeLabel, isBoost } from "../../../analysis/lapEnergy";
 import { ERS_MODE_COLORS, SHIFT_LIGHT_COLORS } from "../../../constants/colors";
 
+export type WheelFrame = Omit<CoachFrame, "ghost" | "marker" | "reference"> & {
+  /** A session replay can lack a lap clock even while its rain is moving. */
+  hideClock?: boolean;
+};
+
 /** What the screen says about the lap itself; the rest comes by frame. */
 export interface ScreenLap {
   /** Lap number, blank without one. */
@@ -221,17 +226,24 @@ export function addScreen(
   let painted = "",
     paintedAt = -Infinity;
   /** `timing` repaints whatever happens, to time what driving costs. */
-  return (frame: CoachFrame, moving: boolean, timing: boolean) => {
+  return (frame: WheelFrame, moving: boolean, timing: boolean) => {
     // Sending the picture to the graphics card is dear, and the milliseconds
     // change every frame: while the lap plays, about 30 a second read the same.
     if (moving && !timing && Math.abs(frame.time - paintedAt) < REFRESH_S)
       return;
     const { gear, battery, energy, pedals, delta } = frame;
     const lights = frame.lights ?? 0;
-    const speed = String(Math.round(frame.car.speed));
+    const speed = Number.isFinite(frame.car.speed)
+      ? String(Math.round(frame.car.speed))
+      : "---";
+    const selected = !Number.isFinite(gear)
+      ? "-"
+      : gear < 0
+        ? "R"
+        : String(gear || "N");
     // Tiny digits stay readable by moving in hundreds.
     const revs = frame.rpm > 0 ? String(Math.round(frame.rpm / 100) * 100) : "";
-    const time = clock(frame.time);
+    const time = frame.hideClock ? "" : clock(frame.time);
     const charge = battery === null ? null : Math.round(battery * 100);
     const recovered = Math.round((energy?.recovered ?? 0) * 100),
       left = Math.round((energy?.left ?? 0) * 100);
@@ -259,7 +271,6 @@ export function addScreen(
     ctx.translate(0, LIGHTS);
 
     if (screen === "xap") {
-      const selected = gear < 0 ? "R" : String(gear || "N");
       write(
         ctx,
         lap.recorded?.gear === false ? "-" : selected,
@@ -298,15 +309,7 @@ export function addScreen(
       write(ctx, "RPM", W - 78, 72, 17, PAPER, 0.7);
     }
     write(ctx, time, W / 2, 38, 30, PAPER);
-    write(
-      ctx,
-      gear < 0 ? "R" : String(gear || "N"),
-      W / 2,
-      143,
-      102,
-      "#fff",
-      1.25,
-    );
+    write(ctx, selected, W / 2, 143, 102, "#fff", 1.25);
     if (lap.number) write(ctx, `L${lap.number}`, 80, 146, 29, CYAN);
     if (lap.tyre) {
       ctx.strokeStyle = lap.tyre.color;
@@ -319,8 +322,22 @@ export function addScreen(
       }
       write(ctx, lap.tyre.initial, W - 80, 146, 24, PAPER);
     }
-    write(ctx, `${throttle}%`, 78, 224, 24, throttle ? GREEN : YELLOW);
-    write(ctx, `${brake}%`, 78, 264, 24, brake ? RED : YELLOW);
+    write(
+      ctx,
+      Number.isFinite(throttle) ? `${throttle}%` : "--",
+      78,
+      224,
+      24,
+      throttle ? GREEN : YELLOW,
+    );
+    write(
+      ctx,
+      Number.isFinite(brake) ? `${brake}%` : "--",
+      78,
+      264,
+      24,
+      brake ? RED : YELLOW,
+    );
     if (gap === null) {
       write(ctx, "--.--", W - 78, 224, 24, YELLOW);
       write(ctx, "--.--", W - 78, 264, 24, YELLOW);

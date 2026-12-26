@@ -1,0 +1,421 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  buildReplayWindow,
+  indexReplay,
+  lapsInView,
+  locateMoment,
+  sampleField,
+} from "../src/analysis/sessionReplay";
+import { buildTrackMapGeometry } from "../src/analysis/trackMap";
+import type {
+  DriverData,
+  RaceControlEvent,
+  TelemetrySession,
+} from "../src/types/telemetry";
+import type {
+  LapRecordingManifest,
+  LapTrace,
+  RecordedLap,
+} from "../src/utils/lapRecording/types";
+
+const TRACK_LENGTH_M = 4000;
+const geometry = buildTrackMapGeometry({
+  circuit: 0,
+  sourceYear: 25,
+  trackLengthM: TRACK_LENGTH_M,
+  rotation: 0,
+  mirror: false,
+  frac: [0, 0.25, 0.5, 0.75],
+  left: [5, 5, 995, 5, 995, 995, 5, 995],
+  right: [-5, -5, 1005, -5, 1005, 1005, -5, 1005],
+  corners: [],
+  brakeBoards: [],
+  aeroZones: [],
+  drsZones: [],
+});
+
+function recordedLap(lapNumber: number, lapTime: number | null): RecordedLap {
+  return {
+    lapNumber,
+    lapTime,
+    valid: true,
+    pitInLap: false,
+    pitOutLap: false,
+    sampleCount: 400,
+    startDistanceM: 0,
+    endDistanceM: lapTime === null ? 200 : TRACK_LENGTH_M,
+    maxGapM: 10,
+    standingStart: null,
+    complete: lapTime !== null,
+  };
+}
+
+function driver(index: number, lapTimesMs: number[]): DriverData {
+  return {
+    index,
+    "driver-name": `Driver ${index}`,
+    "session-history": {
+      "lap-history-data": lapTimesMs.map((ms) => ({
+        "lap-time-in-ms": ms,
+        "sector-1-time-in-ms": ms / 4,
+        "sector-2-time-in-ms": ms / 2,
+        "sector-3-time-in-ms": ms / 4,
+      })),
+    },
+  } as DriverData;
+}
+
+function session(
+  type: string,
+  classification: DriverData[],
+  events: RaceControlEvent[] = [],
+): TelemetrySession {
+  return {
+    "session-info": { "session-type": type, "track-length": TRACK_LENGTH_M },
+    "classification-data": classification,
+    "race-control": events,
+  } as TelemetrySession;
+}
+
+function manifest(type: string, laps: RecordedLap[][]): LapRecordingManifest {
+  return {
+    id: "recording",
+    type,
+    date: "2026-01-01",
+    trackName: "Test circuit",
+    trackLengthM: TRACK_LENGTH_M,
+    drivers: laps.map((entries, index) => ({
+      index,
+      name: `Driver ${index}`,
+      laps: entries,
+    })),
+  };
+}
+
+function collision(fields: Partial<RaceControlEvent> = {}): RaceControlEvent {
+  return {
+    id: 1,
+    timestamp: 0,
+    "message-type": "COLLISION",
+    "involved-drivers": [0, 1],
+    "lap-number": 3,
+    "car-laps": [3, 2],
+    "lap-distance": 60,
+    ...fields,
+  };
+}
+
+test("the race window asks for each car's own lap and excludes unrecorded laps", () => {
+  const save = session("Race", [
+    driver(0, [60_000, 60_000, 60_000]),
+    driver(1, [90_000, 90_000]),
+    driver(2, [60_000, 60_000]),
+    driver(3, [60_000, 60_000]),
+  ]);
+  const recording = manifest("Race", [
+    [recordedLap(3, 60_000), recordedLap(2, 60_000)],
+    [recordedLap(2, 90_000)],
+    [],
+    [recordedLap(3, null)],
+  ]);
+  const { drivers } = indexReplay(save, recording);
+  const requested = (fromS: number, toS: number) =>
+    lapsInView(drivers, fromS, toS).map(({ driver, lap }) => [
+      driver.index,
+      lap.lapNumber,
+    ]);
+  assert.deepEqual(requested(119.5, 120.5), [
+    [0, 2],
+    [0, 3],
+    [1, 2],
+    [3, 3],
+  ]);
+  assert.deepEqual(requested(160, 162), [
+    [0, 3],
+    [1, 2],
+    [3, 3],
+  ]);
+  assert.deepEqual(requested(190, 192), []);
+});
+
+function framedTrace(
+  frames: number[],
+  elapsedMs: number,
+  distances: number[],
+  x: number,
+): LapTrace {
+  return {
+    frame_id: Float32Array.from(frames),
+    lap_time_ms: Float32Array.from(
+      frames,
+      (frame) => elapsedMs + 20 * (frame - frames[0]),
+    ),
+    lap_distance: Float32Array.from(distances),
+    "motion.position.x": new Float32Array(frames.length).fill(x),
+    "motion.position.z": Float32Array.from(distances),
+    "motion.yaw": new Float32Array(frames.length),
+    speed: new Float32Array(frames.length).fill(180),
+  };
+}
+
+test("exact incident frames align lapped cars and a car disappears through a recording gap", () => {
+  const event = collision({ "frame-id": 1002 });
+  const save = session(
+    "Race",
+    [
+      driver(0, [60_000, 60_000, 60_000]),
+      driver(1, [90_000, 90_000]),
+      driver(2, [60_000, 60_000, 60_000]),
+    ],
+    [event],
+  );
+  const recording = manifest("Race", [
+    [recordedLap(3, 60_000)],
+    [recordedLap(2, 90_000)],
+    [recordedLap(3, 60_000)],
+  ]);
+  const { drivers, moments, flashbacks } = indexReplay(save, recording);
+  const [moment] = moments;
+  assert.ok(moment);
+  assert.deepEqual(moment.drivers, [0, 1]);
+  const [leader, lapped] = lapsInView(drivers, 120, 122);
+  const tracks = buildReplayWindow(
+    recording,
+    drivers,
+    [
+      {
+        ...leader,
+        trace: framedTrace(
+          [1000, 1001, 1002, 1025, 1026],
+          800,
+          [58, 60, 59, 70, 71],
+          4,
+        ),
+      },
+      {
+        ...lapped,
+        trace: framedTrace(
+          [1000, 1001, 1002, 1003],
+          30_950,
+          [57, 57, 57, 57],
+          7,
+        ),
+      },
+    ],
+    120.84,
+    flashbacks,
+  );
+
+  const atS = locateMoment(moment, tracks)?.atS ?? null;
+  assert.ok(atS !== null && Math.abs(atS - 120.84) < 1e-8);
+  const cars = sampleField(tracks, atS, geometry);
+  assert.deepEqual(
+    cars.map(({ index, state, x, z, positioned }) => [
+      index,
+      state.lap,
+      x,
+      z,
+      positioned,
+    ]),
+    [
+      [0, 3, 4, 59, true],
+      [1, 2, 7, 57, true],
+    ],
+  );
+  assert.deepEqual(sampleField(tracks, atS + 0.2, geometry), []);
+  assert.deepEqual(
+    sampleField(tracks, atS + 0.46, geometry).map(({ index }) => index),
+    [0],
+  );
+  assert.equal(
+    locateMoment({ ...moment, event: { ...event, "frame-id": 1010 } }, tracks),
+    null,
+  );
+});
+
+test("legacy replay refines an estimated incident using the recorded passage", () => {
+  const event = collision({ "lap-distance": 800 });
+  const save = session("Race", [driver(0, [60_000, 60_000, 60_000])], [event]);
+  const recording = manifest("Race", [[recordedLap(3, 60_000)]]);
+  const { drivers, moments } = indexReplay(save, recording);
+  const [moment] = moments;
+  assert.ok(moment);
+  assert.equal(moment.atS, 132);
+  const [lap] = lapsInView(drivers, 131, 135);
+  // The actual car passes 800 m at 133 s, later than even pace predicts.
+  const distance = Float32Array.from({ length: 601 }, (_, i) =>
+    i <= 130 ? (800 * i) / 130 : 800 + (3200 * (i - 130)) / 470,
+  );
+  const trace = {
+    lap_distance: distance,
+    lap_time_ms: Float32Array.from(distance, (_, i) => i * 100),
+    speed: Float32Array.from(distance, (_, i) =>
+      i < 130 ? (800 * 3.6) / 13 : (3200 * 3.6) / 47,
+    ),
+  };
+  const tracks = buildReplayWindow(
+    recording,
+    drivers,
+    [{ ...lap, trace }],
+    132,
+    [],
+  );
+  const atS = locateMoment(moment, tracks)?.atS ?? null;
+  assert.ok(atS !== null && Math.abs(atS - 133) < 0.05);
+  const [car] = sampleField(tracks, atS, geometry);
+  assert.equal(car.positioned, false);
+  assert.ok(Number.isFinite(car.x) && Number.isFinite(car.z));
+  assert.ok(Number.isNaN(car.throttle));
+});
+
+test("qualifying laps play in sequence on the selected driver's own clock", () => {
+  const save = session("Short Qualifying", [], [collision()]);
+  const recording = manifest("Short Qualifying", [
+    [recordedLap(3, 60_000), recordedLap(5, 61_000)],
+    [recordedLap(4, 65_000)],
+  ]);
+  const { race, drivers, moments } = indexReplay(save, recording);
+  assert.equal(race, false);
+  assert.deepEqual(moments, []);
+  const selected = drivers.filter(({ index }) => index === 0);
+  const windows = lapsInView(selected, 66, 70);
+  assert.deepEqual(
+    windows.map(({ driver, lap, startS, endS }) => [
+      driver.index,
+      lap.lapNumber,
+      startS,
+      endS,
+    ]),
+    [[0, 5, 60, 121]],
+  );
+  assert.equal(
+    lapsInView(
+      drivers.filter(({ index }) => index === 1),
+      0,
+      1,
+    )[0]?.startS,
+    0,
+  );
+});
+
+test("a contact between frame samples is placed unless a flashback discarded it", () => {
+  const save = session(
+    "Race",
+    [driver(0, [60_000])],
+    [collision({ "lap-number": 1, "car-laps": [1, null], "frame-id": 101 })],
+  );
+  const recording = manifest("Race", [[recordedLap(1, 60_000)]]);
+  const { drivers, moments } = indexReplay(save, recording);
+  const loaded = {
+    ...drivers[0].laps[0],
+    trace: framedTrace([100, 103, 106], 1000, [50, 53, 56], 4),
+  };
+  const tracks = buildReplayWindow(recording, drivers, [loaded], 1, []);
+  assert.equal(locateMoment(moments[0], tracks)?.atS, 1.02);
+  const cut = buildReplayWindow(recording, drivers, [loaded], 1, [102]);
+  assert.equal(locateMoment(moments[0], cut), null);
+});
+
+test("race time on either side of a playback boundary follows a change in game frame rate", () => {
+  const save = session("Race", [driver(0, [60_000])]);
+  const recording = manifest("Race", [[recordedLap(1, 60_000)]]);
+  const { drivers } = indexReplay(save, recording);
+  const frames = Array.from({ length: 2200 }, (_, i) => i);
+  const trace = framedTrace(frames, 0, frames, 4);
+  const lap_time_ms = Float32Array.from(frames, (f) =>
+    f < 1200 ? Math.round((f * 1000) / 60) : 20000 + (f - 1200) * 20,
+  );
+  const loaded = { ...drivers[0].laps[0], trace: { ...trace, lap_time_ms } };
+  for (const centre of [10, 30]) {
+    const tracks = buildReplayWindow(recording, drivers, [loaded], centre, []);
+    const cars = sampleField(tracks, 20, geometry);
+    assert.ok(Math.abs(cars[0].d - 1200) < 0.01);
+  }
+});
+
+test("a legacy car stays at its last recorded position through a stop", () => {
+  const recording = manifest("Race", [[recordedLap(1, 63_000)]]);
+  const { drivers } = indexReplay(
+    session("Race", [driver(0, [63_000])]),
+    recording,
+  );
+  const lap_distance = Float32Array.from(
+    { length: 600 },
+    (_, i) => (i * TRACK_LENGTH_M) / 600,
+  );
+  lap_distance[301] = lap_distance[300] + 0.1;
+  const trace = {
+    lap_distance,
+    lap_time_ms: Float32Array.from(
+      lap_distance,
+      (_, i) => i * 100 + (i > 300 ? 3000 : 0),
+    ),
+    speed: new Float32Array(600).fill(240),
+  };
+  const tracks = buildReplayWindow(
+    recording,
+    drivers,
+    [{ ...drivers[0].laps[0], trace }],
+    31,
+    [],
+  );
+  assert.equal(sampleField(tracks, 31, geometry)[0]?.d, 2000);
+});
+
+test("untimed final laps run to their last sample even beyond the previous lap time", () => {
+  const data = manifest("Race", [[recordedLap(2, null), recordedLap(1, null)]]);
+  const save = session("Race", [driver(0, [60000])]);
+  const { drivers } = indexReplay(save, data, new Map([[0, 94]]));
+  assert.equal(drivers[0].laps[0].endS, 60);
+  assert.equal(drivers[0].laps.at(-1)?.endS, 154);
+  assert.equal(lapsInView(drivers, 130, 140).length, 1);
+});
+
+test("frame-based overtakes open on the pass and do not invent missing pedals", () => {
+  const msg = collision({
+    "message-type": "OVERTAKE",
+    "lap-number": 1,
+    "car-laps": [1, 1],
+    "frame-id": 110,
+  });
+  const save = session("Race", [driver(0, [60000]), driver(1, [60000])], [msg]);
+  const data = manifest("Race", [
+    [recordedLap(1, 60000)],
+    [recordedLap(1, 60000)],
+  ]);
+  const { drivers, moments } = indexReplay(save, data);
+  const loaded = drivers.map((d, i) => ({
+    ...d.laps[0],
+    trace: framedTrace(
+      [100, 105, 110, 115],
+      4000,
+      i ? [180, 180, 180, 180] : [150, 180, 210, 240],
+      i * 2,
+    ),
+  }));
+  const tracks = buildReplayWindow(data, drivers, loaded, 4, []);
+  const mark = locateMoment(moments[0], tracks);
+  assert.equal(mark?.label, "Pass");
+  assert.ok(Math.abs((mark?.atS ?? 0) - 4.1) < 0.001);
+  assert.ok(Number.isNaN(sampleField(tracks, 4.1, geometry)[0].brake));
+});
+
+test("the other car remains selectable when only one incident lap matches the manifest", () => {
+  const event = collision({
+    "lap-number": 2,
+    "car-laps": [2, 2],
+    "lap-distance": 90,
+  });
+  const save = session(
+    "Race",
+    [driver(0, [60000, 60000]), driver(1, [65000])],
+    [event],
+  );
+  const data = manifest("Race", [
+    [recordedLap(2, 60000)],
+    [recordedLap(1, 65000)],
+  ]);
+  const { moments } = indexReplay(save, data);
+  assert.deepEqual(moments[0].drivers, [0, 1]);
+});

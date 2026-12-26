@@ -78,7 +78,11 @@ export function rainfall(light: Lighting) {
   return {
     mesh,
     /** `open` is 0 under a roof, 1 in the open. */
-    update({ car, time }: CoachFrame, moving: boolean, open: number) {
+    update(
+      { car, time }: Pick<CoachFrame, "car" | "time">,
+      moving: boolean,
+      open: number,
+    ) {
       uniforms.open.value = open;
       uniforms.time.value = time;
       now.set(car.x, car.y, car.z);

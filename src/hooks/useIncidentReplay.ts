@@ -9,6 +9,7 @@ import {
   passageNear,
   passOnTrack,
   planIncidentReplay,
+  prepareReplayLap,
   recordedAround,
   relatedContactTimes,
   REPLAY_AFTER_S,
@@ -18,11 +19,8 @@ import {
   type ReplayCarPlan,
   type TimedLap,
 } from "../analysis/incidentReplay";
-import { prepareLap } from "../analysis/lapTelemetryAnalysis";
 import { driverRaceClock } from "../analysis/raceIncidents";
 import type { RaceControlEvent, TelemetrySession } from "../types/telemetry";
-import { isStandingStart } from "../utils/lapRecording/reader";
-import type { LapTrace } from "../utils/lapRecording/types";
 import { getRaceControlEvents } from "../utils/raceControl";
 import { useLapTraces, useSessionRecording } from "./useLapRecordings";
 
@@ -56,14 +54,6 @@ export type IncidentReplayState =
        */
       noPassFound?: boolean;
     };
-
-/** A lap a crash or the save's end cut short has no official time: its clock's last value stands in. */
-function lastClockMs(trace: LapTrace): number {
-  const clock = trace.lap_time_ms;
-  let last = 0;
-  if (clock) for (const value of clock) if (value > last) last = value;
-  return last;
-}
 
 /**
  * The replay of one race-control incident from this save's own recording:
@@ -166,28 +156,9 @@ export function useIncidentReplay(
           (entry) => entry.lapNumber === lapNumber,
         );
         const startS = clock.lapStartS(lapNumber);
-        if (!lap || startS === undefined) continue;
-        try {
-          const prepared = prepareLap(
-            trace,
-            {
-              key: `${car.driverIndex}~${lapNumber}`,
-              driverName: car.name,
-              isPlayer: car.isPlayer,
-              sessionType: manifest.type,
-              lapNumber,
-              standingStart: isStandingStart(lap, manifest.type),
-              lapTimeMs: lap.lapTime ?? lastClockMs(trace),
-              untimed: lap.lapTime === null,
-              sectorEndsMs: lap.sectorEndsMs,
-            },
-            manifest.trackLengthM,
-            manifest.sectorStartsM,
-          );
-          timed.push({ lapNumber, startS, lap: prepared });
-        } catch {
-          // Too few samples to place the car: it sits this lap out.
-        }
+        if (!recorded || !lap || startS === undefined) continue;
+        const prepared = prepareReplayLap(manifest, recorded, lap, trace);
+        if (prepared) timed.push({ lapNumber, startS, lap: prepared });
       }
       return { ...car, timeline: buildCarTimeline(timed) };
     });

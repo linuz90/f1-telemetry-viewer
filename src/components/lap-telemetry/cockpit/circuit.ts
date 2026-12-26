@@ -610,7 +610,7 @@ export function buildCircuit(
   renderer: T.WebGLRenderer,
   scene: T.Scene,
   detail: Circuit,
-  coach: CoachModel,
+  coach: Pick<CoachModel, "wear">,
   light: Lighting,
   layout: string,
   shared: Shared,

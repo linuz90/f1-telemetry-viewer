@@ -5,6 +5,7 @@ import {
   Flag,
   LayoutDashboard,
   Repeat,
+  Clapperboard,
   SlidersHorizontal,
   Trophy,
   type LucideIcon,
@@ -68,6 +69,7 @@ export type PageTabKey =
   | "laps"
   | "tyres"
   | "race-control"
+  | "replay"
   | "results"
   | "setup";
 
@@ -84,6 +86,7 @@ export const PAGE_TAB_ICONS: Record<PageTabKey, LucideIcon> = {
   laps: Repeat,
   tyres: CircleDot,
   "race-control": Flag,
+  replay: Clapperboard,
   "lap-telemetry": ChartSpline,
   results: Trophy,
   // One session's setup and a track's setups are the same thing, one or many.

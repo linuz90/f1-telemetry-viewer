@@ -38,7 +38,7 @@ export function underRoof(tunnels: Circuit["tunnels"] = []) {
 /** Along-track metres, metres across the worn line and its strength. */
 export function asphalt(
   gates: Gate[],
-  coach: CoachModel,
+  coach: Pick<CoachModel, "wear">,
   light: Lighting,
   shade: Shared,
   roofed: ReturnType<typeof underRoof>,

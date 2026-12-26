@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   ChevronDown,
@@ -17,6 +17,7 @@ import {
 import { sessionBestLapMs, sessionDayKey } from "../../analysis/sessionLog";
 import { LAPS_QUERY_PARAM } from "../../analysis/lapTelemetrySelection";
 import { sessionSaveSlugs } from "../../utils/deduplicateSessions";
+import { useSessionRecording } from "../../hooks/useLapRecordings";
 import { SESSION_TAB_QUERY_PARAM } from "../../constants/routes";
 import { getTrackDisplayName, getTrackId } from "../../utils/tracks";
 import { formatSessionType, msToLapTime } from "../../utils/format";
@@ -49,12 +50,17 @@ import {
 } from "../ui/pageTabs";
 import { PageTab } from "../ui/PageTab";
 import { SessionKindIcon } from "../SessionKindIcon";
-import { LAP_TELEMETRY_ENTRY } from "../lap-telemetry/LapTelemetryFrame";
+import {
+  LAP_TELEMETRY_ENTRY,
+  LapTelemetryFrame,
+} from "../lap-telemetry/LapTelemetryFrame";
 import {
   formatDayLabel,
   sessionClock,
   sessionResult,
 } from "../sessions/sessionFormat";
+
+const SessionReplay = lazy(() => import("../session-replay/SessionReplay"));
 
 export interface SessionTab<K extends PageTabKey = PageTabKey> {
   key: K;
@@ -222,7 +228,13 @@ export function SessionShell<K extends PageTabKey>({
   const older = index >= 0 ? list[index + 1] : undefined;
 
   // Lap telemetry covers this page, so J and K must not switch it underneath.
-  const covered = activeTab === "lap-telemetry";
+  const [params, setParams] = useSearchParams();
+  const replay = params.get(SESSION_TAB_QUERY_PARAM) === "replay";
+  // A deduplicated sibling can be a different start of the same race.
+  const { recording, manifest, pending, failed } = useSessionRecording([slug], {
+    anyLaps: true,
+  });
+  const covered = replay || activeTab === "lap-telemetry";
   useEffect(() => {
     if (covered) return;
     const onKey = (event: KeyboardEvent) => {
@@ -406,16 +418,30 @@ export function SessionShell<K extends PageTabKey>({
         )}
       >
         <div role="tablist" className={cn("min-w-0 flex-1", pageTabListClass)}>
-          {tabs.map((tab) => (
+          {tabs.map((tab) => [
+            tab.key === "lap-telemetry" && recording && (
+              <PageTab
+                key="replay"
+                tab="replay"
+                selected={replay}
+                onSelect={() => {
+                  const next = new URLSearchParams(params);
+                  next.set(SESSION_TAB_QUERY_PARAM, "replay");
+                  setParams(next, { state: LAP_TELEMETRY_ENTRY });
+                }}
+              >
+                Replay
+              </PageTab>
+            ),
             <PageTab
               key={tab.key}
               tab={tab.key}
-              selected={tab.key === activeTab}
+              selected={!replay && tab.key === activeTab}
               onSelect={() => onTabChange(tab.key)}
             >
               {tab.label}
-            </PageTab>
-          ))}
+            </PageTab>,
+          ])}
         </div>
         {!hasStrip && trackLink("max-sm:hidden")}
       </div>
@@ -423,7 +449,41 @@ export function SessionShell<K extends PageTabKey>({
         id={PAGE_TAB_PANEL_ID}
         className={cn("mt-5 space-y-5", pageTabPanelClass)}
       >
-        {children}
+        {replay ? (
+          <LapTelemetryFrame
+            track={trackName}
+            replay
+            detail={`${titleLabel(summary, kind, info["session-type"])} replay`}
+          >
+            {pending ? (
+              <p role="status" className="py-6 text-sm text-tone-400">
+                Opening recording…
+              </p>
+            ) : manifest ? (
+              <Suspense
+                fallback={
+                  <p role="status" className="py-6 text-sm text-tone-400">
+                    Opening replay…
+                  </p>
+                }
+              >
+                <SessionReplay
+                  key={manifest.id}
+                  session={session}
+                  manifest={manifest}
+                />
+              </Suspense>
+            ) : (
+              <p className="py-6 text-sm text-tone-400">
+                {failed
+                  ? "Could not open this recording."
+                  : "Replay needs the .pngt recording from this save."}
+              </p>
+            )}
+          </LapTelemetryFrame>
+        ) : (
+          children
+        )}
       </div>
     </div>
   );

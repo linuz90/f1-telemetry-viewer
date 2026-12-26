@@ -21,6 +21,7 @@ import {
   LAPS_QUERY_PARAM,
 } from "../../analysis/lapTelemetrySelection";
 import {
+  INCIDENT_QUERY_PARAM,
   LAP_KIND_QUERY_PARAM,
   SESSION_TAB_QUERY_PARAM,
 } from "../../constants/routes";
@@ -38,7 +39,7 @@ import { ScrollArea } from "../ui/ScrollArea";
  */
 export const LAP_TELEMETRY_ENTRY = { lapTelemetryOverPage: true };
 
-function useExit(exitTo?: string) {
+function useExit(exitTo?: string, replay?: boolean) {
   const location = useLocation();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
@@ -53,6 +54,9 @@ function useExit(exitTo?: string) {
       LAP_FOCUS_QUERY_PARAM,
     ])
       next.delete(key);
+    if (replay)
+      for (const key of [INCIDENT_QUERY_PARAM, "time", "car", "camera"])
+        next.delete(key);
     setParams(next, { replace: true });
   };
 }
@@ -170,6 +174,7 @@ function LapTrackTitle({
  */
 export function LapTelemetryFrame({
   track,
+  replay,
   tracks,
   detail,
   exitTo,
@@ -178,6 +183,7 @@ export function LapTelemetryFrame({
   action,
   children,
 }: {
+  replay?: boolean;
   /** Exporter track name, for the title and flag. */
   track: string;
   tracks?: readonly TrackOption[];
@@ -199,14 +205,15 @@ export function LapTelemetryFrame({
     () => appRoot().getBoundingClientRect().left,
     () => 0,
   );
-  const exit = useExit(exitTo);
+  const exit = useExit(exitTo, replay);
+  const name = replay ? "Session replay" : "Lap telemetry";
   useLapFullScreen(true, ref);
 
   return (
     <div
       ref={ref}
       role="region"
-      aria-label="Lap telemetry"
+      aria-label={name}
       tabIndex={-1}
       // It opens in one step, with no fade: the page behind has just dropped
       // the tab it was on, and would show through half empty.
@@ -219,7 +226,7 @@ export function LapTelemetryFrame({
           <button
             type="button"
             onClick={exit}
-            title="Exit Lap telemetry"
+            title={`Exit ${name}`}
             className={cn(
               buttonVariants({ variant: "secondary", size: "sm" }),
               "h-9 pl-2.5",
@@ -228,9 +235,18 @@ export function LapTelemetryFrame({
             <ArrowLeft className="size-3.5" />
             Exit
           </button>
-          <LapTrackTitle track={track} detail={detail} tracks={tracks} />
+          <LapTrackTitle
+            track={track}
+            detail={detail}
+            tracks={replay ? [] : tracks}
+          />
         </div>
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-3 max-lg:px-4 max-lg:pt-4">
+        <div
+          className={cn(
+            "flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-3 max-lg:px-4 max-lg:pt-4",
+            replay && "max-lg:hidden",
+          )}
+        >
           {leading}
           {summary}
           {/* Wide enough for the gap itself: it wraps before it is cut off. */}
@@ -240,7 +256,10 @@ export function LapTelemetryFrame({
       </header>
       <ScrollArea
         tone="subtle"
-        className="space-y-4 px-4 pt-4 pb-6 max-lg:overflow-visible lg:min-h-0 lg:flex-1 lg:overscroll-contain lg:py-0"
+        className={cn(
+          "space-y-4 px-4 pt-4 pb-6 max-lg:overflow-visible lg:min-h-0 lg:flex-1 lg:overscroll-contain lg:py-0",
+          replay && "lg:flex lg:flex-col",
+        )}
       >
         <LapHeaderSlotContext.Provider value={slot}>
           {children}

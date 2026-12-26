@@ -122,7 +122,7 @@ export function gearShifts(grid: Float64Array, gears: Float32Array) {
  * wheelbase from 3.55 m to 3.135 m. The shift lights are all lit just before
  * the usual upshift: at 12,000 to 12,900 rpm in F1, and 8,100 to 8,500 in F2,
  * whose engine stops at 8,750. */
-function carSpec(formula: string | undefined) {
+export function carSpec(formula: string | undefined) {
   const spec =
     getFormulaKey(formula) === "f2"
       ? {
@@ -167,6 +167,51 @@ const FADE_OVERLAP = 0.4;
 /** Eases a car's rattle over kerbs, and keeps every steering move. */
 const RATTLE_EASE_S = 0.06;
 
+/** The drawn road under a map point, searched from a nearby gate. */
+function roadUnder(edges: RoadEdges, x: number, z: number, station: number) {
+  let road = roadSection(edges, station);
+  // Distance and gate fraction can disagree by several metres. Project along
+  // the local tangent before sampling bank, especially on the steep climb.
+  for (let k = 0; k < 2; k++) {
+    station += (z - road.z) * road.nx - (x - road.x) * road.nz;
+    road = roadSection(edges, station);
+  }
+  const offset = (x - road.x) * road.nx + (z - road.z) * road.nz;
+  return { ...road, x, y: road.y + offset * road.bank, z, offset, station };
+}
+
+/** Session cars can be sideways or facing backwards. Turn the road's grade
+ * and bank into the car's own frame, even when it stops during a spin. */
+export function carOnRoad(
+  edges: RoadEdges,
+  trackLengthM: number,
+  car: Pick<CoachFrame["car"], "x" | "z" | "heading" | "steer" | "speed"> & {
+    d: number;
+  },
+) {
+  const { x, z, heading, steer, speed } = car;
+  const road = roadUnder(edges, x, z, (car.d * edges.length) / trackLengthM);
+  const grade =
+    (roadSection(edges, road.station + 3).y -
+      roadSection(edges, road.station - 3).y) /
+    6;
+  const cos = Math.cos(heading),
+    sin = Math.sin(heading);
+  const along = -road.nz * cos + road.nx * sin;
+  const across = road.nx * cos + road.nz * sin;
+  return {
+    x,
+    y: road.y,
+    z,
+    heading,
+    steer: Number.isFinite(steer) ? steer : 0,
+    speed,
+    roadHeading: Math.atan2(road.nx, -road.nz),
+    pitch: Math.atan(grade * along + road.bank * across),
+    bank: road.bank * along - grade * across,
+  };
+}
+
 /**
  * The replay of lap A, along its own recorded position or a borrowed line
  * (`LapLine.borrowed`). Lap B is a car only with its own; without one it is a
@@ -183,21 +228,10 @@ export function buildLapCoach(
   const [a, b] = laps;
   const spec = carSpec(a.formula);
   const scale = edges.length / trackLengthM;
-  /** The drawn road under a map point, searched from a nearby gate. */
-  function roadUnder(x: number, z: number, station: number) {
-    let road = roadSection(edges, station);
-    // Distance and gate fraction can disagree by several metres. Project along
-    // the local tangent before sampling bank, especially on the steep climb.
-    for (let k = 0; k < 2; k++) {
-      station += (z - road.z) * road.nx - (x - road.x) * road.nz;
-      road = roadSection(edges, station);
-    }
-    const offset = (x - road.x) * road.nx + (z - road.z) * road.nz;
-    return { ...road, x, y: road.y + offset * road.bank, z, offset, station };
-  }
   /** Where a lap's car was at `d`, on the surface of the drawn road. */
   const point = (index: number, d: number) =>
     roadUnder(
+      edges,
       valueAt(grid, lines[index].x, d),
       valueAt(grid, lines[index].y, d),
       d * scale,
@@ -252,6 +286,7 @@ export function buildLapCoach(
           const across = right * Math.cos(roll),
             along = ahead * Math.cos(pitch[i]);
           const under = roadUnder(
+            edges,
             p.x + along * cos - across * sin,
             p.z + along * sin + across * cos,
             p.station + along,

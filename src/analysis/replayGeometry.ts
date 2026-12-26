@@ -1,3 +1,4 @@
+import { pointOnRoad, toMapFrame, type TrackMapGeometry } from "./trackMap";
 import type { CarState } from "./incidentReplay";
 
 type Pose = Pick<CarState, "x" | "z" | "yaw" | "hasRecordedPose">;
@@ -60,4 +61,39 @@ export function estimatedClearance(
   compare(a, b);
   compare(b, a);
   return separated ? gap : 0;
+}
+
+/** Either side of a car without yaw, for the way the road runs. */
+const ROAD_TANGENT_M = 3;
+/**
+ * A car's place on the map. A recorded position is used as it is; without
+ * one the car sits on the road at its lap distance, involved cars either
+ * side of the middle so they do not cover each other.
+ */
+export function mapPoint(
+  geometry: TrackMapGeometry,
+  state: CarState,
+  trackLengthM: number,
+  lane: number,
+): { x: number; y: number; angle: number } {
+  const fraction = state.d / trackLengthM;
+  const roadAngle = () => {
+    const step = ROAD_TANGENT_M / trackLengthM;
+    const [ax, ay] = pointOnRoad(geometry, fraction - step, 0.5);
+    const [bx, by] = pointOnRoad(geometry, fraction + step, 0.5);
+    return Math.atan2(by - ay, bx - ax);
+  };
+  if (state.x !== undefined && state.z !== undefined) {
+    const [x, y] = toMapFrame(geometry.data, state.x, state.z);
+    if (state.yaw === undefined) return { x, y, angle: roadAngle() };
+    // At yaw ψ the car faces world (sin ψ, cos ψ), and the map's turn is linear.
+    const [hx, hy] = toMapFrame(
+      geometry.data,
+      Math.sin(state.yaw),
+      Math.cos(state.yaw),
+    );
+    return { x, y, angle: Math.atan2(hy, hx) };
+  }
+  const [x, y] = pointOnRoad(geometry, fraction, lane);
+  return { x, y, angle: roadAngle() };
 }

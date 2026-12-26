@@ -1,5 +1,6 @@
 import * as T from "three";
 import { buildCircuit, type Circuit } from "./circuit";
+import type { WheelFrame } from "./wheelScreen";
 import { addWheel } from "./wheel";
 import { addMirrors } from "./mirrors";
 import { DESIGNS } from "./design";
@@ -21,24 +22,24 @@ import { VIEW_FOV, VIEW_HALF_WIDTH } from "./view";
 import { COMPOUND_COLORS } from "../../../constants/colors";
 import type { CoachFrame, CoachModel } from "../../../analysis/lapCoach";
 
-/** The level a lap last settled at, and the highest that kept up: a machine
- * is the same one from lap to lap. */
-let settled = 0,
-  ceiling = LEVELS.length - 1;
+interface Session {
+  layout: string;
+  timeOfDay?: number;
+  weather?: string;
+  compound?: string;
+  lapNumber?: number;
+  /** Decides what the wheel calls the manual burst; the 2026 car if unsaid. */
+  is2026?: boolean;
+}
 
-export function createRenderer(
+/** The circuit, lighting and driver's cockpit live for the whole replay.
+ * Extra cars belong to the caller, which places them before the mirrors draw. */
+export function createScene(
   canvas: HTMLCanvasElement,
   track: Circuit,
-  coach: CoachModel,
-  session: {
-    layout: string;
-    timeOfDay?: number;
-    weather?: string;
-    compound?: string;
-    lapNumber?: number;
-    /** Decides what the wheel calls the manual burst; the 2026 car if unsaid. */
-    is2026?: boolean;
-  },
+  coach: Pick<CoachModel, "spec" | "wear"> &
+    Partial<Pick<CoachModel, "recorded">>,
+  session: Session,
 ) {
   const light = lightingFor(session.layout, session.timeOfDay, session.weather);
   const renderer = new T.WebGLRenderer({ canvas, alpha: false });
@@ -105,21 +106,119 @@ export function createRenderer(
     session.layout,
     world,
   );
-  // A lap alone, or against one that recorded no position, has no other car.
-  const ghost = coach.sample(0, 0).ghost
-    ? makeGhost(renderer, colors[1], reflections.texture, spec, design)
-    : null;
-  const lines = racingLines(coach, colors);
-  const line = distanceLine(colors[1]);
-  scene.add(car.root, line.root, lines);
-  if (ghost) scene.add(ghost.root);
+  scene.add(car.root);
   const rain = light.wet ? rainfall(light) : null;
   if (rain) scene.add(rain.mesh);
   camera.position.set(0, 1.15, 0);
   camera.rotation.x = -T.MathUtils.degToRad(6.4);
   car.root.add(camera);
   const lens = addLens(renderer, light, sky.texture);
-  const unseen = ghost ? [car.root, ghost.root] : [car.root];
+
+  const unseen = [car.root];
+  return {
+    renderer,
+    scene,
+    driver: car.root,
+    camera,
+    colors,
+    css,
+    env: reflections.texture,
+    unseen,
+    set rich(rich: boolean) {
+      lens.rich = circuit.rich = probe.on = rich;
+      world.rich.value = rich ? 1 : 0;
+    },
+    resize(w: number, h: number, ratio: number, halfWidth = VIEW_HALF_WIDTH) {
+      const across = Math.round(w * ratio),
+        down = Math.round(h * ratio);
+      renderer.setSize(across, down, false);
+      lens.resize(across, down);
+      camera.aspect = w / h;
+      // Preserve the onboard field of view on wide screens. On narrow ones,
+      // keep both mirror tips in frame (about 0.60 m out per metre ahead).
+      camera.fov = Math.max(
+        VIEW_FOV,
+        T.MathUtils.radToDeg(2 * Math.atan(halfWidth / camera.aspect)),
+      );
+      camera.updateProjectionMatrix();
+    },
+    prepare(
+      frame: WheelFrame,
+      moving: boolean,
+      onboard: boolean,
+      tuning = false,
+    ) {
+      car.root.visible = true;
+      car.update(frame.car);
+      follow(frame.car, frame.car.heading);
+      if (onboard) updateWheel(frame, moving, tuning);
+      shade.update(frame.car);
+      car.root.visible = onboard;
+      rain?.update(frame, moving, circuit.open(frame.car));
+      if (!onboard) return;
+      // The mirrors do without anything growing or falling: they are there to
+      // show the road and who is on it. The car's paint only skips what is too
+      // fine for it.
+      circuit.grass = circuit.trees = false;
+      if (rain) rain.mesh.visible = false;
+      mirrors.draw(renderer, scene);
+      circuit.trees = true;
+      probe.update(renderer, scene, car.root.position, unseen, tuning);
+      if (rain) rain.mesh.visible = true;
+      circuit.grass = true;
+      paint.update();
+    },
+    render(eye: T.PerspectiveCamera, moving: boolean) {
+      lens.render(scene, eye, moving);
+    },
+    dispose() {
+      scene.traverse((obj) => {
+        if (obj instanceof T.Mesh) {
+          obj.geometry.dispose();
+          if (!obj.material.map?.isRenderTargetTexture)
+            obj.material.map?.dispose();
+          obj.material.dispose();
+        }
+      });
+      sun.dispose();
+      mirrors.dispose();
+      circuit.free();
+      shade.dispose();
+      probe.dispose();
+      reflections.dispose();
+      sky.dispose();
+      ground.dispose();
+      freeGrain();
+      lens.dispose();
+      renderer.dispose();
+    },
+  };
+}
+
+/** The level a lap last settled at, and the highest that kept up: a machine
+ * is the same one from lap to lap. */
+let settled = 0,
+  ceiling = LEVELS.length - 1;
+
+export function createRenderer(
+  canvas: HTMLCanvasElement,
+  track: Circuit,
+  coach: CoachModel,
+  session: Session,
+) {
+  const stage = createScene(canvas, track, coach, session);
+  const { renderer, scene, colors, env, camera } = stage;
+  // A lap alone, or against one that recorded no position, has no other car.
+  const ghost = coach.sample(0, 0).ghost
+    ? makeGhost(renderer, colors[1], env, coach.spec, DESIGNS[coach.spec.model])
+    : null;
+  const lines = racingLines(coach, colors);
+  const line = distanceLine(colors[1]);
+  scene.add(line.root, lines);
+  if (ghost) {
+    scene.add(ghost.root);
+    stage.unseen.push(ghost.root);
+  }
   const tag = new T.Vector3();
   const slowed = slowdown();
   let tuning = false;
@@ -135,8 +234,7 @@ export function createRenderer(
   function use(next: number) {
     const { rich } = LEVELS[next];
     if (rich !== LEVELS[level].rich) {
-      lens.rich = circuit.rich = probe.on = rich;
-      world.rich.value = rich ? 1 : 0;
+      stage.rich = rich;
     }
     const resized = pixelRatio(next) !== pixelRatio(level);
     level = next;
@@ -149,19 +247,7 @@ export function createRenderer(
     resize(w: number, h: number, halfWidth = VIEW_HALF_WIDTH) {
       width = w;
       height = h;
-      const ratio = pixelRatio(level);
-      const across = Math.round(w * ratio),
-        down = Math.round(h * ratio);
-      renderer.setSize(across, down, false);
-      lens.resize(across, down);
-      camera.aspect = w / h;
-      // Preserve the onboard field of view on wide screens. On narrow ones,
-      // keep both mirror tips in frame (about 0.60 m out per metre ahead).
-      camera.fov = Math.max(
-        VIEW_FOV,
-        T.MathUtils.radToDeg(2 * Math.atan(halfWidth / camera.aspect)),
-      );
-      camera.updateProjectionMatrix();
+      stage.resize(w, h, pixelRatio(level), halfWidth);
     },
     /**
      * Picks how much this machine can afford by timing a few real frames, so
@@ -201,31 +287,16 @@ export function createRenderer(
         ceiling = settled = level - 1;
         use(ceiling);
       }
-      car.update(frame.car);
-      follow(frame.car, frame.car.heading);
-      updateWheel(frame, moving, tuning);
-      shade.update(frame.car);
       const other = frame.ghost;
       if (ghost && other) ghost.update(other);
       const at = frame.marker;
       if (at) line.update(at);
-      rain?.update(frame, moving, circuit.open(frame.car));
       // Paint racing lines only in the forward view.
       lines.visible = false;
-      // The mirrors do without anything growing or falling: they are there to
-      // show the road and who is on it. The car's paint only skips what is too
-      // fine for it.
-      circuit.grass = circuit.trees = false;
-      if (rain) rain.mesh.visible = false;
-      mirrors.draw(renderer, scene);
-      circuit.trees = true;
-      probe.update(renderer, scene, car.root.position, unseen, tuning);
-      if (rain) rain.mesh.visible = true;
-      circuit.grass = true;
-      paint.update();
+      stage.prepare(frame, moving, true, tuning);
       lines.visible = showLines;
       if (ghost && other?.behind) ghost.root.visible = false;
-      lens.render(scene, camera, moving);
+      stage.render(camera, moving);
       if (at) {
         if (at.aheadM < 1.5)
           return at.aheadM < -1.5
@@ -257,27 +328,7 @@ export function createRenderer(
         opacity: other.opacity,
       };
     },
-    dispose() {
-      scene.traverse((obj) => {
-        if (obj instanceof T.Mesh) {
-          obj.geometry.dispose();
-          if (!obj.material.map?.isRenderTargetTexture)
-            obj.material.map?.dispose();
-          obj.material.dispose();
-        }
-      });
-      sun.dispose();
-      mirrors.dispose();
-      circuit.free();
-      shade.dispose();
-      probe.dispose();
-      reflections.dispose();
-      sky.dispose();
-      ground.dispose();
-      freeGrain();
-      lens.dispose();
-      renderer.dispose();
-    },
+    dispose: stage.dispose,
   };
   return view;
 }
