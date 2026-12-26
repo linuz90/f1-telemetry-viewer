@@ -71,6 +71,10 @@ import "../lap-telemetry/cockpit/coach.css";
 
 const NO_CARS: FieldCar[] = [];
 
+/** The arrows' step in seconds and how fast they glide, alone and with Shift. */
+const FINE: readonly [stepS: number, boost: number] = [0.1, 1];
+const FAST: typeof FINE = [5, 4];
+
 function stamp(t: number) {
   const n = Math.max(0, Math.round(t * 100));
   return `${Math.floor(n / 6000)}:${String(Math.floor(n / 100) % 60).padStart(2, "0")}.${String(n % 100).padStart(2, "0")}`;
@@ -366,7 +370,7 @@ function Player({
   };
   // Replace a paused address, never push a history entry per camera or tick.
   useEffect(() => {
-    if (clock.playing || pending || !tracks || warning) return;
+    if (clock.playing || clock.gliding || pending || !tracks || warning) return;
     const timer = setTimeout(() => {
       const next = new URL(link()).searchParams;
       if (next.toString() !== params.toString())
@@ -377,7 +381,18 @@ function Player({
         });
     }, 300);
     return () => clearTimeout(timer);
-  }, [atS, driver, shot, inMap, mark, clock.playing, pending, tracks, warning]);
+  }, [
+    atS,
+    driver,
+    shot,
+    inMap,
+    mark,
+    clock.playing,
+    clock.gliding,
+    pending,
+    tracks,
+    warning,
+  ]);
   const key = useEffectEvent((e: KeyboardEvent) => {
     if (
       e.altKey ||
@@ -422,12 +437,11 @@ function Player({
     if (e.key === "Escape" && selected) leaveReview();
     else if (
       (e.key === "ArrowLeft" || e.key === "ArrowRight") &&
-      !target.closest('input,[role="radio"]')
-    )
-      clock.seek(
-        atS + (e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 5 : 0.1),
-      );
-    else if (e.key.toLowerCase() === "c" && available) {
+      !target.closest('[role="radio"]')
+    ) {
+      const way = e.key === "ArrowLeft" ? -1 : 1;
+      if (!e.repeat) clock.press(way, ...(e.shiftKey ? FAST : FINE));
+    } else if (e.key.toLowerCase() === "c" && available) {
       chooseCamera(
         cameras[
           (cameras.findIndex((c) => c.value === camera) + 1) % cameras.length
@@ -448,9 +462,17 @@ function Player({
     // A focused menu button would take the letter as a search of its options.
     e.stopPropagation();
   });
+  const keyUp = useEffectEvent((e: KeyboardEvent) => {
+    if (e.key === "ArrowLeft") clock.release(-1);
+    else if (e.key === "ArrowRight") clock.release(1);
+  });
   useEffect(() => {
     window.addEventListener("keydown", key, true);
-    return () => window.removeEventListener("keydown", key, true);
+    window.addEventListener("keyup", keyUp, true);
+    return () => {
+      window.removeEventListener("keydown", key, true);
+      window.removeEventListener("keyup", keyUp, true);
+    };
   }, []);
   const controls = (
     <div className="flex min-w-0 flex-wrap items-center gap-2 lg:gap-3">
@@ -513,7 +535,7 @@ function Player({
                 positions={positions}
                 shot={shot}
                 setShot={setShot}
-                moving={clock.playing}
+                moving={clock.playing || clock.gliding}
                 select={select}
                 onFailure={failScene}
                 labels={labels}
@@ -718,25 +740,37 @@ function Player({
             </div>
             {(
               [
-                [-5, Rewind],
-                [-0.1, ChevronLeft],
-                [0.1, ChevronRight],
-                [5, FastForward],
+                [-1, FAST, Rewind],
+                [-1, FINE, ChevronLeft],
+                [1, FINE, ChevronRight],
+                [1, FAST, FastForward],
               ] as const
-            ).map(([step, Icon]) => {
-              const label = `${step < 0 ? "Back" : "Forward"} ${Math.abs(step)} s`;
+            ).map(([way, pace, Icon]) => {
+              const [step] = pace;
+              const label = `${way < 0 ? "Back" : "Forward"} ${step} s`;
+              const keys = `${pace === FAST ? "⇧" : ""}${way < 0 ? "←" : "→"}`;
               return (
                 <Button
-                  key={step}
+                  key={way * step}
                   size="icon"
                   variant="ghost"
                   className={cn(
-                    "text-tone-400",
-                    Math.abs(step) > 1 && "max-sm:hidden",
+                    "touch-none text-tone-400 select-none",
+                    step > 1 && "max-sm:hidden",
                   )}
-                  title={label}
+                  title={`${label} (${keys}) · Hold to ${way < 0 ? "rewind" : "fast-forward"}`}
                   aria-label={label}
-                  onClick={() => clock.seek(atS + step)}
+                  onPointerDown={(e) => {
+                    if (e.button) return;
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    clock.press(way, ...pace);
+                  }}
+                  onLostPointerCapture={() => clock.release(way)}
+                  onContextMenu={(e) => e.preventDefault()}
+                  // A pointer's own click has already stepped.
+                  onClick={(e) => {
+                    if (!e.detail) clock.seek(atS + way * step);
+                  }}
                 >
                   <Icon className="size-4" />
                 </Button>

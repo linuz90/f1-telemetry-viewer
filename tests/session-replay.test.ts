@@ -565,6 +565,35 @@ test("a car prepared ahead is used again, whichever copy of its lap turns up", (
   assert.notEqual(joinCar(recording, drivers[0], [one], cache), ahead);
 });
 
+test("rewinding over a lap line finds the car as it was left", () => {
+  const times = [60_000, 60_000, 60_000, 60_000];
+  const recording = manifest("Race", [
+    times.map((ms, i) => recordedLap(i + 1, ms)),
+  ]);
+  const { drivers } = indexReplay(
+    session("Race", [driver(0, times)]),
+    recording,
+  );
+  const n = 400;
+  const laps = drivers[0].laps.map((lap) => ({
+    ...lap,
+    trace: {
+      lap_distance: Float32Array.from({ length: n }, (_, i) => i * 10),
+      lap_time_ms: Float32Array.from({ length: n }, (_, i) => 1 + i * 150),
+    } as LapTrace,
+  }));
+  const cache = replayCache();
+  const at = (i: number) => joinCar(recording, drivers[0], [laps[i]], cache);
+  // On the second lap, with the third and the first ready either side.
+  const [second, , first] = [at(1), at(2), at(0)];
+  assert.equal(at(0), first, "back over the line");
+  assert.equal(at(1), second, "and forwards again");
+  // Driving on lets go of what is furthest behind.
+  at(2);
+  at(3);
+  assert.notEqual(at(0), first);
+});
+
 test("a lap without a position doesn't join ones that have it", () => {
   const whole = framedTrace([1, 2, 3], 0, [1, 2, 3], 4);
   const { "motion.position.x": _, ...without } = whole;

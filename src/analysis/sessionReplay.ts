@@ -263,7 +263,7 @@ function frameClock(byCar: LoadedLap[][], nearS: number, player?: number) {
 }
 
 /** What one window worked out that the next can use again: each lap prepared,
- * and each car's last two tracks with the laps they were joined from. */
+ * and each car's last three tracks with the laps they were joined from. */
 export const replayCache = () => ({
   laps: new WeakMap<object, PreparedLap | null>(),
   cars: new Map<number, { traces: object[]; track: ReplayTrack }[]>(),
@@ -320,7 +320,11 @@ export function joinCar(
       built.traces.length === traces.length &&
       traces.every((trace, k) => trace === built.traces[k]),
   );
-  if (same) return same.track;
+  const others = known.filter((built) => built !== same);
+  if (same) {
+    cache.cars.set(driver.index, [same, ...others]);
+    return same.track;
+  }
   const timed: TimedLap[] = [];
   for (const { driver: recorded, lap, startS, trace } of ordered) {
     const key = traceKey(trace);
@@ -341,7 +345,8 @@ export function joinCar(
   const timeline = buildCarTimeline(timed);
   if (timeline) timeline.maxGapS = MAX_FRAME_GAP_S;
   const track = fieldTrack(manifest, driver, timeline);
-  cache.cars.set(driver.index, [{ traces, track }, ...known.slice(0, 1)]);
+  // The window on screen, the next and the one before.
+  cache.cars.set(driver.index, [{ traces, track }, ...others.slice(0, 2)]);
   return track;
 }
 

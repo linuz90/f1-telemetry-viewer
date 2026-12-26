@@ -34,6 +34,8 @@ const WINDOW_S = 20;
 /** Laps are loaded this far past the window. A field's lap is some 7 MB, and
  * at 4× playback gets through this in 25 s. */
 const AHEAD_S = 100;
+/** And kept this far before it, for a look back. */
+const BEHIND_S = 60;
 /** Few enough that a seek's own laps are not kept waiting behind them. */
 const AT_ONCE = 4;
 /** The HUD draws 200 m behind a car and 100 m ahead of it, which take this
@@ -204,19 +206,19 @@ export function useSessionReplay(
     pending,
   ]);
   const ready = !!result;
-  const ahead = useMemo(
-    () =>
-      lapsInView(field, start, start + WINDOW_S + AHEAD_S)
-        .filter((l) => !laps.includes(l))
-        .sort((a, b) => a.startS - b.startS),
-    [field, start, laps],
-  );
+  const near = useMemo(() => {
+    const away = (l: ReplayLap) =>
+      Math.max(l.startS - start - WINDOW_S, start - l.endS);
+    return lapsInView(field, start - BEHIND_S, start + WINDOW_S + AHEAD_S)
+      .filter((l) => !laps.includes(l))
+      .sort((a, b) => away(a) - away(b));
+  }, [field, start, laps]);
   // Watching them without asking for them keeps the laps already here from
   // being dropped, however slowly playback gets to them.
   useQueries({
     queries: useMemo(
-      () => ahead.map((l) => ({ ...options(l), enabled: false })),
-      [ahead, options],
+      () => near.map((l) => ({ ...options(l), enabled: false })),
+      [near, options],
     ),
     combine: nothing,
   });
@@ -238,22 +240,24 @@ export function useSessionReplay(
       await Promise.all(Array.from({ length: AT_ONCE }, one));
     }
     async function prepare() {
-      const next = start + WINDOW_S;
-      const inView = lapsInView(field, next, next + WINDOW_S);
-      const coming = [...new Set([...inView, ...around(next)])];
-      await load([...coming]);
-      // One car between two frames, or the whole field joins at once as it
-      // starts a lap and the picture stands still.
-      for (const d of whole ? field : []) {
-        await new Promise((resolve) => setTimeout(resolve, 40));
-        if (stop) return;
-        const own = coming.filter((l) => l.driver.index === d.index);
-        const loaded = fitting(own, inView, (l) =>
-          client.getQueryData<LapTrace>(options(l).queryKey),
-        );
-        joinCar(manifest, d, loaded, cache);
+      // Onwards first, then the way back.
+      for (const from of [start + WINDOW_S, start - WINDOW_S]) {
+        const inView = lapsInView(field, from, from + WINDOW_S);
+        const coming = [...new Set([...inView, ...around(from)])];
+        await load([...coming]);
+        // One car between two frames, or the whole field joins at once as it
+        // starts a lap and the picture stands still.
+        for (const d of whole ? field : []) {
+          await new Promise((resolve) => setTimeout(resolve, 40));
+          if (stop) return;
+          const own = coming.filter((l) => l.driver.index === d.index);
+          const loaded = fitting(own, inView, (l) =>
+            client.getQueryData<LapTrace>(options(l).queryKey),
+          );
+          joinCar(manifest, d, loaded, cache);
+        }
       }
-      await load([...ahead]);
+      await load([...near]);
     }
     void prepare();
     return () => {
@@ -263,7 +267,7 @@ export function useSessionReplay(
     client,
     field,
     start,
-    ahead,
+    near,
     ready,
     whole,
     around,
