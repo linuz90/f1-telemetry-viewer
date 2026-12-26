@@ -199,7 +199,7 @@ export function lapTraceQueryOptions(
 ) {
   return queryOptions({
     queryKey: lapRecordingKeys.lap(mode, slug, driverIndex, lapNumber),
-    queryFn: async (): Promise<LapTrace> => {
+    queryFn: async ({ signal }): Promise<LapTrace> => {
       let trace: LapTrace | undefined;
       const held = store.get(slug) ?? (await loadReferenceLap(slug));
       if (held) {
@@ -207,6 +207,7 @@ export function lapTraceQueryOptions(
       } else if (mode === "api") {
         const res = await fetch(
           `${API_BASE}/telemetry/${encodeURIComponent(slug)}/${driverIndex}/${lapNumber}`,
+          { signal },
         );
         if (res.ok) trace = parseLapTrace(await res.json());
       }

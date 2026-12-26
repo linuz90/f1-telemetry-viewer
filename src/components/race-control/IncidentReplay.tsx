@@ -1,13 +1,13 @@
-import { ChartSpline, X } from "lucide-react";
-import { Link } from "react-router-dom";
+import { ChartSpline, Clapperboard, X } from "lucide-react";
+import { Link, useSearchParams } from "react-router-dom";
+import {
+  INCIDENT_QUERY_PARAM,
+  SESSION_TAB_QUERY_PARAM,
+} from "../../constants/routes";
 import type { CarState } from "../../analysis/incidentReplay";
 import { carStateAt, PASS_SEARCH_S } from "../../analysis/incidentReplay";
-import { estimatedClearance } from "../../analysis/replayGeometry";
-import {
-  pointOnRoad,
-  toMapFrame,
-  type TrackMapGeometry,
-} from "../../analysis/trackMap";
+import { estimatedClearance, mapPoint } from "../../analysis/replayGeometry";
+import { pointOnRoad, type TrackMapGeometry } from "../../analysis/trackMap";
 import { CHART_THEME, LAP_SLOT_COLORS } from "../../constants/colors";
 import {
   useIncidentReplay,
@@ -37,8 +37,6 @@ import { useReplayClock } from "./useReplayClock";
 /** Each car's line behind it on the map. */
 const TRAIL_S = 3;
 const TRAIL_STEP_S = 0.1;
-/** Either side of a car without yaw, for the way the road runs. */
-const ROAD_TANGENT_M = 3;
 /** Cars on the map that the message does not name. */
 const OTHER_CAR_COLOR = "var(--color-tone-400)";
 
@@ -46,39 +44,6 @@ function carColor(car: ReplayCar, index: number): string {
   return car.involved
     ? (LAP_SLOT_COLORS[index] ?? OTHER_CAR_COLOR)
     : OTHER_CAR_COLOR;
-}
-
-/**
- * A car's place on the map. A recorded position is used as it is; without
- * one the car sits on the road at its lap distance, involved cars either
- * side of the middle so they do not cover each other.
- */
-function mapPoint(
-  geometry: TrackMapGeometry,
-  state: CarState,
-  trackLengthM: number,
-  lane: number,
-): { x: number; y: number; angle: number } {
-  const fraction = state.d / trackLengthM;
-  const roadAngle = () => {
-    const step = ROAD_TANGENT_M / trackLengthM;
-    const [ax, ay] = pointOnRoad(geometry, fraction - step, 0.5);
-    const [bx, by] = pointOnRoad(geometry, fraction + step, 0.5);
-    return Math.atan2(by - ay, bx - ax);
-  };
-  if (state.x !== undefined && state.z !== undefined) {
-    const [x, y] = toMapFrame(geometry.data, state.x, state.z);
-    if (state.yaw === undefined) return { x, y, angle: roadAngle() };
-    // At yaw ψ the car faces world (sin ψ, cos ψ), and the map's turn is linear.
-    const [hx, hy] = toMapFrame(
-      geometry.data,
-      Math.sin(state.yaw),
-      Math.cos(state.yaw),
-    );
-    return { x, y, angle: Math.atan2(hy, hx) };
-  }
-  const [x, y] = pointOnRoad(geometry, fraction, lane);
-  return { x, y, angle: roadAngle() };
 }
 
 function gearLabel(gear: number): string {
@@ -125,6 +90,10 @@ export function IncidentReplay({
     focusedDriverIndex,
   );
   const geometry = useTrackMap(track);
+  const [params] = useSearchParams();
+  const next = new URLSearchParams(params);
+  next.set(SESSION_TAB_QUERY_PARAM, "replay");
+  next.set(INCIDENT_QUERY_PARAM, String(event.id));
   const location = formatRaceControlLocation(event);
   const hint = [location, leaderLapNote(event)].filter(Boolean).join(" · ");
 
@@ -163,19 +132,28 @@ export function IncidentReplay({
             : "Not enough of this race was recorded to replay this incident."}
         </p>
       )}
-      {lapTelemetryHref && (
-        <Link
-          to={lapTelemetryHref}
-          state={LAP_TELEMETRY_ENTRY}
-          className={cn(
-            buttonVariants({ variant: "secondary", size: "sm" }),
-            "mt-4",
-          )}
-        >
-          <ChartSpline className="size-3.5" />
-          Compare their laps in Lap telemetry
-        </Link>
-      )}
+      <div className="mt-4 flex flex-wrap gap-2">
+        {replay.status === "ready" && (
+          <Link
+            to={`?${next}`}
+            state={LAP_TELEMETRY_ENTRY}
+            className={buttonVariants({ variant: "secondary", size: "sm" })}
+          >
+            <Clapperboard className="size-3.5" />
+            Open in session replay
+          </Link>
+        )}
+        {lapTelemetryHref && (
+          <Link
+            to={lapTelemetryHref}
+            state={LAP_TELEMETRY_ENTRY}
+            className={buttonVariants({ variant: "secondary", size: "sm" })}
+          >
+            <ChartSpline className="size-3.5" />
+            Compare their laps in Lap telemetry
+          </Link>
+        )}
+      </div>
     </Panel>
   );
 }

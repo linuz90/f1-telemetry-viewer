@@ -1,45 +1,51 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
 /** Slow motion first: an incident is a second or two of contact. */
 const REPLAY_SPEEDS = [0.25, 0.5, 1] as const;
-type ReplaySpeed = (typeof REPLAY_SPEEDS)[number];
+const SESSION_SPEEDS = [1, 0.5, 0.25, 2, 4] as const;
+type ReplaySpeed = (typeof SESSION_SPEEDS)[number];
 /** A background tab, where frames stop, resumes where it was. */
 const MAX_FRAME_S = 0.1;
 
-/**
- * The replay head in seconds, between `fromS` and `toS`, opening on
- * `startS` (the incident). Its controls match `PlaybackControls`.
- */
 export function useReplayClock(fromS: number, toS: number, startS: number) {
-  const [atS, setAtSState] = useState(startS);
-  // The frame loop reads the head between renders.
-  const head = useRef(startS);
-  const setAtS = (next: number) => {
-    head.current = next;
-    setAtSState(next);
-  };
+  const [atS, setAtS] = useState(startS);
+  return useReplayTransport(atS, setAtS, fromS, toS);
+}
+
+/** A session can buffer the next laps without running the clock behind
+ * the loading screen. An incident already has all its laps. */
+export function useReplayTransport(
+  atS: number,
+  setAtS: (atS: number) => void,
+  fromS: number,
+  toS: number,
+  session?: { buffering: boolean; loop: boolean; restartS?: number },
+) {
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState<ReplaySpeed>(1);
-
+  const rates: readonly ReplaySpeed[] = session
+    ? SESSION_SPEEDS
+    : REPLAY_SPEEDS;
+  const running = playing && !session?.buffering;
+  const advance = useEffectEvent((dt: number) => {
+    const next = atS + dt * speed;
+    if (next >= toS) {
+      setAtS(session?.loop ? (session.restartS ?? fromS) : toS);
+      if (!session?.loop) setPlaying(false);
+    } else setAtS(next);
+  });
   useEffect(() => {
-    if (!playing) return;
+    if (!running) return;
     let frame = 0;
     let last: number | null = null;
     const tick = (now: number) => {
-      const dt = last === null ? 0 : Math.min((now - last) / 1000, MAX_FRAME_S);
+      if (last !== null) advance(Math.min((now - last) / 1000, MAX_FRAME_S));
       last = now;
-      const next = Math.min(toS, head.current + dt * speed);
-      head.current = next;
-      setAtSState(next);
-      if (next >= toS) {
-        setPlaying(false);
-        return;
-      }
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [playing, speed, toS]);
+  }, [running]);
 
   return {
     atS,
@@ -49,22 +55,19 @@ export function useReplayClock(fromS: number, toS: number, startS: number) {
     },
     playing,
     speed,
+    rates,
+    setSpeed,
+    pause: () => setPlaying(false),
     toggle() {
-      if (playing) {
-        setPlaying(false);
-        return;
-      }
-      if (head.current >= toS) setAtS(fromS);
-      setPlaying(true);
+      if (!playing && atS >= toS) setAtS(session?.restartS ?? fromS);
+      setPlaying(!playing);
     },
-    /** From the start of the run-up. */
     restart() {
-      setAtS(fromS);
+      setAtS(session?.restartS ?? fromS);
       setPlaying(true);
     },
     cycleSpeed() {
-      const index = REPLAY_SPEEDS.indexOf(speed);
-      setSpeed(REPLAY_SPEEDS[(index + 1) % REPLAY_SPEEDS.length]);
+      setSpeed(rates[(rates.indexOf(speed) + 1) % rates.length]);
     },
   };
 }

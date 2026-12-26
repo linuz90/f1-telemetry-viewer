@@ -138,6 +138,21 @@ export function makeGhost(
     part.parent!.add(shape);
   }
 
+  const shadow = contactShadow(spec);
+  root.add(shadow);
+  root.visible = false;
+  return {
+    root,
+    update(p: NonNullable<CoachFrame["ghost"]>) {
+      root.visible = p.opacity > 0;
+      if (!root.visible) return;
+      stand(root, steered, p);
+      paint.opacity = shadow.material.opacity = p.opacity;
+    },
+  };
+}
+
+export function contactShadow(spec: CarSpec) {
   // The road under a car is dark in any light, and without that it floats.
   const under = new T.MeshBasicMaterial({
     color: "#000000",
@@ -176,15 +191,5 @@ export function makeGhost(
     under,
   );
   shadow.renderOrder = ORDER;
-  root.add(shadow);
-  root.visible = false;
-  return {
-    root,
-    update(p: NonNullable<CoachFrame["ghost"]>) {
-      root.visible = p.opacity > 0;
-      if (!root.visible) return;
-      stand(root, steered, p);
-      paint.opacity = under.opacity = p.opacity;
-    },
-  };
+  return shadow;
 }

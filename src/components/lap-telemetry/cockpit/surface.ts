@@ -38,7 +38,7 @@ export function underRoof(tunnels: Circuit["tunnels"] = []) {
 /** Along-track metres, metres across the worn line and its strength. */
 export function asphalt(
   gates: Gate[],
-  coach: CoachModel,
+  coach: Pick<CoachModel, "wear">,
   light: Lighting,
   shade: Shared,
   roofed: ReturnType<typeof underRoof>,
@@ -97,6 +97,29 @@ export function asphalt(
  ${CAR_SHADE}
  uniform float rich;
  ${WET}
+ // Three neighbours on a triangular grid each address a different patch
+ // of aggregate. Offsets stay fixed in world space. Keep the unshifted
+ // derivatives for mip selection so no triangle edge shows at speed.
+ vec4 aggregate(vec2 uv,vec2 cell,vec2 dx,vec2 dy){
+   vec2 offset=vec2(hash2(cell),hash2(cell+vec2(71.,113.)));
+   return groundAt(uv+offset,dx,dy,${GROUND.asphalt.layer}.)-vec4(1.,0.,0.,0.);
+ }
+ vec4 asphaltAt(vec2 uv){
+   vec2 dx=dFdx(uv),dy=dFdy(uv);
+   // Once the aggregate is too fine to resolve, use its average.
+   float detail=1.-smoothstep(45.,95.,length(cameraPosition-vWorld));
+   if(detail<=0.) return vec4(1.,0.,0.,0.);
+   vec2 grid=vec2(uv.x-uv.y*.57735,uv.y*1.1547)*1.37;
+   vec2 cell=floor(grid), f=fract(grid);
+   float upper=step(1.,f.x+f.y);
+   vec3 weights=vec3(abs(1.-f.x-f.y),mix(f,1.-f.yx,upper));
+   // Preserve the contrast of the stone chips through the crossfade.
+   weights=normalize(weights*weights)*detail;
+   return vec4(1.,0.,0.,0.)
+     +weights.x*aggregate(uv,cell+upper,dx,dy)
+     +weights.y*aggregate(uv,cell+vec2(1.,0.),dx,dy)
+     +weights.z*aggregate(uv,cell+vec2(0.,1.),dx,dy);
+ }
  vec3 bump;
  ` +
       shader.fragmentShader
@@ -121,15 +144,14 @@ export function asphalt(
  float drawn=soft2d(vec2(d*.013,across*1.7))*.4+soft2d(vec2(d*.03+9.,across*5.3))*.35+soft2d(vec2(d*.07+5.,across*17.))*.25-.5;
  float rubber=(.17+.26*amount)*groove*(.68+.46*noise+.15*dry)+.2*amount*marks;
  float lanes=noise2d(vec2(d*.011,x*.42));
- // The stones it is laid with, at two sizes so they never show their repeats.
- vec2 gx=dFdx(vWorld.xz), gy=dFdy(vWorld.xz);
- const mat2 round_=mat2(.71,.7,-.7,.71); const float laid=1./${GROUND.asphalt.metres.toFixed(1)}, wide=laid*.27;
- vec4 stones=groundAt(vWorld.xz*laid,gx*laid,gy*laid,${GROUND.asphalt.layer}.), more=rich>.5?groundAt(round_*vWorld.xz*wide,round_*gx*wide,round_*gy*wide,${GROUND.asphalt.layer}.):vec4(1.,0.,0.,0.);
+ vec4 stones=asphaltAt(vWorld.xz/${GROUND.asphalt.metres.toFixed(2)});
+ // Broad changes in the binder are independent of the fine stone texture.
+ float binder=1.+.085*(soft2d(vWorld.xz*.87)-.5)+.055*(soft2d(vWorld.xz*4.8)-.5);
  // Rubber fills the gaps between them where everyone drives.
  float bare=1.-.62*groove*(.35+.65*amount);
  // The tile leans away from each stone's middle, and BUMPED subtracts.
  bump=-vec3(stones.z,0.,stones.w)*.62*bare*(1.-.55*wet);
- diffuseColor.rgb*=mix(1.,stones.x,.8*bare)*mix(1.,more.x,.45)*(1.+vec3(.35,.05,-.35)*stones.y);
+ diffuseColor.rgb*=mix(1.,stones.x,.8*bare)*binder*(1.+vec3(.35,.05,-.35)*stones.y);
  diffuseColor.rgb*=1.-min(.58,rubber)+.07*(noise-.5)+.15*(lanes-.5)+(.3+.16*groove)*drawn;
  // Dust settles where nobody drives.
  float dusty=smoothstep(2.2,6.5,abs(x))*(.55+.9*(noise-.5)+drawn);
@@ -142,7 +164,7 @@ export function asphalt(
  diffuseColor.rgb*=(1.-.52*wet)*(1.-.66*roof*lamps);
  vec3 up=normalize(cross(dFdx(vWorld),dFdy(vWorld))); if(up.y<0.) up=-up;
  float polish=clamp(.18+.75*groove*(.35+.65*amount)+.5*(drawn+noise-.5)-.3*dusty,0.,1.);
- sunlit=true; given=roadGives(diffuseColor.rgb,up,stones.zw*bare,stones.x*mix(1.,more.x,.5),polish,normalize(cameraPosition-vWorld),1.-smoothstep(5.,45.,length(vWorld-cameraPosition)));
+ sunlit=true; given=roadGives(diffuseColor.rgb,up,stones.zw*bare,stones.x*binder,polish,normalize(cameraPosition-vWorld),1.-smoothstep(5.,45.,length(vWorld-cameraPosition)));
  `,
         )
         .replace("#include <normal_fragment_maps>", BUMPED)

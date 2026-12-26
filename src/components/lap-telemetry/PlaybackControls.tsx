@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Pause, Play, RotateCcw } from "lucide-react";
 import { cn } from "../../utils/cn";
 import type { LapPlayback } from "./useLapPlayback";
@@ -10,12 +11,14 @@ export const iconButton =
 export function PlaybackControls({
   playback,
   playLabel = "Play lap",
+  speedPicker,
 }: {
   playback: Pick<
     LapPlayback,
     "playing" | "speed" | "toggle" | "restart" | "cycleSpeed"
   >;
   playLabel?: string;
+  speedPicker?: ReactNode;
 }) {
   const { playing, speed, toggle, restart, cycleSpeed } = playback;
   return (
@@ -46,16 +49,18 @@ export function PlaybackControls({
       >
         <RotateCcw className="size-3.5" />
       </button>
-      <button
-        type="button"
-        onClick={cycleSpeed}
-        aria-label={`Playback speed ${speed}×, change`}
-        title="Playback speed"
-        // Fixed width, so "0.25×" doesn't push what follows.
-        className={cn(iconButton, "w-11 font-mono text-2xs tabular-nums")}
-      >
-        {speed}×
-      </button>
+      {speedPicker ?? (
+        <button
+          type="button"
+          onClick={cycleSpeed}
+          aria-label={`Playback speed ${speed}×, change`}
+          title="Playback speed"
+          // Fixed width, so "0.25×" doesn't push what follows.
+          className={cn(iconButton, "w-11 font-mono text-2xs tabular-nums")}
+        >
+          {speed}×
+        </button>
+      )}
     </div>
   );
 }
