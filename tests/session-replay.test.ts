@@ -601,6 +601,19 @@ test("a lap without a position doesn't join ones that have it", () => {
   assert.equal(joins(without, [whole]), false);
   assert.equal(joins(whole, [without]), true, "there is nothing to lose");
   assert.equal(joins(without, []), true);
+  // A track needs most of a channel, so a few samples of it are none.
+  const n = 100;
+  const lap = (positioned: number) =>
+    ({
+      lap_distance: new Float32Array(n),
+      "motion.position.x": Float32Array.from({ length: n }, (_, i) =>
+        i < positioned ? i : NaN,
+      ),
+    }) as LapTrace;
+  assert.equal(joins(lap(10), [lap(n)]), false);
+  assert.equal(joins(lap(95), [lap(n)]), true);
+  const { frame_id: _frames, ...unframed } = whole;
+  assert.equal(joins(unframed, [whole]), false);
 });
 
 test("the shared clock reads laps in order, however they were loaded", () => {

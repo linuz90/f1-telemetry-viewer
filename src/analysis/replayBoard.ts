@@ -48,29 +48,26 @@ export function raceBoard(
       status: "running",
     }));
   /** Where each driver's race ended, whoever recorded it. */
-  const ends = new Map(
+  const finishes = new Map(
     drivers.map((driver) => {
       const { lap, endS } = driver.laps.at(-1)!;
-      const { finish } = driver;
+      const recorded = lap.lapNumber - (lap.lapTime ? 0 : 1);
+      const official = driver.lapEndsS ?? [];
       return [
         driver,
-        finish && finish.laps > lap.lapNumber
-          ? { ...finish, whole: true }
-          : {
-              laps: lap.lapNumber - (lap.lapTime ? 0 : 1),
-              atS: endS,
-              whole: !!lap.lapTime,
-            },
+        official.length > recorded
+          ? { laps: official.length, atS: official.at(-1)!, whole: true }
+          : { laps: recorded, atS: endS, whole: !!lap.lapTime },
       ] as const;
     }),
   );
-  const all = [...ends.values()];
+  const all = [...finishes.values()];
   const raceLaps = Math.max(...all.map((e) => e.laps + (e.whole ? 0 : 1)));
   const leaderEndS = Math.min(
     ...all.filter((e) => e.whole && e.laps === raceLaps).map((e) => e.atS),
   );
   const rows = drivers.map((driver) => {
-    const end = ends.get(driver)!;
+    const end = finishes.get(driver)!;
     const car = cars.find((c) => c.index === driver.index);
     const current = driver.laps.find((l) => l.startS <= atS && l.endS > atS);
     const running = { driver, end, current, status: "running" as const };
@@ -80,28 +77,21 @@ export function raceBoard(
         ...running,
         laps: car.state.lap - 1 + car.state.d / car.trackLengthM,
       };
-    const onGrid = -(driver.grid ?? 99) / 1000;
-    if (atS < GRID_S) return { ...running, laps: onGrid, waiting: true };
+    if (atS < GRID_S)
+      return { ...running, laps: -(driver.grid ?? 99) / 1000, waiting: true };
     if (current) {
       const share = (atS - current.startS) / (current.endS - current.startS);
       return { ...running, laps: current.lap.lapNumber - 1 + share };
     }
-    // On a lap nobody recorded: between two that were, or before the first or
-    // after the last of them.
-    const before = driver.laps.filter((l) => l.endS <= atS).at(-1),
-      after = driver.laps.find((l) => l.startS > atS);
-    if (after && !before) {
-      const lapS = after.endS - after.startS;
-      const laps = after.lap.lapNumber - 1 - (after.startS - atS) / lapS;
-      return { ...running, laps: Math.max(onGrid, laps) };
-    }
-    if (before && atS < end.atS) {
-      const from = before.lap.lapNumber;
-      const [to, toS] = after
-        ? [after.lap.lapNumber - 1, after.startS]
-        : [end.laps, end.atS];
-      const share = (atS - before.endS) / (toS - before.endS);
-      return { ...running, laps: from + share * (to - from) };
+    // On a lap nobody recorded the save's history still says how far it was.
+    const ends = driver.lapEndsS ?? [];
+    const done = ends.filter((endS) => endS <= atS).length;
+    if (done < ends.length) {
+      const startS = ends[done - 1] ?? 0;
+      return {
+        ...running,
+        laps: done + (atS - startS) / (ends[done] - startS),
+      };
     }
     // Lapped cars take the flag a lap or more short of the winner.
     const finished = end.whole && end.atS >= leaderEndS - 0.001;

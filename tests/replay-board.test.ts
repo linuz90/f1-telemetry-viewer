@@ -26,6 +26,9 @@ function driver(
     index,
     name: `Driver ${index}`,
     color: "#fff",
+    lapEndsS: laps
+      .filter((lap) => lap.lapTime !== null)
+      .reduce<number[]>((ends, { s }) => [...ends, (ends.at(-1) ?? 0) + s], []),
     laps: laps.map(({ s, ...lap }, i) => {
       const from = startS;
       startS += s;
@@ -131,12 +134,10 @@ test("a recording that starts late or stops early leaves the order to the save",
   const whole = {
     ...driver(0, [{ s: 80 }, { s: 80 }, { s: 80 }, { s: 80 }]),
     grid: 1,
-    finish: { laps: 4, atS: 320 },
   };
   const late = {
     ...driver(1, [{ s: 82 }, { s: 82 }, { s: 82 }, { s: 82 }]),
     grid: 2,
-    finish: { laps: 4, atS: 328 },
   };
   const early = { ...late, laps: late.laps.slice(0, 2) };
   late.laps = late.laps.slice(2);
@@ -156,6 +157,32 @@ test("a recording that starts late or stops early leaves the order to the save",
     [0, "finished"],
     [1, "finished"],
   ]);
+});
+
+test("unrecorded laps take the save's own times, not the length of a recorded one", () => {
+  // A slow opening lap, then quick ones. Only the last was recorded.
+  const late = driver(0, [{ s: 110 }, { s: 70 }, { s: 70 }]);
+  late.laps = late.laps.slice(2);
+  const whole = driver(1, [{ s: 100 }, { s: 75 }, { s: 75 }]);
+  const board = raceBoard({ race: true, drivers: [late, whole] }, [], 60);
+  assert.deepEqual(
+    board.map((row) => row.driver.index),
+    [1, 0],
+  );
+});
+
+test("a final lap the recording cut short still finishes by the save", () => {
+  const whole = driver(0, [{ s: 80 }, { s: 80 }]);
+  const cut = driver(1, [{ s: 81 }, { s: 81 }]);
+  const last = cut.laps[1];
+  last.lap = { ...last.lap, lapTime: null };
+  last.endS = last.startS + 40;
+  assert.deepEqual(
+    raceBoard({ race: true, drivers: [whole, cut] }, [], 300).map(
+      (row) => row.status,
+    ),
+    ["finished", "finished"],
+  );
 });
 
 test("drivers keep their places outside a race, where their clocks are unrelated", () => {

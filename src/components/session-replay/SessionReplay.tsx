@@ -201,11 +201,13 @@ function Player({
             tracks,
             driver,
             across,
+            mark,
+            measured: tracks.some((t) => t.timeline?.frames),
             atS,
             cars: sampleField(tracks, atS, geometry),
           }
         : null,
-    [tracks, pending, driver, across, atS, geometry],
+    [tracks, pending, driver, across, mark, atS, geometry],
   );
   // While laps load the last picture stays up, with the car, the instruments
   // and the order that belong to it.
@@ -233,7 +235,6 @@ function Player({
     () => lapRows(session, index, driver),
     [session, index, driver],
   );
-  const measured = tracks?.some((t) => t.timeline?.frames);
   const timelineOf = (id: number | undefined) =>
     shown?.tracks.find((t) => t.driver.index === id)?.timeline;
   const timeline = timelineOf(onScreen.index);
@@ -334,6 +335,15 @@ function Player({
     setWarning("");
     setLoop(false);
   }
+  /** A place chosen by hand wins over an incident that is still loading. */
+  function seek(t: number) {
+    if (pending) leaveReview();
+    clock.seek(t);
+  }
+  const press: typeof clock.press = (...how) => {
+    if (pending) leaveReview();
+    clock.press(...how);
+  };
   function seekLap(n: number) {
     const lap = driver.laps.find((l) => l.lap.lapNumber === n);
     if (!lap) return;
@@ -440,7 +450,7 @@ function Player({
       !target.closest('[role="radio"]')
     ) {
       const way = e.key === "ArrowLeft" ? -1 : 1;
-      if (!e.repeat) clock.press(way, ...(e.shiftKey ? FAST : FINE));
+      if (!e.repeat) press(way, ...(e.shiftKey ? FAST : FINE));
     } else if (e.key.toLowerCase() === "c" && available) {
       chooseCamera(
         cameras[
@@ -578,7 +588,7 @@ function Player({
             ) : !live ? (
               <LoadingRegion
                 label="Loading recorded laps"
-                className="absolute top-2 left-1/2 flex h-9 -translate-x-1/2 items-center rounded-lg bg-black/75 px-3 text-xs font-medium whitespace-nowrap text-white backdrop-blur-md sm:top-4"
+                className="absolute top-4 left-1/2 flex h-9 -translate-x-1/2 items-center rounded-lg bg-zinc-950 px-3 text-xs font-medium whitespace-nowrap text-white max-sm:top-13 max-sm:left-2 max-sm:translate-x-0"
               >
                 Loading{currentLap ? ` lap ${currentLap.lap.lapNumber}` : ""}…
               </LoadingRegion>
@@ -615,7 +625,7 @@ function Player({
                 }
                 race={race}
                 atS={shownS}
-                nearS={mark ?? undefined}
+                nearS={shown?.mark ?? undefined}
                 outside={inMap || camera !== "onboard"}
               />
             )}
@@ -706,7 +716,7 @@ function Player({
             start={from}
             end={to}
             atS={atS}
-            seek={clock.seek}
+            seek={seek}
             mark={mark}
             driver={driver}
             moments={moments}
@@ -763,13 +773,13 @@ function Player({
                   onPointerDown={(e) => {
                     if (e.button) return;
                     e.currentTarget.setPointerCapture(e.pointerId);
-                    clock.press(way, ...pace);
+                    press(way, ...pace);
                   }}
                   onLostPointerCapture={() => clock.release(way)}
                   onContextMenu={(e) => e.preventDefault()}
                   // A pointer's own click has already stepped.
                   onClick={(e) => {
-                    if (!e.detail) clock.seek(atS + way * step);
+                    if (!e.detail) seek(atS + way * step);
                   }}
                 >
                   <Icon className="size-4" />
@@ -795,7 +805,7 @@ function Player({
           <div className="flex items-center justify-between gap-2 text-xs text-tone-400">
             <span title="Positions, timing and vehicle dimensions can differ from the game. Use race-control reports to confirm contact.">
               {race
-                ? measured
+                ? shown?.measured
                   ? "Synced by game frame"
                   : "Estimated sync from lap times"
                 : "Individual playback · Recorded laps only"}

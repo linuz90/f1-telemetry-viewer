@@ -26,7 +26,12 @@ import {
   type CarTimeline,
   type TimedLap,
 } from "./incidentReplay";
-import { lowerBound, valueAt, type PreparedLap } from "./lapTelemetryAnalysis";
+import {
+  lowerBound,
+  RECORDED_MIN_SHARE,
+  valueAt,
+  type PreparedLap,
+} from "./lapTelemetryAnalysis";
 import { mapPoint } from "./replayGeometry";
 import type { TrackMapGeometry } from "./trackMap";
 
@@ -44,9 +49,9 @@ export interface ReplayDriver {
   number?: number;
   /** Where it started the race. */
   grid?: number;
-  /** Its last timed lap by the save's own history, which can hold laps the
-   * recording lacks. */
-  finish?: { laps: number; atS: number };
+  /** When it ended each of its laps by the save's own history, which holds
+   * ones the recording lacks. */
+  lapEndsS?: number[];
   color: string;
   laps: ReplayLap[];
 }
@@ -57,13 +62,11 @@ export interface ReplayMoment {
   drivers: number[];
 }
 
-function lastTimed(clock: DriverRaceClock) {
-  let finish: ReplayDriver["finish"];
-  for (let lap = 1; ; lap++) {
-    const atS = clock.lapStartS(lap + 1);
-    if (atS === undefined) return finish;
-    finish = { laps: lap, atS };
-  }
+function lapEnds(clock: DriverRaceClock) {
+  const ends: number[] = [];
+  for (let endS; (endS = clock.lapStartS(ends.length + 2)) !== undefined; )
+    ends.push(endS);
+  return ends;
 }
 
 /** Manifests supplied by a host need not be in lap order. */
@@ -120,7 +123,7 @@ export function indexReplay(
       name: duplicate ? `${name} #${driver.carNumber ?? driver.index}` : name,
       number: driver.carNumber,
       grid: entry?.["final-classification"]?.["grid-position"] || undefined,
-      finish: race ? lastTimed(clock) : undefined,
+      lapEndsS: race ? lapEnds(clock) : undefined,
       color: getTeamColor(entry?.team ?? driver.team ?? ""),
       laps,
     });
@@ -272,8 +275,10 @@ export const replayCache = () => ({
  * of the object that holds the arrays, but never of the arrays. */
 const traceKey = (trace: LapTrace): object => trace.lap_distance ?? trace;
 
-/** Channels a car has only when every lap joined into its track does. */
+/** Channels a car has only when every lap joined into its track does. Without
+ * frame numbers the whole field loses its common clock. */
 const SHARED_CHANNELS: readonly LapChannel[] = [
+  "frame_id",
   "motion.position.x",
   "motion.position.z",
   "motion.yaw",
@@ -285,8 +290,14 @@ const SHARED_CHANNELS: readonly LapChannel[] = [
 /** Whether a lap nobody needs can join those on screen without costing them a
  * channel it was recorded without. */
 export function joins(trace: LapTrace, onScreen: readonly LapTrace[]) {
-  const has = (of: LapTrace, name: LapChannel) =>
-    !!of[name]?.some(Number.isFinite);
+  // As much of it as a track needs to use it.
+  const has = (of: LapTrace, name: LapChannel) => {
+    const values = of[name];
+    if (!values?.length) return false;
+    let finite = 0;
+    for (const value of values) if (Number.isFinite(value)) finite++;
+    return finite >= values.length * RECORDED_MIN_SHARE;
+  };
   return onScreen.every((own) =>
     SHARED_CHANNELS.every((name) => !has(own, name) || has(trace, name)),
   );
