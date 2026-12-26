@@ -145,7 +145,7 @@ Two other sources were looked at and aren't used:
     - Doors nearer the track than the lane face away from it. Monaco's garages stand between the two.
     - A brake board in the lane's way moves onto the barrier beyond it, so leave `boards` as the game has them.
     - Abu Dhabi's tunnel under Turn 1 is two pieces, one each side of the track. The road between them isn't drawn.
-    - More than about 16 m out, away from the boxes, the lane leaves the verge for a bank of its own, and cars stand on that (`stage.settle()`).
+    - More than about 16 m out, away from the boxes, the lane leaves the verge for a bank of its own. Cars stand on the lane as it is drawn (`laneFloor()`), fading in from the white line so it never moves a car on the track.
     - Where a race was recorded, take the path from the cars that stopped. Elsewhere it comes from onboards.
   - `fenceBanners`: `cloth` is see-through shade netting and `sign` has lettering. The default is a plain board.
   - Stands: `open` after the fascia shows the steel frame instead of a concrete base, then a roof paint. Roof `6` is thin sheeting on trusses.

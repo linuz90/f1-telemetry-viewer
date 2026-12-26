@@ -177,8 +177,32 @@ const FADE_OVERLAP = 0.4;
 /** Eases a car's rattle over kerbs, and keeps every steering move. */
 const RATTLE_EASE_S = 0.06;
 
+/** The road's crossfall runs this far past the white line. */
+export const SHOULDER_M = 2;
+/** Where it runs on into the run-off, up to the barrier. */
+export type BankedSpan = [side: "L" | "R", from: number, to: number];
+
+/** How much of the crossfall is left out there, 0 to 1. */
+export function slopeOn(
+  banked: BankedSpan[] | undefined,
+  side: "L" | "R",
+  m: number,
+) {
+  let slope = 0;
+  for (const [s, from, to] of banked ?? [])
+    if (s === side && m > from && m < to)
+      slope += Math.min(1, (m - from) / 20, (to - m) / 20);
+  return slope;
+}
+
 /** The drawn road under a map point, searched from a nearby gate. */
-function roadUnder(edges: RoadEdges, x: number, z: number, station: number) {
+function roadUnder(
+  edges: RoadEdges,
+  x: number,
+  z: number,
+  station: number,
+  banked?: BankedSpan[],
+) {
   let road = roadSection(edges, station);
   // Distance and gate fraction can disagree by several metres. Project along
   // the local tangent before sampling bank, especially on the steep climb.
@@ -187,10 +211,15 @@ function roadUnder(edges: RoadEdges, x: number, z: number, station: number) {
     road = roadSection(edges, station);
   }
   const offset = (x - road.x) * road.nx + (z - road.z) * road.nz;
-  // The drawn ground is level past the shoulder, out in the pit lane too.
-  const shoulder = road.width / 2 + 2;
-  const y = road.y + clamp(offset, -shoulder, shoulder) * road.bank;
-  return { ...road, x, y, z, offset, station };
+  // The drawn ground is level past the shoulder, or slopes on in some corners.
+  const over = Math.abs(offset) - road.width / 2 - SHOULDER_M;
+  const at = ((station % edges.length) + edges.length) % edges.length;
+  const slope = over > -1 ? slopeOn(banked, offset > 0 ? "L" : "R", at) : 1;
+  const level = Math.max(0, over) * (1 - slope) * Math.sign(offset);
+  const y = road.y + (offset - level) * road.bank;
+  // A car leans less as its wheels come off the shoulder one by one.
+  const lean = 1 - (1 - slope) * clamp((over + 1) / 2, 0, 1);
+  return { ...road, bank: road.bank * lean, x, y, z, offset, station };
 }
 
 /** The road is sampled this finely for its rubber, metres. */
@@ -250,9 +279,16 @@ export function carOnRoad(
   car: Pick<CoachFrame["car"], "x" | "z" | "heading" | "steer" | "speed"> & {
     d: number;
   },
+  banked?: BankedSpan[],
 ) {
   const { x, z, heading, steer, speed } = car;
-  const road = roadUnder(edges, x, z, (car.d * edges.length) / trackLengthM);
+  const road = roadUnder(
+    edges,
+    x,
+    z,
+    (car.d * edges.length) / trackLengthM,
+    banked,
+  );
   const grade =
     (roadSection(edges, road.station + 3).y -
       roadSection(edges, road.station - 3).y) /
@@ -285,6 +321,7 @@ export function buildLapCoach(
   edges: RoadEdges,
   batteryMj: number,
   energyMj = lapEnergyMj(true),
+  banked?: BankedSpan[],
 ) {
   const { grid, laps, trackLengthM, gaps } = series;
   const [a, b] = laps;
@@ -297,6 +334,7 @@ export function buildLapCoach(
       valueAt(grid, lines[index].x, d),
       valueAt(grid, lines[index].y, d),
       d * scale,
+      banked,
     );
   /** Which way a lap's car points at `d`, from the direction it moves in. */
   function direction(index: number, d: number) {
@@ -352,6 +390,7 @@ export function buildLapCoach(
             p.x + along * cos - across * sin,
             p.z + along * sin + across * cos,
             p.station + along,
+            banked,
           );
           return (
             under.y -

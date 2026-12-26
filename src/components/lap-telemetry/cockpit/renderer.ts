@@ -41,11 +41,6 @@ interface Session {
   field?: boolean;
 }
 
-type Settled = Pick<
-  CoachFrame["car"],
-  "x" | "y" | "z" | "heading" | "pitch" | "bank"
->;
-
 /** The circuit, lighting and driver's cockpit live for the whole replay.
  * Extra cars belong to the caller, which places them before the mirrors draw. */
 export function createScene(
@@ -157,19 +152,7 @@ export function createScene(
     env: reflections.texture,
     unseen,
     layRubber: rubber.lay,
-    /** Puts a car on the pit lane's own bank, where that has one. */
-    settle<Car extends Settled>(car: Car): Car {
-      const floor = circuit.pitFloor(car.x, car.z);
-      if (!floor) return car;
-      const { y, grade, heading } = floor;
-      const turned = car.heading - heading;
-      return {
-        ...car,
-        y,
-        pitch: Math.atan(grade * Math.cos(turned)),
-        bank: grade * Math.sin(turned),
-      };
-    },
+    settle: circuit.settle,
     /** What `FIELD_SHADE` and `FAR_SHADE` read, for the cars and under them. */
     fieldShade: {
       ...field.uniforms,

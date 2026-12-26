@@ -139,7 +139,9 @@ export function createReplayRenderer(
         return [];
       }
       const onRoad = (car: ReplayPose) =>
-        stage.settle(carOnRoad(track.edges, session.trackLengthM, car));
+        stage.settle(
+          carOnRoad(track.edges, session.trackLengthM, car, track.bankedRunoff),
+        );
       const car = onRoad(chosen);
       const onboard = shot.camera === "onboard";
       const eye = onboard ? stage.camera : external;

@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import * as T from "three";
-import { roadSection } from "../src/analysis/lapCoach";
+import {
+  carOnRoad,
+  roadSection,
+  SHOULDER_M,
+  slopeOn,
+} from "../src/analysis/lapCoach";
 import type { Circuit } from "../src/components/lap-telemetry/cockpit/circuit";
 import {
   laneFloor,
@@ -16,17 +21,39 @@ const circuits = readdirSync(folder).map((file) => ({
   detail: JSON.parse(readFileSync(new URL(file, folder), "utf8")) as Circuit,
 }));
 
+/** The ground as `buildCircuit` draws it. */
 const placeOn =
-  ({ edges }: Pick<Circuit, "edges">): Place =>
+  ({ edges, bankedRunoff }: Pick<Circuit, "edges" | "bankedRunoff">): Place =>
   (m, side, out, y = 0) => {
     const road = roadSection(edges, m);
-    const across = (side === "L" ? 1 : -1) * (road.width / 2 + out);
+    const way = side === "L" ? 1 : -1;
+    const across = way * (road.width / 2 + out);
+    const over = Math.max(0, out - SHOULDER_M);
+    const sloped = out - over + over * slopeOn(bankedRunoff, side, m);
     return new T.Vector3(
       road.x + road.nx * across,
-      road.y + y,
+      road.y + y + way * (road.width / 2 + sloped) * road.bank,
       road.z + road.nz * across,
     );
   };
+
+const settleOn = (detail: Circuit) => {
+  const place = placeOn(detail);
+  const lanes = (detail.pitLanes ?? []).map((lane) => ({
+    ...lane,
+    half: (lane.width ?? 4) / 2,
+    points: laneGround(lane, detail.length, place),
+  }));
+  const settle = laneFloor(lanes, detail.length, place);
+  const car = (d: number, x: number, z: number, heading: number) =>
+    carOnRoad(
+      detail.edges,
+      detail.length,
+      { d, x, z, heading, steer: 0, speed: 80 },
+      detail.bankedRunoff,
+    );
+  return { lanes, settle, car };
+};
 
 test("every circuit's pit lane can be driven", () => {
   for (const { name, detail } of circuits) {
@@ -94,37 +121,79 @@ test("no pit wall stands across its lane", () => {
     }
 });
 
-test("a car away from the track stands on the pit lane's own ground", () => {
-  // A straight that climbs one in fifty, its lane 25 m out in the middle.
-  const edges = Array.from({ length: 400 }, (_, m) => [
-    6e3,
-    m * 20,
-    m * 1e3,
-    -6e3,
-    m * 20,
-    m * 1e3,
-  ]);
-  const points = laneGround(
-    {
-      side: "L",
-      path: [
-        [20, -1.8],
-        [120, 25],
-        [260, 25],
-        [360, -1.8],
-      ],
-    },
-    400,
-    placeOn({ edges }),
-  );
-  const floor = laneFloor([{ points, half: 2 }]);
-  const middle = points.reduce((a, b) =>
-    Math.abs(b.m - 190) < Math.abs(a.m - 190) ? b : a,
-  );
-  const under = floor(middle.p.x, middle.p.z)!;
-  assert.ok(Math.abs(under.y - middle.p.y) < 0.02);
-  assert.ok(Math.abs(under.grade - 0.02) < 0.003);
-  // On the verge beside the track, and on the track, the road decides.
-  assert.equal(floor(points[4].p.x, points[4].p.z), undefined);
-  assert.equal(floor(0, 190), undefined);
+test("a pit lane never moves a car that is on the track", () => {
+  for (const { name, detail } of circuits) {
+    const { settle, car } = settleOn(detail);
+    for (let m = 0; m < detail.length; m += 5) {
+      const road = roadSection(detail.edges, m);
+      for (const across of [-1, -0.7, 0, 0.7, 1]) {
+        const off = across * (road.width / 2);
+        const on = car(
+          m,
+          road.x + road.nx * off,
+          road.z + road.nz * off,
+          Math.atan2(road.nx, -road.nz),
+        );
+        const { y, pitch, bank } = settle(on);
+        const moved =
+          Math.abs(y - on.y) +
+          Math.abs(pitch - on.pitch) +
+          Math.abs(bank - on.bank);
+        assert.ok(moved < 0.005, `${name} at ${m} m, ${off.toFixed(1)} across`);
+      }
+    }
+  }
+});
+
+test("a car drives through every pit lane without a jolt", () => {
+  for (const { name, detail } of circuits) {
+    const { lanes, settle, car } = settleOn(detail);
+    for (const { points, half } of lanes)
+      // Down the middle, and with its wheels on either edge.
+      for (const aside of [0, 1 - half, half - 1]) {
+        let last: ReturnType<typeof car> | undefined;
+        for (let i = 0; i + 1 < points.length; i++)
+          for (let k = 0; k < 2; k++) {
+            const [a, b] = [points[i], points[i + 1]];
+            const heading = Math.atan2(b.p.z - a.p.z, b.p.x - a.p.x);
+            const p = a.p.clone().lerp(b.p, k / 2);
+            const m = a.m + ((b.m - a.m) * k) / 2;
+            const now = settle(
+              car(
+                m,
+                p.x - aside * Math.sin(heading),
+                p.z + aside * Math.cos(heading),
+                heading,
+              ),
+            );
+            const at = `${name} at ${m.toFixed(1)} m, ${aside.toFixed(1)} aside`;
+            if (last) {
+              const height = Math.abs(now.y - last.y),
+                nose = Math.abs(now.pitch - last.pitch),
+                roll = Math.abs(now.bank - last.bank);
+              assert.ok(
+                height < 0.18,
+                `${at}: ${height.toFixed(2)} m up or down`,
+              );
+              assert.ok(nose < 0.07, `${at}: nose jumps ${nose.toFixed(2)}`);
+              assert.ok(roll < 0.07, `${at}: rolls by ${roll.toFixed(2)}`);
+            }
+            if (a.out > half + 1.5 && !aside)
+              assert.ok(Math.abs(now.y - p.y) < 0.03, `${at}: off the lane`);
+            last = now;
+          }
+      }
+  }
+});
+
+test("a car on banked run-off stands on its slope", () => {
+  const { detail } = circuits.find(({ name }) => name === "zandvoort")!;
+  const { car } = settleOn(detail);
+  const [side, from, to] = detail.bankedRunoff![0];
+  const m = (from + to) / 2;
+  const road = roadSection(detail.edges, m);
+  const p = placeOn(detail)(m, side, 10);
+  const { y } = car(m, p.x, p.z, Math.atan2(road.nx, -road.nz));
+  assert.ok(Math.abs(road.bank) > 0.05);
+  assert.ok(Math.abs(y - p.y) < 0.02);
 });

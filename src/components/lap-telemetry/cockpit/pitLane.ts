@@ -78,14 +78,15 @@ const ROUND_M = 6;
 export function lanePath({ path }: PitLane) {
   const from = path[0][0],
     to = path[path.length - 1][0];
-  const out = (m: number) => {
+  const out = (wanted: number) => {
+    const m = T.MathUtils.clamp(wanted, from, to);
     const i = Math.max(
       1,
       path.findIndex(([at]) => at >= m),
     );
     const [a, u] = path[i - 1],
       [b, v] = path[i];
-    return T.MathUtils.lerp(u, v, T.MathUtils.clamp((m - a) / (b - a), 0, 1));
+    return T.MathUtils.lerp(u, v, (m - a) / (b - a));
   };
   const n = Math.max(1, Math.round((to - from) / STEP_M));
   return Array.from({ length: n + 1 }, (_, i) => {
@@ -235,34 +236,68 @@ export function laneGround(
   return points;
 }
 
-/** The level and slope a car stands on where the lane has left the verge. */
-export function laneFloor(lanes: { points: LanePoint[]; half: number }[]) {
-  return (x: number, z: number) => {
-    let best: { y: number; grade: number; heading: number } | undefined,
-      near = Infinity;
-    for (const { points, half } of lanes)
-      for (let i = 0; i + 1 < points.length; i++) {
-        if (!points[i].own && !points[i + 1].own) continue;
-        const a = points[i].p,
-          b = points[i + 1].p;
+/** A car fades onto a lane over this much ground beside it, metres. */
+const EDGE_M = 1.5;
+
+/**
+ * Puts a car on a pit lane as that is drawn: level across, with a slope of its
+ * own. It fades in from the white line, so nothing moves a car on the track.
+ */
+export function laneFloor(
+  lanes: { side: Side; points: LanePoint[]; half: number }[],
+  length: number,
+  place: Place,
+) {
+  const lap = (m: number) => ((m % length) + length) % length;
+  return <
+    Car extends Record<"x" | "y" | "z" | "heading" | "pitch" | "bank", number>,
+  >(
+    car: Car,
+  ): Car => {
+    let near = Infinity,
+      hit: { lane: (typeof lanes)[number]; i: number; t: number } | undefined;
+    for (const lane of lanes)
+      for (let i = 0; i + 1 < lane.points.length; i++) {
+        const a = lane.points[i].p,
+          b = lane.points[i + 1].p;
         const dx = b.x - a.x,
-          dz = b.z - a.z,
-          run = Math.hypot(dx, dz);
+          dz = b.z - a.z;
         const t = T.MathUtils.clamp(
-          ((x - a.x) * dx + (z - a.z) * dz) / run ** 2,
+          ((car.x - a.x) * dx + (car.z - a.z) * dz) / (dx * dx + dz * dz),
           0,
           1,
         );
-        const away = Math.hypot(x - a.x - t * dx, z - a.z - t * dz);
-        if (away > half + 1 || away >= near) continue;
+        const away =
+          Math.hypot(car.x - a.x - t * dx, car.z - a.z - t * dz) - lane.half;
+        if (away > EDGE_M || away >= near) continue;
         near = away;
-        best = {
-          y: T.MathUtils.lerp(a.y, b.y, t),
-          grade: (b.y - a.y) / run,
-          heading: Math.atan2(dz, dx),
-        };
+        hit = { lane, i, t };
       }
-    return best;
+    if (!hit) return car;
+    const { lane, i, t } = hit;
+    const a = lane.points[i],
+      b = lane.points[i + 1];
+    const m = lap(T.MathUtils.lerp(a.m, b.m, t));
+    const line = place(m, lane.side, 0),
+      way = place(m, lane.side, 1).sub(line);
+    const out = (car.x - line.x) * way.x + (car.z - line.z) * way.z;
+    const on =
+      T.MathUtils.smoothstep(out, 0, EDGE_M) *
+      (1 - T.MathUtils.smoothstep(near, 0, EDGE_M));
+    const dx = b.p.x - a.p.x,
+      dz = b.p.z - a.p.z;
+    const grade = (b.p.y - a.p.y) / Math.hypot(dx, dz);
+    const turned = car.heading - Math.atan2(dz, dx);
+    return {
+      ...car,
+      y: T.MathUtils.lerp(car.y, T.MathUtils.lerp(a.p.y, b.p.y, t), on),
+      pitch: T.MathUtils.lerp(
+        car.pitch,
+        Math.atan(grade * Math.cos(turned)),
+        on,
+      ),
+      bank: T.MathUtils.lerp(car.bank, grade * Math.sin(turned), on),
+    };
   };
 }
 

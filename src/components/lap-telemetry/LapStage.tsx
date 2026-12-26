@@ -548,7 +548,14 @@ function Cockpit({
   const [drawn, setDrawn] = useState(false);
   const model = useMemo(
     () =>
-      buildLapCoach(series, lines, track.edges, batteryMj, lapEnergyMj(is2026)),
+      buildLapCoach(
+        series,
+        lines,
+        track.edges,
+        batteryMj,
+        lapEnergyMj(is2026),
+        track.bankedRunoff,
+      ),
     [series, lines, track, batteryMj, is2026],
   );
   const sample = model.sample(d, lead);

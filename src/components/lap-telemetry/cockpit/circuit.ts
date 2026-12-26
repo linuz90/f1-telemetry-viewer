@@ -10,7 +10,12 @@ import {
   ferrisWheel,
 } from "./structures";
 import { broadcast, screen } from "./screens";
-import { roadSection } from "../../../analysis/lapCoach";
+import {
+  roadSection,
+  SHOULDER_M,
+  slopeOn,
+  type BankedSpan,
+} from "../../../analysis/lapCoach";
 import { asphalt, landscape, underRoof } from "./surface";
 import type { Lighting } from "./lighting";
 import { forest, photograph } from "./trees";
@@ -101,7 +106,7 @@ export interface Circuit {
   /** The pit lane, in pieces where one can't hold it. Its side's `walls` are
    * the pit wall beside it, with a `none` gap where cars leave and rejoin. */
   pitLanes?: PitLane[];
-  bankedRunoff?: Span[];
+  bankedRunoff?: BankedSpan[];
   vergeLimit?: [...Span, width: number][];
   /** Paint between two distances from the line, which may differ at its far
    * end. `rise` makes it a raised kerb, that high along its middle. */
@@ -805,14 +810,12 @@ export function buildCircuit(
   const roadside = (m: number, side: Side, off: number, y = 0) => {
     const f = gate(m);
     // Continue the crossfall into banked gravel traps and their barriers.
-    if (off > 2)
-      for (const [s, a, b] of detail.bankedRunoff ?? [])
-        if (side === s && m > a && m < b)
-          y +=
-            sign(s) *
-            f.bank *
-            (off - 2) *
-            Math.min(1, (m - a) / 20, (b - m) / 20);
+    if (off > SHOULDER_M)
+      y +=
+        sign(side) *
+        f.bank *
+        (off - SHOULDER_M) *
+        slopeOn(detail.bankedRunoff, side, m);
     return at(f, sign(side) * (f.width / 2 + off), y);
   };
   const lines = { L: whiteLine(gates, "L"), R: whiteLine(gates, "R") };
@@ -1115,7 +1118,7 @@ export function buildCircuit(
       return beside(i, s, d, -0.01 - (d >= 2 ? LANE_DIP_M * dips[i] : 0));
     };
     // A pit lane on a bank of its own has its own grass either side.
-    const outer = [...edge];
+    const outer = new Map<number, T.Vector3>();
     for (const { side, half, points } of laneRuns) {
       const banked = points.filter(({ own }) => own > 0.1);
       if (side !== s || !banked.length) continue;
@@ -1130,7 +1133,7 @@ export function buildCircuit(
               ({ p }) => Math.hypot(p.x - q.x, p.z - q.z) < half + 0.6,
             )
           ) {
-            outer[i] = q;
+            outer.set(i, q);
             break;
           }
         }
@@ -1283,7 +1286,7 @@ export function buildCircuit(
         v = verge(j, 11);
       face(a, b, v, u, "grass");
       if (Math.max(reach[i], reach[j]) > 11)
-        face(u, v, outer[j], outer[i], "grass");
+        face(u, v, outer.get(j) ?? edge[j], outer.get(i) ?? edge[i], "grass");
     }
     const wall = detail.walls[s];
     // Blades stand wherever that grass shows between the line and the wall.
@@ -3299,8 +3302,8 @@ export function buildCircuit(
       grown.free();
       album.dispose();
     },
-    /** What a car stands on in a pit lane that has left the verge. */
-    pitFloor: laneFloor(laneRuns),
+    /** Puts a car in the pits on the lane as it is drawn. */
+    settle: laneFloor(laneRuns, len, roadside),
     /** 1 in the open, fading to 0 under a tunnel's roof. */
     open({ x, z }: { x: number; z: number }) {
       let best = 15 ** 2,
