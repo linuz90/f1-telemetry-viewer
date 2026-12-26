@@ -1035,7 +1035,7 @@ export function buildCircuit(
     ];
   });
   const laneRuns = pitLanes.map((lane) => ({
-    side: lane.side,
+    ...lane,
     half: (lane.width ?? 4) / 2,
     points: laneGround(lane, len, roadside),
   }));
@@ -3197,8 +3197,25 @@ export function buildCircuit(
     m,
     side,
     distanceM,
-    mounted = detail.style?.fenceBoards ?? false,
+    mounted: onFence = detail.style?.fenceBoards ?? false,
   } of detail.boards) {
+    // Where the pit lane passes, it stands beyond that, on its barrier if any.
+    const [past] = laneRuns.flatMap(({ half, ...lane }) => {
+      const at = lane.points.find(
+        (point) => Math.abs((((point.m % len) + len) % len) - m) < 1,
+      );
+      if (lane.side !== side || !at || Math.abs(at.out - 2.05) > half + 0.8)
+        return [];
+      const rail = lane.rails?.find(
+        ([from, to, edge]) => edge !== "in" && at.m >= from && at.m <= to,
+      );
+      return [
+        rail
+          ? { out: at.out + half + (rail[4] ?? 0.7) + 0.16, y: 1.5 }
+          : { out: at.out + half + 1.5, y: 0.59 },
+      ];
+    });
+    const mounted = onFence && !past;
     const key = `${distanceM}-${mounted}`;
     let mat = signs.get(key);
     if (!mat) {
@@ -3244,7 +3261,7 @@ export function buildCircuit(
       mat,
     );
     const f = gate(m);
-    let offset = 2.05;
+    let offset = past?.out ?? 2.05;
     if (mounted) {
       const wall = detail.walls[side];
       const i = wall.findIndex(([at]) => at >= m);
@@ -3254,7 +3271,9 @@ export function buildCircuit(
         offset = u + ((v - u) * (m - a)) / (b - a) - 0.35;
       }
     }
-    signBoard.position.copy(roadside(m, side, offset, mounted ? 2.85 : 0.59));
+    signBoard.position.copy(
+      roadside(m, side, offset, mounted ? 2.85 : (past?.y ?? 0.59)),
+    );
     signBoard.rotation.y = Math.atan2(f.nz, -f.nx);
     scene.add(signBoard);
   }
