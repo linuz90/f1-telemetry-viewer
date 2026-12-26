@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useState,
   useRef,
@@ -23,6 +24,7 @@ import {
 import {
   locateMoment,
   sampleField,
+  type FieldCar,
   type ReplayDriver,
   type ReplayIndex,
   type ReplayMoment,
@@ -60,12 +62,14 @@ import { Button } from "../ui/Button";
 import { CopyButton } from "../ui/CopyButton";
 import { PillSelect } from "../ui/PillSelect";
 import { ReplayCameraControls } from "./ReplayCameraControls";
-import { Skeleton } from "../ui/Skeleton";
+import { LoadingRegion, Skeleton } from "../ui/Skeleton";
 import { ReplayHud } from "./ReplayHud";
 import { DriverPicker, ReplayLapPicker } from "./ReplayPickers";
 import { ReplayRail } from "./ReplayRail";
 import { FieldMap, ReplayScene } from "./ReplayScene";
 import "../lap-telemetry/cockpit/coach.css";
+
+const NO_CARS: FieldCar[] = [];
 
 function stamp(t: number) {
   const n = Math.max(0, Math.round(t * 100));
@@ -186,12 +190,34 @@ function Player({
     pending,
     across,
   );
-  const cars = useMemo(
-    () => (tracks ? sampleField(tracks, atS, geometry) : []),
-    [tracks, atS, geometry],
+  const live = useMemo(
+    () =>
+      tracks && !pending
+        ? {
+            tracks,
+            driver,
+            across,
+            atS,
+            cars: sampleField(tracks, atS, geometry),
+          }
+        : null,
+    [tracks, pending, driver, across, atS, geometry],
   );
-  const car = cars.find((c) => c.index === driver.index);
-  const board = useMemo(() => raceBoard(index, cars, atS), [index, cars, atS]);
+  // While laps load the last picture stays up, with the car, the instruments
+  // and the order that belong to it.
+  const last = useRef(live);
+  useLayoutEffect(() => {
+    if (live) last.current = live;
+  }, [live]);
+  const shown = live ?? last.current;
+  const cars = shown?.cars ?? NO_CARS;
+  const onScreen = shown?.driver ?? driver;
+  const shownS = shown?.atS ?? atS;
+  const car = cars.find((c) => c.index === onScreen.index);
+  const board = useMemo(
+    () => raceBoard(index, cars, shownS),
+    [index, cars, shownS],
+  );
   const positions = useMemo(
     () =>
       race
@@ -204,7 +230,9 @@ function Player({
     [session, index, driver],
   );
   const measured = tracks?.some((t) => t.timeline?.frames);
-  const timeline = tracks?.find((t) => t.driver === driver)?.timeline;
+  const timelineOf = (id: number | undefined) =>
+    shown?.tracks.find((t) => t.driver.index === id)?.timeline;
+  const timeline = timelineOf(onScreen.index);
   const first = timeline?.t[0];
   const nextSample =
     !car && timeline ? timeline.t.find((t) => t > atS) : undefined;
@@ -213,7 +241,7 @@ function Player({
   const replayFrom =
     first !== undefined && first >= from && first - from < 1 ? first : from;
   const clock = useReplayTransport(atS, setAtS, from, to, {
-    buffering: !tracks || !!pending,
+    buffering: !live,
     loop,
     restartS: replayFrom,
   });
@@ -310,8 +338,7 @@ function Player({
     setAtS(Math.min(lap.endS, lap.startS + 0.1));
   }
   const currentLap = driver.laps.find((l) => l.startS <= atS && l.endS > atS);
-  const rival = cars.find((c) => c.index === across);
-  const rivalTimeline = tracks?.find((t) => t.driver === other)?.timeline;
+  const rival = cars.find((c) => c.index === shown?.across);
   const missing = selected?.event["involved-drivers"]
     .filter((id) => !cars.some((c) => c.index === id))
     .map((id) => byIndex(id)?.name ?? `Car ${id}`)
@@ -418,6 +445,8 @@ function Player({
       );
     } else return;
     e.preventDefault();
+    // A focused menu button would take the letter as a search of its options.
+    e.stopPropagation();
   });
   useEffect(() => {
     window.addEventListener("keydown", key, true);
@@ -479,7 +508,7 @@ function Player({
                 manifest={manifest}
                 geometry={geometry}
                 cars={cars}
-                driver={driver}
+                driver={onScreen}
                 drivers={drivers}
                 positions={positions}
                 shot={shot}
@@ -500,7 +529,7 @@ function Player({
                 <FieldMap
                   geometry={geometry}
                   cars={cars}
-                  focus={driver.index}
+                  focus={onScreen.index}
                 />
               </div>
             )}
@@ -512,18 +541,25 @@ function Player({
                 <FieldMap
                   geometry={geometry}
                   cars={cars}
-                  focus={driver.index}
+                  focus={onScreen.index}
                   mini
                 />
               </div>
             )}
-            {!tracks || pending ? (
+            {!shown ? (
               <div
                 role="status"
                 className="absolute inset-0 grid place-items-center bg-canvas text-sm text-tone-400"
               >
                 Loading recorded laps…
               </div>
+            ) : !live ? (
+              <LoadingRegion
+                label="Loading recorded laps"
+                className="absolute top-2 left-1/2 flex h-9 -translate-x-1/2 items-center rounded-lg bg-black/75 px-3 text-xs font-medium whitespace-nowrap text-white backdrop-blur-md sm:top-4"
+              >
+                Loading{currentLap ? ` lap ${currentLap.lap.lapNumber}` : ""}…
+              </LoadingRegion>
             ) : !car ? (
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-canvas/90 text-sm text-tone-400">
                 <p>{driver.name} wasn’t recorded here.</p>
@@ -541,18 +577,22 @@ function Player({
                 )}
               </div>
             ) : null}
-            {car && timeline && !pending && (
+            {car && timeline && (
               <ReplayHud
                 manifest={manifest}
                 geometry={geometry}
                 car={car}
                 timeline={timeline}
                 rival={rival}
-                rivalTimeline={rivalTimeline}
-                row={board.find((row) => row.driver === driver)}
-                tyreLaps={currentLap?.lap.tyreLaps}
+                rivalTimeline={timelineOf(shown?.across)}
+                row={board.find((row) => row.driver === onScreen)}
+                tyreLaps={
+                  onScreen.laps.find(
+                    (l) => l.startS <= shownS && l.endS > shownS,
+                  )?.lap.tyreLaps
+                }
                 race={race}
-                atS={atS}
+                atS={shownS}
                 nearS={mark ?? undefined}
                 outside={inMap || camera !== "onboard"}
               />
@@ -588,7 +628,7 @@ function Player({
               )}
             </div>
           )}
-          {missing && !!tracks && !pending && (
+          {missing && live && (
             <p className="text-xs text-tone-400">
               No samples here for {missing}.
             </p>

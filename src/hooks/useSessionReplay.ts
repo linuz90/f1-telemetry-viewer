@@ -9,6 +9,7 @@ import type {
 import {
   buildReplayWindow,
   joinCar,
+  joins,
   replayCache,
   indexReplay,
   finalRecordedLap,
@@ -16,6 +17,7 @@ import {
   lapsInView,
   type ReplayDriver,
   type ReplayIndex,
+  type ReplayLap,
 } from "../analysis/sessionReplay";
 import {
   lastClockMs,
@@ -26,15 +28,45 @@ import { useLapTraces } from "./useLapRecordings";
 import type { TelemetrySession } from "../types/telemetry";
 import { isRaceSessionType } from "../utils/sessionTypes";
 
-// A 36-lap race can hold 700+ traces. Keep the current field in memory,
-// warming only the next stretch while the playhead is moving.
+// A 36-lap race can hold 700+ traces, so only the laps around the playhead
+// are kept, and a window of them decoded at a time.
 const WINDOW_S = 20;
+/** Laps are loaded this far past the window. A field's lap is some 7 MB, and
+ * at 4× playback gets through this in 25 s. */
+const AHEAD_S = 100;
+/** Few enough that a seek's own laps are not kept waiting behind them. */
+const AT_ONCE = 4;
 /** The HUD draws 200 m behind a car and 100 m ahead of it, which take this
  * long at 50 km/h. */
 const HUD_BACK_S = 14;
 const HUD_AHEAD_S = 8;
+const nothing = () => null;
 const combine = (results: { data?: LapTrace; isError: boolean }[]) =>
   results.map((r) => r.data ?? (r.isError ? null : undefined));
+
+/** The loaded laps a window is built from: all it needs, and those only the
+ * HUD reads where they cost the car on screen nothing. */
+function fitting(
+  laps: readonly ReplayLap[],
+  needed: readonly ReplayLap[],
+  traceOf: (lap: ReplayLap) => LapTrace | null | undefined,
+) {
+  const loaded = (extra: boolean) =>
+    laps.flatMap((l) => {
+      const trace = needed.includes(l) !== extra && traceOf(l);
+      return trace ? [{ ...l, trace }] : [];
+    });
+  const own = loaded(false);
+  return [
+    ...own,
+    ...loaded(true).filter(({ driver, trace }) =>
+      joins(
+        trace,
+        own.filter((l) => l.driver.index === driver.index).map((l) => l.trace),
+      ),
+    ),
+  ];
+}
 
 /** Crashes and manual saves have no official time on the final lap.
  * Read just those tails before fixing the scrubber duration. */
@@ -144,10 +176,7 @@ export function useSessionReplay(
   const result = useMemo(() => {
     if (laps.some((l, i) => traces[i] === undefined && needed.includes(l)))
       return null;
-    const loaded = laps.flatMap((l, i) => {
-      const trace = traces[i];
-      return trace ? [{ ...l, trace }] : [];
-    });
+    const loaded = fitting(laps, needed, (l) => traces[laps.indexOf(l)]);
     return buildReplayWindow(
       manifest,
       field,
@@ -174,46 +203,74 @@ export function useSessionReplay(
     cache,
     pending,
   ]);
-  const warm = !!result && atS - start >= WINDOW_S - 8;
+  const ready = !!result;
+  const ahead = useMemo(
+    () =>
+      lapsInView(field, start, start + WINDOW_S + AHEAD_S)
+        .filter((l) => !laps.includes(l))
+        .sort((a, b) => a.startS - b.startS),
+    [field, start, laps],
+  );
+  // Watching them without asking for them keeps the laps already here from
+  // being dropped, however slowly playback gets to them.
+  useQueries({
+    queries: useMemo(
+      () => ahead.map((l) => ({ ...options(l), enabled: false })),
+      [ahead, options],
+    ),
+    combine: nothing,
+  });
   const whole = !result?.some((track) => track.timeline?.frames);
   useEffect(() => {
-    if (!warm) return;
+    // What is on screen comes first.
+    if (!ready) return;
     let stop = false;
-    const next = start + WINDOW_S;
-    const coming = [
-      ...new Set([
-        ...lapsInView(field, next, next + WINDOW_S),
-        ...around(next),
-      ]),
-    ];
-    const loads = coming.map((l) =>
-      client.fetchQuery(options(l)).then(
-        (trace) => ({ ...l, trace }),
-        () => null,
-      ),
-    );
-    // One car between two frames, or the whole field joins at once as it
-    // starts a lap and the picture stands still.
-    async function join() {
-      const loaded = (await Promise.all(loads)).flatMap((l) =>
-        l?.trace ? [{ ...l, trace: l.trace }] : [],
-      );
-      for (const d of field) {
+    async function load(queue: ReplayLap[]) {
+      const one = async () => {
+        for (let l; !stop && (l = queue.shift()); ) {
+          const query = options(l);
+          // Asking again for a lap that failed would take it off the screen's
+          // own list of settled ones, and start all this over.
+          if (client.getQueryState(query.queryKey)?.status !== "error")
+            await client.prefetchQuery(query);
+        }
+      };
+      await Promise.all(Array.from({ length: AT_ONCE }, one));
+    }
+    async function prepare() {
+      const next = start + WINDOW_S;
+      const inView = lapsInView(field, next, next + WINDOW_S);
+      const coming = [...new Set([...inView, ...around(next)])];
+      await load([...coming]);
+      // One car between two frames, or the whole field joins at once as it
+      // starts a lap and the picture stands still.
+      for (const d of whole ? field : []) {
         await new Promise((resolve) => setTimeout(resolve, 40));
         if (stop) return;
-        joinCar(
-          manifest,
-          d,
-          loaded.filter((l) => l.driver.index === d.index),
-          cache,
+        const own = coming.filter((l) => l.driver.index === d.index);
+        const loaded = fitting(own, inView, (l) =>
+          client.getQueryData<LapTrace>(options(l).queryKey),
         );
+        joinCar(manifest, d, loaded, cache);
       }
+      await load([...ahead]);
     }
-    if (whole) void join();
+    void prepare();
     return () => {
       stop = true;
     };
-  }, [client, field, start, warm, whole, around, options, manifest, cache]);
+  }, [
+    client,
+    field,
+    start,
+    ahead,
+    ready,
+    whole,
+    around,
+    options,
+    manifest,
+    cache,
+  ]);
   return {
     tracks: result,
     failed: traces.includes(null),
