@@ -26,6 +26,8 @@ export interface PitLane {
     teams?: number,
     surround?: string,
   ];
+  /** How far out cars stop, right beside the lane unless said. */
+  stop?: number;
   /** The teams' stands on the pit wall, this far out. */
   perches?: number;
   /** Barriers of the lane's own, off its edge towards the track (`in`) or away
@@ -245,7 +247,15 @@ export function buildPitLane(
     local: (m: number, side: Side, out: number) => Local;
   },
 ) {
-  const { side, width = 4, paint = ASPHALT, limit, boxes, perches } = lane;
+  const {
+    side,
+    width = 4,
+    paint = ASPHALT,
+    limit,
+    boxes,
+    stop,
+    perches,
+  } = lane;
   const lap = (m: number) => ((m % length) + length) % length;
   const half = width / 2;
   const points = laneGround(lane, length, place);
@@ -398,8 +408,8 @@ export function buildPitLane(
     // Where the car stops, and the arm over it that carries the air lines.
     const line = (x: number, z: number, w: number, l: number, ink = "edge") =>
       put(x, 0.033, z, w, 0.004, l, ink, "paint");
-    const near = -depth + 0.25,
-      far = Math.max(near + 2.6, -depth + 3.6);
+    const near = Math.max(inner + 0.25, (stop ?? 0) - 1.65) - front,
+      far = near + 3.3;
     const box = Math.min(6.4, pitch * 0.42);
     line(near, 0, 0.1, box);
     line(far, 0, 0.1, box);
