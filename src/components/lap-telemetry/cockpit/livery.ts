@@ -72,7 +72,8 @@ export function transfers() {
     c.beginPath();
     c.arc(0, 0, 198, -0.91, 0.91);
     c.stroke();
-    const text = i ? "RADIAL" : "SLICK";
+    // Letters all as wide, and true of slicks and wets alike.
+    const text = "TRACK";
     for (let j = 0; j < text.length; j++) {
       c.save();
       c.rotate((j - (text.length - 1) / 2) * 0.185);
@@ -168,7 +169,7 @@ export const LIVERY = `
      if(x>.515||y<.784){
        base=mix(graphite,team,smoothstep(.72,.74,y));
        base=mix(graphite,base,outer);
-       base=mix(base,ink,png(vec2((1.51-z)*signX/.301,(.884-y)/.10))*outer);
+       base=mix(base,ink,png(vec2((1.51-z)*signX/.301,((dallara?.8:.884)-y)/.10))*outer);
        base=mix(base,accent,line(y-.76-.053*(z-1.6),.007)*outer);
      }else if(y>.7){
        // Reverse the print on the top face, seen in the rear-view camera.

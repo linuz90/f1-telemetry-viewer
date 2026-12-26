@@ -554,6 +554,53 @@ function scenery(
 }
 
 /** How far from the road the land nobody drew begins and ends, in metres. */
+/** Ground filling a tight corner is cut this fine where run-off crosses it. */
+const SETTLE_M = 1.3;
+
+/**
+ * Lowers ground stretched flat across a tight corner to lie under the run-off
+ * there, given points on it. Triangles are halved by edge, so two that share
+ * one still meet.
+ */
+function underRunoff(points: T.Vector3[]) {
+  const key = (x: number, z: number) => `${Math.round(x)},${Math.round(z)}`;
+  const lowest = new Map<string, number>();
+  for (const { x, y, z } of points)
+    for (const dx of [-1, 0, 1])
+      for (const dz of [-1, 0, 1]) {
+        const at = key(x + dx, z + dz);
+        lowest.set(at, Math.min(y - 0.04, lowest.get(at) ?? Infinity));
+      }
+  type Triangle = [T.Vector3, T.Vector3, T.Vector3];
+  const cut = ([p, q, r]: Triangle): Triangle[] => {
+    const middle = (from: T.Vector3, to: T.Vector3) =>
+      Math.hypot(from.x - to.x, from.z - to.z) > SETTLE_M
+        ? from.clone().lerp(to, 0.5)
+        : null;
+    const [a, b, c] = [middle(p, q), middle(q, r), middle(r, p)];
+    if (!a && !b && !c) return [[p, q, r]];
+    // Turned so the first edge is a cut one.
+    if (!a) return b ? cut([q, r, p]) : cut([r, p, q]);
+    if (!b && !c) return [...cut([p, a, r]), ...cut([a, q, r])];
+    if (!c) return [...cut([a, q, b!]), ...cut([p, a, b!]), ...cut([p, b!, r])];
+    if (!b) return [...cut([p, a, c]), ...cut([a, q, r]), ...cut([a, r, c])];
+    return [
+      ...cut([p, a, c]),
+      ...cut([a, q, b]),
+      ...cut([c, b, r]),
+      ...cut([a, b, c]),
+    ];
+  };
+  const lay = (p: T.Vector3) => {
+    const low = lowest.get(key(p.x, p.z));
+    return low !== undefined && low < p.y ? p.clone().setY(low) : p;
+  };
+  return (triangle: Triangle) =>
+    points.length
+      ? cut(triangle).map((t) => t.map(lay) as Triangle)
+      : [triangle];
+}
+
 const WILD_FROM = 85,
   WILD_TO = 320;
 
@@ -975,6 +1022,8 @@ export function buildCircuit(
     const verge = (i: number, d: number) =>
       d >= reach[i] ? edge[i] : beside(i, s, d, -0.01);
     const inner = new Map<number, T.Vector3>();
+    /** How far out the verge keeps its own shape there. */
+    const kept = new Map<number, number>();
     for (const [a, b] of bends) {
       // Follow the camber under painted runoff and gravel. A triangle across
       // the turn starting at the line would poke up through it on a climb.
@@ -1040,12 +1089,31 @@ export function buildCircuit(
       }
       // Share the outer strip's two edges to avoid cracks in the shadow map.
       widths[0] = widths[b - a] = 11;
+      const settled = underRunoff(
+        runoff.flatMap(([side, start, end, u, v, , uEnd, vEnd]) => {
+          if (side !== s) return [];
+          const points: T.Vector3[] = [];
+          for (
+            let i = Math.max(a, Math.floor(start));
+            i <= Math.min(b, Math.ceil(end));
+            i++
+          ) {
+            const t = T.MathUtils.clamp((i - start) / (end - start), 0, 1);
+            const near = T.MathUtils.lerp(u, uEnd ?? u, t),
+              far = T.MathUtils.lerp(v, vEnd ?? v, t);
+            for (let d = near; d < far + 0.5; d += 0.5)
+              points.push(beside(i, s, Math.min(d, far)));
+          }
+          return points;
+        }),
+      );
       const patch: T.Vector3[] = [];
       if (reach[a] > 11) patch.push(edge[a]);
       for (let i = a; i <= b; i++) {
         const p = verge(i, Math.min(11, widths[i - a]));
         if (widths[i - a] > 2 && widths[i - a] < 2.5) p.y -= 0.065;
         inner.set(i, p);
+        kept.set(i, Math.min(11, widths[i - a]));
         patch.push(p);
       }
 
@@ -1055,7 +1123,8 @@ export function buildCircuit(
         patch.map((p) => new T.Vector2(p.x, p.z)),
         [],
       ))
-        face(patch[i], patch[j], patch[k], patch[i], "grass");
+        for (const [p, q, r] of settled([patch[i], patch[j], patch[k]]))
+          face(p, q, r, p, "grass");
     }
     for (const [m, drop] of slopes) {
       if (inner.has(m) && inner.has(m + 1)) continue;
@@ -1116,8 +1185,13 @@ export function buildCircuit(
         // Thickest by the road, where the eye rests.
         const off = 0.2 + (edge - 0.25) * standing.random() ** 1.4;
         const along = m + standing.random();
+        // The ground filling a tight corner lies lower than its verge did.
+        const own = Math.min(
+          kept.get(m) ?? Infinity,
+          kept.get((m + 1) % len) ?? Infinity,
+        );
         if (
-          off < edge &&
+          off < Math.min(edge, own) &&
           !here.some(([, a, b, u, v, uEnd, vEnd]) => {
             const t = T.MathUtils.clamp((along - a) / (b - a), 0, 1);
             return (
