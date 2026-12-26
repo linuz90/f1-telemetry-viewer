@@ -54,7 +54,8 @@ const silver = "#a1a1aa",
 /** Deep gloss, with the weave only just showing through. */
 const GLOSS: Finish = [0.17, 0.3];
 
-/** The centre line of the halo, from leg to leg over the nose. */
+/** The centre line of the halo as the driver sees it, from leg to leg over the
+ * nose. Its legs stop at the edge of their view: `hoopPath()` has the rest. */
 function haloPath() {
   const side = [
     new T.Vector3(0.141, 0.873, -1.09),
@@ -83,10 +84,54 @@ function acrossHalo(path: T.CatmullRomCurve3, t: number) {
   };
 }
 
+/** The whole halo, for a car seen from outside: a hoop level with the top of
+ * the helmet, whose legs come down behind the driver into the chassis. */
+function hoopPath() {
+  const side = [
+    new T.Vector3(0.11, 0.901, -1.097),
+    new T.Vector3(0.204, 0.904, -1.035),
+    new T.Vector3(0.271, 0.908, -0.925),
+    new T.Vector3(0.307, 0.911, -0.77),
+    new T.Vector3(0.321, 0.911, -0.57),
+    new T.Vector3(0.325, 0.904, -0.36),
+    new T.Vector3(0.322, 0.883, -0.17),
+    new T.Vector3(0.315, 0.843, -0.02),
+    new T.Vector3(0.305, 0.778, 0.085),
+    new T.Vector3(0.296, 0.704, 0.14),
+    new T.Vector3(0.289, 0.62, 0.17),
+  ];
+  return new T.CatmullRomCurve3([
+    ...side.map(({ x, y, z }) => new T.Vector3(-x, y, z)).reverse(),
+    new T.Vector3(0, 0.898, -1.113),
+    ...side,
+  ]);
+}
+
+/** Places a section square to the hoop at `t`, thicker where it is bolted on. */
+function acrossHoop(path: T.CatmullRomCurve3, t: number) {
+  const center = path.getPoint(t),
+    along = path.getTangent(t);
+  const out = new T.Vector3(along.z, 0, -along.x).normalize(),
+    up = along.clone().cross(out);
+  const foot = 1 + 0.42 * T.MathUtils.smoothstep(Math.abs(t - 0.5), 0.4, 0.49);
+  return (offset: number, h: number) =>
+    center
+      .clone()
+      .addScaledVector(out, offset * 0.84 * foot)
+      .addScaledVector(up, h * 0.81 * foot);
+}
+
+/** Either view of the halo: where a section goes, from 0 to 1 round it. */
+function round(outside: boolean) {
+  const path = outside ? hoopPath() : haloPath();
+  const place = outside ? acrossHoop : acrossHalo;
+  return (t: number) => place(path, t);
+}
+
 // Broad painted crown, recessed carbon underside and the small raised lip on
 // its leading edge.
-export function halo(accent = carbon) {
-  const path = haloPath();
+export function halo(accent = carbon, outside = false) {
+  const place = round(outside);
   const spans = 112;
   return panel(
     spans,
@@ -111,7 +156,7 @@ export function halo(accent = carbon) {
       [0.043, 0.014, carbon],
       [0.026, -0.032, carbon],
     ],
-    (i) => acrossHalo(path, i / spans),
+    (i) => place(i / spans),
     GLOSS,
   );
 }
@@ -120,10 +165,10 @@ export function halo(accent = carbon) {
  * The fairing along the halo's outer edge: a thin wing standing clear of it,
  * cut off square just before the mirrors.
  */
-export function haloFairing(accent = carbon) {
-  const path = haloPath();
+export function haloFairing(accent = carbon, outside = false) {
+  const at = round(outside);
   const spans = 72,
-    from = 0.262;
+    from = outside ? 0.3 : 0.262;
   const ring: Section = [
     [0.046, 0.033, carbon],
     [0.036, 0.043, carbon],
@@ -143,10 +188,7 @@ export function haloFairing(accent = carbon) {
       // The first and last sections close to a point where the one next to
       // them stands, which leaves a flat cut end.
       const k = T.MathUtils.clamp(i, 1, spans - 1);
-      const place = acrossHalo(
-        path,
-        T.MathUtils.lerp(from, 1 - from, (k - 1) / (spans - 2)),
-      );
+      const place = at(T.MathUtils.lerp(from, 1 - from, (k - 1) / (spans - 2)));
       return i === k ? place : () => place(0.054, 0.042);
     },
     GLOSS,

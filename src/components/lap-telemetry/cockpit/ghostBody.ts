@@ -666,8 +666,8 @@ export function f1Shell(parts: Panels) {
     );
   }
 
-  add(closed(halo()));
-  add(haloFairing());
+  add(closed(halo(undefined, true)));
+  add(haloFairing(undefined, true));
   add(flipped(pillar()));
   both(flipped(winglet()));
   both(

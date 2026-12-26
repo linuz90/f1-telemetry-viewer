@@ -474,10 +474,11 @@ function body({ add, both, paint }: Panels) {
   );
 }
 
-/** The wheel's frame of the car, for what is given in its millimetres. */
+/** The wheel's frame of the car, for what is given in its millimetres. Set
+ * down into the cockpit: `HUB` holds it up to where the onboard sees it all. */
 const onWheel = new T.Matrix4()
   .makeRotationX(HUB.lean)
-  .setPosition(...HUB.at)
+  .setPosition(HUB.at[0], HUB.at[1] - 0.085, HUB.at[2] + 0.045)
   .scale(new T.Vector3(0.001, 0.001, 0.001));
 const inCar = (p: Point) =>
   new T.Vector3(...p).applyMatrix4(onWheel).toArray() as Point;
@@ -493,8 +494,8 @@ function arms({ both, paint }: Panels) {
         [0.13, 0.566, -0.1],
         [0.172, 0.565, -0.2],
         [0.187, 0.548, -0.34],
-        [0.183, 0.553, -0.48],
-        [0.166, 0.612, -0.61],
+        [0.18, 0.538, -0.47],
+        [0.165, 0.566, -0.59],
         mid,
       ],
       (t, a) => {
