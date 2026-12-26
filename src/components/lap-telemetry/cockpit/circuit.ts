@@ -1363,6 +1363,19 @@ export function buildCircuit(
           cap,
         );
         panel(foot, h, rail ? "steel" : ink, depth);
+        // Closed where a gap lets cars through.
+        for (const [open, at] of [
+          [j === 0 && wall[i - 2]?.[2] === "none", t],
+          [j === n - 1 && wall[i][2] === "none", r],
+        ] as const)
+          if (open)
+            face(
+              pos(at, -0.4, -0.015),
+              pos(at, -0.4, depth),
+              pos(at, h, depth),
+              pos(at, h, -0.015),
+              cap,
+            );
         if (!rail) {
           const from = pos(t, 0, -0.015),
             to = pos(r, 0, -0.015);

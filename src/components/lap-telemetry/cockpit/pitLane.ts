@@ -138,7 +138,7 @@ export type Place = (
 ) => T.Vector3;
 
 /**
- * The lane's middle on the ground, in even steps: a smooth curve through the
+ * The lane's middle on the ground, in even steps of a metre: a smooth curve through the
  * places in its path. Following lap metres between them would leave a kink
  * inside every corner, where a metre of lap is only centimetres of lane.
  */
@@ -155,7 +155,7 @@ export function laneGround(
     "centripetal",
   );
   curve.arcLengthDivisions = path.length * 24;
-  const n = Math.max(2, Math.round(curve.getLength() / STEP_M));
+  const n = Math.max(2, Math.round(curve.getLength()));
   return Array.from({ length: n + 1 }, (_, i) => {
     const t = curve.getUtoTmapping(i / n, 0) * (path.length - 1);
     const k = Math.min(Math.floor(t), path.length - 2);
@@ -357,6 +357,19 @@ export function buildPitLane(
         wall(a, -0.2, 1.05, ink);
         wall(b, -2, 1.05, ink);
         strip(i, a, b, 1.05, "concrete", KIND.plain);
+        const last = nearest(to) - 1;
+        for (const [end, at] of [
+          [i === nearest(from), i],
+          [i === last || points[i + 1].out + way * (half + gap) < 0.8, i + 1],
+        ] as const)
+          if (end)
+            face(
+              beside(at, a, -0.4),
+              beside(at, b, -0.4),
+              beside(at, b, 1.05),
+              beside(at, a, 1.05),
+              ink,
+            );
       }
   for (const m of limit ?? []) {
     const i = nearest(m);
@@ -406,8 +419,18 @@ export function buildPitLane(
     const depth = front - inner;
     if (depth < 3) continue;
     // Where the car stops, and the arm over it that carries the air lines.
-    const line = (x: number, z: number, w: number, l: number, ink = "edge") =>
-      put(x, 0.033, z, w, 0.004, l, ink, "paint");
+    const line = (x: number, z: number, w: number, l: number, ink = "edge") => {
+      const at = (u: number, v: number) =>
+        place(lap(middle + z + v * l), side, front + x + u * w, 0.033);
+      face(
+        at(-0.5, -0.5),
+        at(-0.5, 0.5),
+        at(0.5, 0.5),
+        at(0.5, -0.5),
+        ink,
+        KIND.paint,
+      );
+    };
     const near = Math.max(inner + 0.25, (stop ?? 0) - 1.65) - front,
       far = near + 3.3;
     const box = Math.min(6.4, pitch * 0.42);
