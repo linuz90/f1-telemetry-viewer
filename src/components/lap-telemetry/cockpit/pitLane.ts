@@ -15,6 +15,8 @@ export interface PitLane {
   /** Between its painted edges, 4 m unless said. */
   width?: number;
   paint?: string;
+  /** The paint of its edge lines, white unless said. */
+  lines?: string;
   /** Where the speed limit starts and ends, 80 km/h unless said. The
    * board at its start stands on the track side unless said. */
   limit?: [from: number, to: number, kmh?: number | null, board?: Edge];
@@ -419,6 +421,7 @@ export function buildPitLane(
     side,
     width = 4,
     paint = ASPHALT,
+    lines = "edge",
     limit,
     boxes,
     stop,
@@ -498,7 +501,7 @@ export function buildPitLane(
     }
     for (const edge of [-1, 1])
       if (out + edge * half > 0.4) {
-        strip(i, edge * half - 0.06, edge * half + 0.06, 0.034, "edge");
+        strip(i, edge * half - 0.06, edge * half + 0.06, 0.034, lines);
         // The verge dips under the lane, whose own edge closes the gap.
         face(
           beside(i, edge * half, 0.024),
