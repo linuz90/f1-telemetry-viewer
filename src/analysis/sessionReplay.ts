@@ -361,7 +361,6 @@ export function joinCar(
       timed.push({ lapNumber: lap.lapNumber, startS, lap: prepared });
   }
   const timeline = buildCarTimeline(timed);
-  if (timeline) timeline.maxGapS = MAX_FRAME_GAP_S;
   const track = fieldTrack(manifest, driver, timeline, ordered);
   // The window on screen, the next and the one before.
   cache.cars.set(driver.index, [{ traces, track }, ...others.slice(0, 2)]);
