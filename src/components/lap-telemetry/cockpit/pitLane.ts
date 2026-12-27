@@ -805,12 +805,23 @@ export function buildPitLane(
     // Two doors to a team, open onto a lit garage, under its colour.
     put(-0.1, 3.72, 0, 0.24, 0.8, pitch, surround);
     put(-0.24, 3.72, 0, 0.08, 0.5, pitch - 1.2, team);
+    const banner = `#${new T.Color(team).multiplyScalar(0.3).getHexString()}`;
     for (const end of [-1, 1]) {
       const z = (end * pitch) / 4;
       put(-0.03, 1.66, z, 0.1, 3.32, pitch / 2 - 0.5, DOOR);
       put(-0.1, 3.16, z, 0.06, 0.12, pitch / 2 - 1.2, "glow", "fixture");
-      put(-0.09, 1.75, z, 0.04, 2.5, pitch / 2 - 1.6, "#30353a", "fixture");
-      put(-0.12, 2.1, z, 0.05, 0.18, pitch / 2 - 2.6, team);
+      const wide = pitch / 2 - 1.6;
+      put(-0.09, 1.75, z, 0.04, 2.5, wide, "#3c4144", "fixture");
+      put(-0.12, 2.42, z, 0.05, 0.3, wide - 1, banner, "fixture");
+      // Cabinets along the back wall, and the screens over them.
+      for (let i = 0; i < 4; i++) {
+        const tall = 0.75 + ((k * 5 + i * 7 + end) % 4) * 0.16;
+        const at = z + ((i + 0.5) / 4 - 0.5) * wide;
+        const ink = (k + i) % 3 ? "#24282c" : "#5d6266";
+        put(-0.13, 0.5 + tall / 2, at, 0.06, tall, wide / 4.6, ink, "fixture");
+        if ((k + i + end) % 2)
+          put(-0.13, 1.95, at, 0.05, 0.42, 0.8, "#40617c", "fixture");
+      }
     }
     for (const z of [-pitch / 2, 0, pitch / 2])
       put(-0.16, 1.66, z, 0.4, 3.32, 0.5, surround);
