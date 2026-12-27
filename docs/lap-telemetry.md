@@ -146,7 +146,10 @@ Two other sources were looked at and aren't used:
     - A brake board in the lane's way moves onto the barrier beyond it, so leave `boards` as the game has them.
     - Abu Dhabi's tunnel under Turn 1 is two pieces, one each side of the track. The road between them isn't drawn.
     - More than about 16 m out, away from the boxes, the lane leaves the verge for a bank of its own. Cars stand on the lane as it is drawn (`laneFloor()`), fading in from the white line so it never moves a car on the track.
+    - `rails` are the lane's own barriers. Their gap to the lane may change on the way, painted ones carry lettering, and the last value adds a catch fence.
+    - `paved` is asphalt beside the lane, or a painted strip where it lists several paints. `walkway` is the raised kerb with a railing between pit wall and lane, and `signs` are boards on posts over the lane.
     - Where a race was recorded, take the path from the cars that stopped. Elsewhere it comes from onboards.
+    - Check a lane against an onboard of a real stop, frame by frame at the same metre. The game shows the lap time and speed on screen, which gives each frame its place. A plausible lane built without that had walls missing for 120 m.
   - `fenceBanners`: `cloth` is see-through shade netting and `sign` has lettering. The default is a plain board.
   - Stands: `open` after the fascia shows the steel frame instead of a concrete base, then a roof paint. Roof `6` is thin sheeting on trusses.
   - Buildings: `villa` has a hipped tile roof, `marquee` a row of peaked tents open to the track, `block` plain walls.

@@ -28,6 +28,7 @@ import {
   lanePath,
   lanePaved,
   laneSurface,
+  railGap,
   type PitLane,
 } from "./pitLane";
 import {
@@ -961,6 +962,41 @@ export function buildCircuit(
     detail.stands.flatMap((stand) => (stand[8] ? [stand[8]] : [])),
   );
   const spans = [name, tag];
+  /** The round board at a pit lane's speed limit, struck through at its end. */
+  const speedSign = (m: number, side: Side, out: number, kmh?: number) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 256;
+    const ctx = canvas.getContext("2d")!;
+    ctx.fillStyle = "#e6e5df";
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.lineWidth = kmh ? 24 : 10;
+    ctx.strokeStyle = kmh ? "#c4262c" : "#15171a";
+    ctx.beginPath();
+    ctx.arc(128, 128, 100, 0, 2 * Math.PI);
+    ctx.stroke();
+    ctx.fillStyle = "#15171a";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = '800 108px "Geist Variable", sans-serif';
+    if (kmh) ctx.fillText(String(kmh), 128, 136);
+    else {
+      ctx.lineWidth = 26;
+      ctx.moveTo(58, 198);
+      ctx.lineTo(198, 58);
+      ctx.stroke();
+    }
+    const map = new T.CanvasTexture(canvas);
+    map.colorSpace = T.SRGBColorSpace;
+    map.anisotropy = 8;
+    const sign = new T.Mesh(
+      new T.PlaneGeometry(0.85, 0.85),
+      new T.MeshLambertMaterial({ map }),
+    );
+    const f = gate(m);
+    sign.position.copy(roadside(m, side, out, 1.62));
+    sign.rotation.y = Math.atan2(f.nz, -f.nx);
+    scene.add(sign);
+  };
   let seatIndex = 0;
   const words = panels(scene, material),
     mesh = panels(scene, fenceMaterial()),
@@ -1051,6 +1087,16 @@ export function buildCircuit(
     half: (lane.width ?? 4) / 2,
     points: laneGround(lane, len, roadside),
   }));
+  /** Whether a pit lane runs close behind that side's wall. */
+  const byLane = (side: Side, m: number) =>
+    laneRuns.some(
+      (lane) =>
+        lane.side === side &&
+        lane.points.some(
+          (point) =>
+            point.out < 9 && Math.abs((((point.m % len) + len) % len) - m) < 2,
+        ),
+    );
   // Blades keep off the pit lane as they do off run-off.
   const covered = [
     ...runoff,
@@ -1461,6 +1507,8 @@ export function buildCircuit(
           tall: number,
           ink: string,
           dx: number,
+          /** -1 on the far face, for the pit lane behind it. */
+          facing = 1,
         ) => {
           // Words read left to right from the road, whichever side it is.
           const word = spans[(Math.floor(a) + j) % spans.length];
@@ -1479,7 +1527,7 @@ export function buildCircuit(
           const on = (k: number, y: number) =>
             pos(t, y, dx).lerp(
               pos(r, y, dx),
-              0.5 + k * half * sign(s) * turned,
+              0.5 + k * half * sign(s) * turned * facing,
             );
           words.add(
             [on(-1, low), on(1, low), on(1, low + high), on(-1, low + high)],
@@ -1490,6 +1538,8 @@ export function buildCircuit(
         if (!rail && !alternating && !bare && !plain.has(style))
           print(h > 1.7 ? h / 2 : 0.56, Math.max(0.56, h * 0.36), style, -0.03);
         const m = a + (b - a) * t;
+        if (!rail && !alternating && !bare && !plain.has(style) && byLane(s, m))
+          print(0.56, 0.6, style, depth + 0.03, -1);
         if (
           detail.fences.some(
             ([side, start, end]) => side === s && m >= start && m < end,
@@ -1645,6 +1695,42 @@ export function buildCircuit(
       face,
       place: roadside,
       local,
+      print(from, to, high, ink, turn) {
+        const word = spans[Math.floor(turn) % spans.length];
+        const long = from.distanceTo(to);
+        const tall = Math.min(high, (long * 0.86) / word.aspect);
+        const reach = (tall * word.aspect) / long / 2;
+        const at = (k: number, y: number) =>
+          from
+            .clone()
+            .lerp(to, 0.5 + k * reach)
+            .add(new T.Vector3(0, y, 0));
+        words.add(
+          [
+            at(-1, -tall / 2),
+            at(1, -tall / 2),
+            at(1, tall / 2),
+            at(-1, tall / 2),
+          ],
+          wordUv(word),
+          letters(ink),
+        );
+      },
+      net(from, to, top) {
+        const up = (p: T.Vector3) => p.clone().setY(p.y + top);
+        const wide = from.distanceTo(to) / 0.18,
+          tall = top / 0.18;
+        mesh.add(
+          [from, to, up(to), up(from)],
+          [
+            [0, 0],
+            [wide, 0],
+            [wide, tall],
+            [0, tall],
+          ],
+        );
+      },
+      speedSign,
     });
   for (const [side, from, to, inset, dash, gap] of detail.lanes ?? []) {
     const run = dash && dash > 0 ? dash : to - from;
@@ -3231,7 +3317,7 @@ export function buildCircuit(
       );
       return [
         rail
-          ? { out: at.out + half + (rail[4] ?? 0.7) + 0.16, y: 1.5 }
+          ? { out: at.out + half + railGap(rail, at.m) + 0.16, y: 1.5 }
           : { out: at.out + half + 1.5, y: 0.59 },
       ];
     });
