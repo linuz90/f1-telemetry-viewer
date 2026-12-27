@@ -35,7 +35,8 @@ export interface PitLane {
   perches?: number;
   /** Barriers of the lane's own, off its edge towards the track (`in`) or away
    * from it (`out`). The gap to that edge may change on the way. Painted ones
-   * carry lettering, `fenced` ones a catch fence. */
+   * carry lettering, `fenced` ones a catch fence. `rail` and `whiteRail` are
+   * ribbed steel. */
   rails?: [
     from: number,
     to: number,
@@ -571,8 +572,9 @@ export function buildPitLane(
   for (const [from, to, edge, paintOf, gap, tall, fenced] of lane.rails ?? [])
     for (const way of [-1, 1]) {
       if (edge !== "both" && (edge === "out") !== way > 0) continue;
-      const ink = paintOf ?? "concrete",
-        high = tall ?? 1.12;
+      const ink = paintOf ?? "concrete";
+      const ribbed = ink === "rail" || ink === "whiteRail";
+      const high = tall ?? (ribbed ? 0.83 : 1.12);
       const first = nearest(from),
         last = nearest(to);
       const at = (i: number) =>
@@ -596,8 +598,29 @@ export function buildPitLane(
           beside(i + 1, b, high),
           beside(i + 1, b + way * THICK_M, high),
           beside(i, a + way * THICK_M, high),
-          "concrete",
+          ribbed ? "steel" : "concrete",
         );
+        // Ribs catch the light above and lie dark below.
+        if (ribbed)
+          for (let y = 0.16; y < high - 0.1; y += 0.24) {
+            const rib = (
+              back: number,
+              low: number,
+              front: number,
+              top: number,
+              tone: string,
+            ) =>
+              face(
+                beside(i, a - way * back, low),
+                beside(i + 1, b - way * back, low),
+                beside(i + 1, b - way * front, top),
+                beside(i, a - way * front, top),
+                tone,
+              );
+            rib(0.01, y, 0.06, y + 0.05, "stone");
+            rib(0.06, y + 0.05, 0.06, y + 0.1, ink);
+            rib(0.06, y + 0.1, 0.01, y + 0.15, "pearl");
+          }
         for (const [end, k] of [
           [i === first || !stands(i - 1), i],
           [i === last - 1 || !stands(i + 2), i + 1],
@@ -617,7 +640,7 @@ export function buildPitLane(
         const towards = -way;
         const line = (thick: number, y: number) =>
           [i, n].map((k) => beside(k, at(k) + way * thick, y));
-        if (paintOf) {
+        if (paintOf && !ribbed) {
           const bulge = (thick: number, sign: number) => {
             const [p, q] = line(thick, 0);
             return (
