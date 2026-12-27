@@ -274,15 +274,21 @@ test("one recorded stop puts a lane drawn metres off where cars drove", () => {
       }
   for (const [i, { name, detail }] of fitted.entries()) {
     const drawn = circuits[i >> 1].detail;
-    for (const [k, moved] of legs(detail).entries())
-      for (const [n, leg] of moved.entries()) {
-        const before = overLane(drawn, legs(drawn)[k][n]);
-        if (before > 0.3) continue;
-        assert.ok(
-          overLane(detail, leg) < Math.max(0, before) + 0.1,
-          `${name}: a gantry leg at ${leg[0]} m stands in the lane`,
-        );
-      }
+    const [now, old] = [detail, drawn].map((of) => [
+      ...legs(of).flat(),
+      ...[...(of.banks ?? []), ...of.forest].map(
+        ([side, from, to, out]) =>
+          [(from + to) / 2, side, out, to - from, 4] as const,
+      ),
+    ]);
+    for (const [k, thing] of now.entries()) {
+      const before = overLane(drawn, old[k]);
+      if (before > 0.3) continue;
+      assert.ok(
+        overLane(detail, thing) < Math.max(0, before) + 0.1,
+        `${name}: a leg, a bank or trees at ${thing[0]} m stand in the lane`,
+      );
+    }
   }
 });
 
@@ -319,6 +325,24 @@ test("a car held at the pit exit isn't at its box", () => {
   assert.ok(Math.abs(lane.stop! - stop! - 2.5) < 0.3);
   assert.equal(lane.bays!.length, bays!.length);
   assert.equal(wait(9999), detail);
+});
+
+test("a car that spun off elsewhere isn't at its box either", () => {
+  const { detail } = circuits.find(({ name }) => name === "spielberg")!;
+  const { stop, bays, side } = detail.pitLanes![0];
+  const { m, x, z, t } = driveThrough(detail, bays![3], stop!);
+  // The lap goes on, and ends for a while in the gravel.
+  const end = t[t.length - 1];
+  const off = [1950, 2000, 2050, 2050, 2100, 2150].map((at, i) => {
+    const p = placeOn(detail)(at, side, at === 2050 ? 9 : -4);
+    return [7 * detail.length + at, p.x, p.z, end + 20 + i * 9];
+  });
+  const more = (values: Float64Array, k: number) =>
+    Float64Array.from([...values, ...off.map((row) => row[k])]);
+  const spun = { m: more(m, 0), x: more(x, 1), z: more(z, 2), t: more(t, 3) };
+  const [lane] = fitPitLane(detail, [spun]).pitLanes!;
+  assert.equal(lane.bays!.length, bays!.length);
+  assert.ok(Math.abs(lane.stop! - stop!) < 0.3);
 });
 
 test("a box is found where the lane was drawn over it", () => {

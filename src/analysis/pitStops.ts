@@ -46,7 +46,9 @@ export function pitStopLaps({ drivers }: LapRecordingManifest) {
         ((!!lap.tyreCompound &&
           !!before.tyreCompound &&
           lap.tyreCompound !== before.tyreCompound) ||
-          lap.tyreLaps! < before.tyreLaps!)
+          (lap.tyreLaps != null &&
+            before.tyreLaps != null &&
+            lap.tyreLaps < before.tyreLaps))
       );
     });
     if (changed < 0) continue;

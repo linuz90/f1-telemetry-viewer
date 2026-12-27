@@ -15,7 +15,10 @@ import { rubberLaps } from "../../analysis/rubber";
 import { toMapFrame, type TrackMapGeometry } from "../../analysis/trackMap";
 import { useTelemetry } from "../../context/TelemetryContext";
 import { useLapTraces } from "../../hooks/useLapRecordings";
-import { lapTraceQueryOptions } from "../../queries/lapRecordings";
+import {
+  lapRecordingKeys,
+  lapTraceQueryOptions,
+} from "../../queries/lapRecordings";
 import type {
   LapRecordingManifest,
   LapTrace,
@@ -151,7 +154,14 @@ export function ReplayScene({
   const { mode, lapRecordingStore } = useTelemetry();
   const race = positions !== undefined;
   const { data, isError } = useQuery({
-    queryKey: ["session-circuit", layout, mode, manifest.id, race],
+    // Among the recordings, so an upload that replaces one drops it with them.
+    queryKey: [
+      ...lapRecordingKeys.byMode(mode),
+      "circuit",
+      layout,
+      manifest.id,
+      race,
+    ],
     queryFn: async ({ client }) => {
       // The pit lane is where the field's own stops were. The scene waits for
       // those laps, since a lane can't jump aside later, but not for one that

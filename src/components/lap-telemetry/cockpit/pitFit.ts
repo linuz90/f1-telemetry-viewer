@@ -130,9 +130,10 @@ export function fitPitLane(
   const [from, to, front, ...rest] = boxed.boxes!;
   const half = (boxed.width ?? 4) / 2;
   const middle = (from + to) / 2;
-  const stood = boxed.stop ?? outAt(drawn)(middle) + half + 1.9;
+  const laneOut = outAt(drawn)(middle);
+  const stood = boxed.stop ?? laneOut + half + 1.9;
   /** Which way out of the lane the boxes are. */
-  const aside = Math.sign(stood - outAt(drawn)(middle));
+  const aside = Math.sign(stood - laneOut);
 
   // Where each car stood at its box: well aside of its own way in and out,
   // wherever the lane was drawn. A car held at the exit or on the grid isn't.
@@ -169,7 +170,9 @@ export function fitPitLane(
         const beyond = passing.length
           ? aside * (box - passing.reduce((a, b) => a + b) / passing.length)
           : 0;
-        if (stand.out > 3 && beyond > 2 && beyond < BOX_REACH_M)
+        const alongside =
+          stand.m > boxed.path[0][0] && stand.m < boxed.path.at(-1)![0];
+        if (alongside && stand.out > 3 && beyond > 2 && beyond < BOX_REACH_M)
           best = { stand, zero, seconds };
       }
       i = j + 1;
@@ -661,6 +664,8 @@ function moveScenery(circuit: Circuit, shift: Shift): Circuit {
     palms: along(circuit.palms, 4),
     flags: along(circuit.flags, 4),
     people: along(circuit.people, 3),
+    banks: along(circuit.banks, 3),
+    forest: along(circuit.forest, 3)!,
     cableways: along(circuit.cableways, 3),
   };
 }
