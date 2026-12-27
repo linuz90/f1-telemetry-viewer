@@ -6,6 +6,7 @@ import { bakeOpenness } from "./shade";
 import {
   FAR_SHADE,
   FIELD_SHADE,
+  SOFT_SUN,
   type FarShade,
   type FieldShade,
 } from "./sunshade";
@@ -180,7 +181,7 @@ export function contactShadow(spec: CarSpec, shade?: FieldShade & FarShade) {
       );
     shader.fragmentShader =
       `varying vec2 vAt; varying vec3 vWorld;
- ${shade ? FAR_SHADE + FIELD_SHADE : ""}
+ ${shade ? FAR_SHADE + SOFT_SUN + FIELD_SHADE : ""}
  // How much of the sky a box over the road hides, softly past its sides.
  float hides(vec2 middle,vec2 half_,float soft){
  vec2 d=max(abs(vec2(abs(vAt.x),vAt.y)-middle)-half_,0.);

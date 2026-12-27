@@ -11,7 +11,7 @@ import { ghostBody } from "./ghostBody";
 import type { createScene } from "./renderer";
 import { BOUNCE } from "./bounce";
 import { REAL_GROUND } from "./finish";
-import { FIELD_SHADE } from "./sunshade";
+import { FIELD_SHADE, SOFT_SUN } from "./sunshade";
 
 export interface ReplayPose {
   index: number;
@@ -108,6 +108,7 @@ export function fieldCars(stage: Scene, spec: CarSpec) {
         varying +
         LIVERY +
         DRIVER_INK +
+        SOFT_SUN +
         FIELD_SHADE +
         BOUNCE +
         REAL_GROUND +

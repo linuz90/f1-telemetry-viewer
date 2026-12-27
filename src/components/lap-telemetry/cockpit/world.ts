@@ -11,6 +11,9 @@ import {
   castFar,
   casts,
   FAR_SHADE,
+  NEAR_SHADE,
+  SOFT_SUN,
+  type NearShade,
   FIELD_SHADE,
   type FarShade,
   type FieldShade,
@@ -100,6 +103,7 @@ export function withoutNormals(shader: { vertexShader: string }) {
 export type Shared = CarShade &
   FarShade &
   FieldShade &
+  NearShade &
   RoadRubber &
   BounceLight & {
     /** From `bakeGround()`, for `GROUND_AT`. */
@@ -232,6 +236,8 @@ export function worldMaterial(
  ${SKY}
  ${CAR_SHADE}
  ${FAR_SHADE}
+ ${SOFT_SUN}
+ ${NEAR_SHADE}
  ${FIELD_SHADE}
  ${BOUNCE}
  ${WET}

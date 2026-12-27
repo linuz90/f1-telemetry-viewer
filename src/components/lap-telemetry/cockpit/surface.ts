@@ -15,7 +15,13 @@ import { CAR_SHADE } from "./shade";
 import { BOUNCE, bounced } from "./bounce";
 import { ASPHALT, GROUND_AT } from "./ground";
 import { sunlit, SUNLIT } from "./sunlit";
-import { castFar, FAR_SHADE, FIELD_SHADE } from "./sunshade";
+import {
+  castFar,
+  FAR_SHADE,
+  FIELD_SHADE,
+  NEAR_SHADE,
+  SOFT_SUN,
+} from "./sunshade";
 import {
   BUMPED,
   grainUniforms,
@@ -154,6 +160,8 @@ export function asphalt(
  ${SKY}
  ${CAR_SHADE}
  ${FAR_SHADE}
+ ${SOFT_SUN}
+ ${NEAR_SHADE}
  ${FIELD_SHADE}
  ${BOUNCE}
  uniform float rich;

@@ -10,7 +10,7 @@ import { fitOut, roadGlow, surroundings, weld } from "./finish";
 import { addLens } from "./lens";
 import { bakeOpenness, carShade } from "./shade";
 import { bounceLight } from "./bounce";
-import { farShade, fieldShade } from "./sunshade";
+import { farShade, fieldShade, nearShade } from "./sunshade";
 import { roadRubber } from "./surface";
 import { rainfall } from "./rain";
 import { liveSurroundings } from "./probe";
@@ -92,6 +92,7 @@ export function createScene(
   );
   const probe = liveSurroundings();
   const far = farShade(renderer, light),
+    near = nearShade(renderer, light),
     field = fieldShade(renderer, light, !!session.field),
     bounce = bounceLight(renderer);
   const paint = fitOut(
@@ -111,6 +112,7 @@ export function createScene(
     ...shade.uniforms,
     ...rubber.uniforms,
     ...far.uniforms,
+    ...near.uniforms,
     ...field.uniforms,
     ...bounce.uniforms,
     ...ground.uniforms,
@@ -161,7 +163,7 @@ export function createScene(
       roadGlow: { value: roadGlow(light) },
     },
     set rich(rich: boolean) {
-      lens.rich = circuit.rich = probe.on = rich;
+      lens.rich = circuit.rich = probe.on = near.on = field.close = rich;
       world.rich.value = rich ? 1 : 0;
     },
     resize(w: number, h: number, ratio: number, halfWidth = VIEW_HALF_WIDTH) {
@@ -180,7 +182,7 @@ export function createScene(
     },
     /** Stands the car and everything that follows it. `outside` is the way a
      * camera outside the car looks over the ground, and how much of its view
-     * lies ahead of the car, 0 straight down. `others` are the cars besides the cockpit,
+     * lies ahead of the car, 0 straight down, and how far away it is, metres. `others` are the cars besides the cockpit,
      * for their shadows. */
     prepare(
       frame: WheelFrame,
@@ -191,22 +193,29 @@ export function createScene(
         others = [],
       }: {
         tuning?: boolean;
-        outside?: { heading: number; far: number };
+        outside?: { heading: number; far: number; away: number };
         others?: Iterable<T.Object3D>;
       } = {},
     ) {
       const onboard = !outside;
       car.root.visible = true;
       car.update(frame.car);
-      const { heading, far: reach } = outside ?? {
+      const {
+        heading,
+        far: reach,
+        away,
+      } = outside ?? {
         heading: frame.car.heading,
         far: 1,
+        away: 7,
       };
       follow(frame.car, heading, reach);
-      field.update(others, frame.car, {
+      const look = {
         x: Math.cos(heading) * reach,
         z: Math.sin(heading) * reach,
-      });
+      };
+      near.update(scene, sun, frame.car, look, away);
+      field.update(others, frame.car, look);
       if (onboard) updateWheel(frame, moving, tuning);
       shade.update(frame.car, onboard);
       car.root.visible = onboard;
@@ -241,6 +250,7 @@ export function createScene(
       circuit.free();
       shade.dispose();
       far.dispose();
+      near.dispose();
       rubber.dispose();
       field.dispose();
       bounce.dispose();

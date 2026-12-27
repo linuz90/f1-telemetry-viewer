@@ -202,6 +202,7 @@ export function createReplayRenderer(
             : {
                 heading: car.heading - external.rotation.y,
                 far: Math.cos(external.rotation.x),
+                away: external.position.length(),
               },
         },
       );
