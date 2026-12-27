@@ -8,6 +8,7 @@ import {
   SHOULDER_M,
   slopeOn,
 } from "../src/analysis/lapCoach";
+import { LAP_START_M, startsInPits } from "../src/analysis/pitExit";
 import type { Circuit } from "../src/components/lap-telemetry/cockpit/circuit";
 import {
   laneFloor,
@@ -117,6 +118,19 @@ test("no pit wall stands across its lane", () => {
         );
       }
     }
+});
+
+test("a lap that leaves through a tunnel shows it by its first metres", () => {
+  const tunnels = circuits.filter(({ detail }) =>
+    detail.pitLanes?.some((lane) => lane.tunnel),
+  );
+  assert.ok(tunnels.length);
+  for (const { name, detail } of tunnels) {
+    const start = settleOn(detail)
+      .lanes.flatMap(({ points }) => points)
+      .filter(({ m }) => m >= 0 && m < LAP_START_M);
+    assert.ok(startsInPits(start.map(({ out }) => out)), name);
+  }
 });
 
 test("a pit lane never moves a car that is on the track", () => {

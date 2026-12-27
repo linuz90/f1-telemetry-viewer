@@ -16,7 +16,7 @@ import {
   orbitParam,
   preset,
 } from "../src/components/lap-telemetry/cockpit/replayCamera";
-import { buildTrackMapGeometry } from "../src/analysis/trackMap";
+import { buildTrackMapGeometry, pointOnRoad } from "../src/analysis/trackMap";
 import type {
   DriverData,
   RaceControlEvent,
@@ -244,6 +244,58 @@ test("exact incident frames align lapped cars and a car disappears through a rec
   assert.equal(
     locateMoment({ ...moment, event: { ...event, "frame-id": 1010 } }, tracks),
     null,
+  );
+});
+
+test("a lap that began beside the track is one out of the pits, flagged or not", () => {
+  const recording = manifest("Race", [[recordedLap(1, 60_000)]]);
+  const { drivers } = indexReplay(
+    session("Race", [driver(0, [60_000])]),
+    recording,
+  );
+  const distances = Array.from({ length: 41 }, (_, i) => 5 + 10 * i);
+  const frames = distances.map((_, i) => 100 + 10 * i);
+  /** How far past the right-hand white line the car is, by lap distance. */
+  const out = (past: (d: number) => number) => {
+    const places = distances.map((d) =>
+      pointOnRoad(geometry, d / TRACK_LENGTH_M, 1, past(d)),
+    );
+    const trace = {
+      ...framedTrace(frames, 100, distances, 0),
+      "motion.position.x": Float32Array.from(places, ([x]) => x),
+      "motion.position.z": Float32Array.from(places, ([, z]) => z),
+    };
+    const tracks = buildReplayWindow(
+      recording,
+      drivers,
+      [{ ...lapsInView(drivers, 0, 10)[0], trace }],
+      7,
+      [],
+      undefined,
+      // On screen long after the start of the lap.
+      () => [6.5, 7.5],
+    );
+    return sampleField(tracks, 7, geometry)[0].pitOutLap;
+  };
+  const beside = 7,
+    racing = -3;
+  assert.equal(
+    out(() => beside),
+    true,
+  );
+  assert.equal(
+    out(() => racing),
+    false,
+  );
+  // Over a kerb, long after the start.
+  assert.equal(
+    out((d) => (d > 200 ? beside : racing)),
+    false,
+  );
+  // Online, its place can hang on the track for the first metres.
+  assert.equal(
+    out((d) => (d < 80 ? racing : beside)),
+    true,
   );
 });
 

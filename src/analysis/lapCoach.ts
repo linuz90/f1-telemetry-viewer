@@ -1,3 +1,4 @@
+import { LAP_START_M, startsInPits } from "./pitExit";
 import { tyreLoad, type RubberPass } from "./rubber";
 import {
   buildTipGapAt,
@@ -531,9 +532,14 @@ export function buildLapCoach(
   return {
     spec,
     recorded: a.recorded,
-    pitOut: laps.map(
-      (lap, i) => !!lap.pitOutLap && !!lines[i]?.recorded && !lines[i].borrowed,
-    ),
+    pitOut: laps.map((lap, i) => {
+      if (!lines[i]?.recorded || lines[i].borrowed) return false;
+      const outside = Array.from({ length: LAP_START_M / 10 }, (_, k) => {
+        const { offset, width } = point(i, k * 10);
+        return Math.abs(offset) - width / 2;
+      });
+      return !!lap.pitOutLap || startsInPits(outside);
+    }),
     sample,
     wear,
     trackLengthM,

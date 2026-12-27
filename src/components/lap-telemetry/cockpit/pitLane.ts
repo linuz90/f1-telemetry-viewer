@@ -345,7 +345,9 @@ export function laneRuns(
     points: laneGround(lane, length, place),
   }));
   return runs.flatMap((run, i) =>
-    run.tunnel ? [run, connectTunnel(run.tunnel, run, runs[i + 1])] : [run],
+    run.tunnel && runs[i + 1]
+      ? [run, connectTunnel(run.tunnel, run, runs[i + 1])]
+      : [run],
   );
 }
 

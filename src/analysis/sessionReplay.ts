@@ -32,8 +32,9 @@ import {
   valueAt,
   type PreparedLap,
 } from "./lapTelemetryAnalysis";
+import { LAP_START_M, startsInPits } from "./pitExit";
 import { mapPoint } from "./replayGeometry";
-import type { TrackMapGeometry } from "./trackMap";
+import { acrossRoad, toMapFrame, type TrackMapGeometry } from "./trackMap";
 
 export interface ReplayLap {
   driver: RecordedDriver;
@@ -181,6 +182,8 @@ export interface ReplayTrack {
   driver: ReplayDriver;
   timeline: CarTimeline | null;
   steeringAt?: (atS: number) => number | undefined;
+  /** The whole recording of each lap it was made from. */
+  traces?: ReadonlyMap<number, LapTrace>;
 }
 
 /** Ease only the drawn wheel, centred on replay time like Lap Coach. Keep
@@ -307,11 +310,15 @@ function fieldTrack(
   { formula }: LapRecordingManifest,
   driver: ReplayDriver,
   timeline: CarTimeline | null,
-) {
+  laps: readonly LoadedLap[],
+): ReplayTrack {
   // F2 records both ERS channels too, as zeros.
   if (timeline && !hasErs(formula))
     timeline = { ...timeline, battery: undefined, ersMode: undefined };
-  return replayTrack(driver, timeline);
+  return {
+    ...replayTrack(driver, timeline),
+    traces: new Map(laps.map((l) => [l.lap.lapNumber, l.trace])),
+  };
 }
 
 /** A car's whole laps on the race clock, in a save without frame numbers. It
@@ -355,7 +362,7 @@ export function joinCar(
   }
   const timeline = buildCarTimeline(timed);
   if (timeline) timeline.maxGapS = MAX_FRAME_GAP_S;
-  const track = fieldTrack(manifest, driver, timeline);
+  const track = fieldTrack(manifest, driver, timeline, ordered);
   // The window on screen, the next and the one before.
   cache.cars.set(driver.index, [{ traces, track }, ...others.slice(0, 2)]);
   return track;
@@ -395,7 +402,7 @@ export function buildReplayWindow(
     );
     if (timelines.some(Boolean)) {
       return drivers.map((driver, i) =>
-        fieldTrack(manifest, driver, timelines[i]),
+        fieldTrack(manifest, driver, timelines[i], byCar[i]),
       );
     }
   }
@@ -461,12 +468,39 @@ export function locateMoment(moment: ReplayMoment, tracks: ReplayTrack[]) {
  * the same picture as playing through. */
 const TRAIL_S = 0.16;
 
+const pitStarts = new WeakMap<object, boolean>();
+/** Read off the whole lap's recording, once: what is on screen is a few seconds
+ * of it, and the lap's start is long past in the pit exit. */
+function beganInPits(
+  trace: LapTrace,
+  geometry: TrackMapGeometry,
+  trackLengthM: number,
+) {
+  const key = traceKey(trace);
+  let known = pitStarts.get(key);
+  if (known !== undefined) return known;
+  const d = trace.lap_distance,
+    x = trace["motion.position.x"],
+    z = trace["motion.position.z"];
+  const outside: number[] = [];
+  let next = 0;
+  for (let i = 0; d && x && z && i < d.length && d[i] <= LAP_START_M; i++) {
+    if (!(d[i] >= next) || !Number.isFinite(x[i] + z[i])) continue;
+    next = d[i] + 10;
+    const [mx, my] = toMapFrame(geometry.data, x[i], z[i]);
+    const at = acrossRoad(geometry, mx, my, d[i] / trackLengthM);
+    outside.push((Math.abs(at.across - 0.5) - 0.5) * at.widthM);
+  }
+  pitStarts.set(key, (known = startsInPits(outside)));
+  return known;
+}
+
 export function sampleField(
   tracks: ReplayTrack[],
   atS: number,
   geometry: TrackMapGeometry,
 ) {
-  return tracks.flatMap(({ driver, timeline, steeringAt }) => {
+  return tracks.flatMap(({ driver, timeline, steeringAt, traces }) => {
     if (!timeline) return [];
     const state = carStateAt(timeline, atS);
     if (!state) return [];
@@ -475,6 +509,7 @@ export function sampleField(
     const before =
       state.yaw === undefined ? null : carStateAt(timeline, atS - TRAIL_S);
     const lap = driver.laps.find((l) => l.lap.lapNumber === state.lap);
+    const trace = traces?.get(state.lap);
     const positioned =
       state.x !== undefined &&
       state.z !== undefined &&
@@ -486,7 +521,10 @@ export function sampleField(
         name,
         number,
         compound: lap?.lap.tyreCompound,
-        pitOutLap: positioned && lap?.lap.pitOutLap,
+        pitOutLap:
+          positioned &&
+          (!!lap?.lap.pitOutLap ||
+            (!!trace && beganInPits(trace, geometry, timeline.trackLengthM))),
         trackLengthM: timeline.trackLengthM,
         state,
         time: lap ? atS - lap.startS : undefined,

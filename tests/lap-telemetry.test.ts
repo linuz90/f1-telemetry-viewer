@@ -1795,6 +1795,24 @@ function leavesFrom(slot: number) {
   }
 }
 
+test("a lap out of the pits is known by where it was driven", () => {
+  const series = buildLapSeries([lap("a", {}), lap("b", {})]);
+  const racing = middleLine(series.grid),
+    pits = middleLine(series.grid),
+    borrowed = { ...pits, borrowed: true };
+  series.grid.forEach((d, i) => {
+    if (d > 400) return;
+    const m = (d * cockpit.edges.length) / TRACK_LENGTH;
+    const { nx, nz, width } = roadSection(cockpit.edges, m);
+    pits.x[i] += nx * (width / 2 + 8);
+    pits.y[i] += nz * (width / 2 + 8);
+  });
+  const out = (lines: LapLine[]) =>
+    buildLapCoach(series, lines, cockpit.edges, 4).pitOut;
+  assert.deepEqual(out([racing, pits]), [false, true]);
+  assert.deepEqual(out([pits, borrowed]), [true, false]);
+});
+
 test("a comparison lap without position is a distance along the road, never a car", () => {
   const series = buildLapSeries([lap("a", {}), lap("b", {})]);
   const [a, b] = series.laps;
