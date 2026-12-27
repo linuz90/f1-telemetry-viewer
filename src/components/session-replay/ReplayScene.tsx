@@ -10,6 +10,7 @@ import {
 import type { FieldCar, ReplayDriver } from "../../analysis/sessionReplay";
 import { lapConditions } from "../../analysis/lapConditions";
 import { rubberPass, type RoadEdges } from "../../analysis/lapCoach";
+import { pitDrive, pitStopLaps } from "../../analysis/pitStops";
 import { rubberLaps } from "../../analysis/rubber";
 import { toMapFrame, type TrackMapGeometry } from "../../analysis/trackMap";
 import { useLapTraces } from "../../hooks/useLapRecordings";
@@ -148,13 +149,13 @@ export function ReplayScene({
   const { data, isError } = useQuery({
     queryKey: ["session-circuit", layout],
     queryFn: async ({ client }) => {
-      const [{ track, interval }, { createReplayRenderer }] = await Promise.all(
-        [
+      const [{ track, interval }, { createReplayRenderer }, { fitPitLane }] =
+        await Promise.all([
           client.fetchQuery(cockpitQueryOptions(layout)),
           import("../lap-telemetry/cockpit/replay"),
-        ],
-      );
-      return { track, interval, createReplayRenderer };
+          import("../lap-telemetry/cockpit/pitFit"),
+        ]);
+      return { track, interval, createReplayRenderer, fitPitLane };
     },
     staleTime: Infinity,
     retry: false,
@@ -178,6 +179,48 @@ export function ReplayScene({
         : [],
     );
   }, [data, best, manifest, geometry]);
+  // The pit lane is where the field's own stops were. The scene waits for
+  // those laps: a lane that jumps aside later would be worse.
+  const race = positions !== undefined;
+  const stops = useMemo(
+    () => (race ? pitStopLaps(manifest) : []),
+    [race, manifest],
+  );
+  const stopRefs = useMemo(
+    () =>
+      stops.flatMap(({ driverIndex, lapNumbers }) =>
+        lapNumbers.map((lapNumber) => ({
+          recordingSlug: manifest.id,
+          driverIndex,
+          lapNumber,
+        })),
+      ),
+    [stops, manifest],
+  );
+  const stopLaps = useLapTraces(stopRefs);
+  const track = useMemo(() => {
+    if (!data || stopLaps.some((lap) => !lap.trace && !lap.error)) return;
+    const read = stopRefs.map((ref, i) => ({ ...ref, ...stopLaps[i] }));
+    const drives = stops.flatMap(({ driverIndex }) => {
+      const laps = read.flatMap(({ lapNumber, trace, driverIndex: of }) =>
+        of === driverIndex && trace ? [{ lapNumber, trace }] : [],
+      );
+      const { edges } = data.track;
+      const drive = pitDrive(
+        laps,
+        edges.length,
+        manifest.trackLengthM,
+        (x, z) => toMapFrame(geometry.data, x, z),
+      );
+      return drive ? [drive] : [];
+    });
+    try {
+      return data.fitPitLane(data.track, drives);
+    } catch (error) {
+      console.error("The pit lane stays as drawn", error);
+      return data.track;
+    }
+  }, [data, stops, stopRefs, stopLaps, manifest, geometry]);
   const canvas = useRef<HTMLCanvasElement>(null);
   const { camera } = shot;
   useCameraGestures(canvas, camera, setShot);
@@ -297,7 +340,7 @@ export function ReplayScene({
       latest.current.onFailure();
       return;
     }
-    if (!data) return;
+    if (!data || !track) return;
     const el = canvas.current!;
     // Keep one lighting rig across POV changes. Rain at the time of saving
     // says nothing about an earlier incident, and spray hides tyre contact.
@@ -318,7 +361,7 @@ export function ReplayScene({
       if (!el.clientWidth || !el.clientHeight) return;
       try {
         if (!view.current) {
-          view.current = data.createReplayRenderer(el, data.track, {
+          view.current = data.createReplayRenderer(el, track, {
             layout,
             formula: manifest.formula,
             trackLengthM: manifest.trackLengthM,
@@ -352,7 +395,7 @@ export function ReplayScene({
       view.current = null;
       onDrawn(false);
     };
-  }, [data, isError, layout, manifest]);
+  }, [data, track, isError, layout, manifest]);
   return (
     <>
       <canvas

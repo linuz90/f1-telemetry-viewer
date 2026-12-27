@@ -9,10 +9,14 @@ import {
   slopeOn,
 } from "../src/analysis/lapCoach";
 import { LAP_START_M, startsInPits } from "../src/analysis/pitExit";
+import type { PitDrive } from "../src/analysis/pitStops";
 import type { Circuit } from "../src/components/lap-telemetry/cockpit/circuit";
+import { fitPitLane } from "../src/components/lap-telemetry/cockpit/pitFit";
 import {
+  garages,
   laneFloor,
   laneGround,
+  lanePath,
   laneRuns,
   type Place,
 } from "../src/components/lap-telemetry/cockpit/pitLane";
@@ -54,7 +58,7 @@ const settleOn = (detail: Circuit) => {
   return { lanes, settle, car };
 };
 
-test("every circuit's pit lane can be driven", () => {
+const canBeDriven = (circuits: { name: string; detail: Circuit }[]) => {
   for (const { name, detail } of circuits) {
     const lanes = detail.pitLanes ?? [];
     assert.ok(
@@ -94,9 +98,10 @@ test("every circuit's pit lane can be driven", () => {
       }
     }
   }
-});
+};
+test("every circuit's pit lane can be driven", () => canBeDriven(circuits));
 
-test("no pit wall stands across its lane", () => {
+const wallsKeepOff = (circuits: { name: string; detail: Circuit }[]) => {
   for (const { name, detail } of circuits)
     for (const lane of detail.pitLanes ?? []) {
       const half = (lane.width ?? 4) / 2;
@@ -118,6 +123,157 @@ test("no pit wall stands across its lane", () => {
         );
       }
     }
+};
+test("no pit wall stands across its lane", () => wallsKeepOff(circuits));
+
+/** How far something beside the road reaches into the pit lane, metres. */
+const overLane = (
+  { pitLanes, length }: Circuit,
+  thing: Circuit["screens" | "stands" | "buildings"][number],
+) => {
+  const [m, side, near, long, depth] = thing;
+  let most = -Infinity;
+  for (const lane of pitLanes!) {
+    if (lane.side !== side) continue;
+    const half = (lane.width ?? 4) / 2;
+    for (const { m: at, out } of lanePath(lane)) {
+      const past = (((at - m) % length) + 1.5 * length) % length;
+      if (Math.abs(past - length / 2) > long / 2 || out < half) continue;
+      most = Math.max(
+        most,
+        Math.min(out + half - near, near + depth - out + half),
+      );
+    }
+  }
+  return most;
+};
+
+/** Where the game might really have a lane: off the drawn one by up to so
+ * much, to either side in turn. */
+const elsewhere = (detail: Circuit, byM: number): Circuit => ({
+  ...detail,
+  pitLanes: detail.pitLanes!.map((lane) => ({
+    ...lane,
+    path: lane.path.map(([m, out]) => [
+      m,
+      // Never onto the track, nor off a joint with another piece.
+      out < 3.5
+        ? out
+        : Math.max(
+            3.5,
+            out + byM * Math.sin(m / 70) * Math.min(1, (out - 3.5) / 2),
+          ),
+    ]),
+  })),
+});
+
+/** A car down that lane, with a stop at a box so far out. */
+const driveThrough = (detail: Circuit, boxM: number, boxOut: number) => {
+  const place = placeOn(detail);
+  const rows: [number, number, number, number][] = [];
+  let t = 0;
+  for (const lane of detail.pitLanes!) {
+    const points = laneGround(lane, detail.length, place);
+    const away = ({ m }: { m: number }) => Math.abs(m - boxM);
+    const box = points.reduce((a, b) => (away(b) < away(a) ? b : a));
+    for (const { m, p, out } of points) {
+      const near = lane.boxes ? Math.max(0, 1 - Math.abs(m - boxM) / 25) : 0;
+      const aside = near * near * (3 - 2 * near) * (boxOut - out);
+      const road = roadSection(detail.edges, m);
+      const way = lane.side === "L" ? 1 : -1;
+      const x = p.x + way * road.nx * aside,
+        z = p.z + way * road.nz * aside;
+      const lap = 7 * detail.length + m;
+      rows.push([lap, x, z, (t += 0.045)]);
+      if (near > 0.9 && m === box.m) rows.push([lap, x, z, (t += 2.4)]);
+    }
+  }
+  const column = (k: number) => Float64Array.from(rows, (row) => row[k]);
+  return {
+    m: column(0),
+    x: column(1),
+    z: column(2),
+    t: column(3),
+  } satisfies PitDrive;
+};
+
+test("one recorded stop puts a lane drawn metres off where cars drove", () => {
+  const fitted: typeof circuits = [];
+  for (const { name, detail } of circuits)
+    for (const byM of [2.5, -2.5]) {
+      const lane = detail.pitLanes!.find((l) => l.boxes)!;
+      const real = elsewhere(detail, byM);
+      const bay = garages(lane)[3].middle + 1.5;
+      const stop = (lane.stop ?? lane.boxes![2] - 3) + 1.2;
+      const result = fitPitLane(detail, [driveThrough(real, bay, stop)]);
+      const at = `${name} ${byM}`;
+      fitted.push({ name: at, detail: result });
+      const place = placeOn(detail);
+      for (const [k, to] of result.pitLanes!.entries()) {
+        const drawn = laneGround(to, detail.length, place);
+        // Next to a tunnel the lane stays with its walls.
+        const own = laneGround(real.pitLanes![k], detail.length, place).filter(
+          ({ out }, i) =>
+            i % 5 === 0 && out > 1.5 && !detail.pitLanes!.some((l) => l.tunnel),
+        );
+        for (const { m, p } of own) {
+          const off = Math.min(
+            ...drawn.map((q) => Math.hypot(q.p.x - p.x, q.p.z - p.z)),
+          );
+          // With this much its wheels are still on the lane.
+          assert.ok(
+            off < 1,
+            `${at}: ${off.toFixed(1)} m off at ${m.toFixed(0)} m`,
+          );
+        }
+      }
+      const boxes = result.pitLanes!.find((l) => l.boxes)!;
+      assert.ok(Math.abs(boxes.stop! - stop) < 0.3, `${at}: box to the side`);
+      assert.ok(
+        garages(boxes).some(({ middle }) => Math.abs(middle - bay) < 0.7),
+        `${at}: no garage where it stopped`,
+      );
+    }
+  canBeDriven(fitted);
+  wallsKeepOff(fitted);
+  for (const [i, { name, detail }] of fitted.entries())
+    for (const kind of ["buildings", "stands", "screens"] as const)
+      for (const [k, thing] of detail[kind].entries()) {
+        const drawn = circuits[i >> 1].detail;
+        assert.equal(detail[kind].length, drawn[kind].length);
+        const before = overLane(drawn, drawn[kind][k]);
+        // Some span the lane, high over it.
+        if (before > 0.3) continue;
+        assert.ok(
+          overLane(detail, thing) < Math.max(0, before) + 0.1,
+          `${name}: one of the ${kind} at ${thing[0]} m stands in the lane`,
+        );
+      }
+});
+
+test("a twelfth team gets a garage of its own beside the other eleven", () => {
+  const { detail } = circuits.find(({ name }) => name === "suzuka")!;
+  const { stop, bays } = detail.pitLanes![0];
+  // Where a player's own team stopped, a box before the first of the others.
+  const own = driveThrough(detail, 52, stop! + 3);
+  const { pitLanes, buildings } = fitPitLane(detail, [own]);
+  const [lane] = pitLanes!;
+  assert.equal(lane.bays!.length, bays!.length + 1);
+  assert.ok(Math.abs(lane.bays![0] - 52) < 0.7);
+  const [from, , front] = lane.boxes!;
+  assert.ok(from < 45, "no ground in front of it");
+  const hidden = buildings.filter(
+    ([m, side, out]) =>
+      side === "R" && Math.abs(m - 52) < 8 && out > lane.stop! && out < front,
+  );
+  assert.deepEqual(hidden, []);
+});
+
+test("a race without a recorded stop leaves the lane as drawn", () => {
+  const { detail } = circuits.find(({ name }) => name === "suzuka")!;
+  const past = driveThrough(detail, 9999, 0);
+  assert.equal(fitPitLane(detail, []), detail);
+  assert.equal(fitPitLane(detail, [past]), detail);
 });
 
 test("a lap that leaves through a tunnel shows it by its first metres", () => {
