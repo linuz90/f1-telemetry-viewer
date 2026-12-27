@@ -607,17 +607,30 @@ export function buildPitLane(
       const [from, to, edge, wide, ink = "#74716b", band = BAND_M] = row;
       if (m < from || m >= to) continue;
       const way = edge === "in" ? -1 : 1;
-      const [near, far] = [half, half + spanAt(wide, from, to, m)];
       const bands = Array.isArray(ink);
       const tone = bands
         ? ink[Math.floor((m - from) / band) % ink.length]
         : ink;
-      strip(i, way * near, way * far, bands ? 0.029 : 0.021, tone);
+      const y = bands ? 0.029 : 0.021;
+      const far = (k: 0 | 1, y: number) =>
+        beside(
+          i + k,
+          way * (half + spanAt(wide, from, to, points[i + k].m)),
+          y,
+        );
       face(
-        beside(i, way * far, 0.021),
-        beside(i + 1, way * far, 0.021),
-        beside(i + 1, way * far, -0.25),
-        beside(i, way * far, -0.25),
+        beside(i, way * half, y),
+        beside(i + 1, way * half, y),
+        far(1, y),
+        far(0, y),
+        tone,
+        KIND.paint,
+      );
+      face(
+        far(0, 0.021),
+        far(1, 0.021),
+        far(1, -0.25),
+        far(0, -0.25),
         bands ? ASPHALT : tone,
       );
     }
@@ -648,19 +661,21 @@ export function buildPitLane(
       return beside(i + k, d, T.MathUtils.lerp(-0.4, 0.005, rise[k]) - low);
     };
     for (const edge of [-1, 1]) {
-      const near = edge * half,
-        level = Math.max(2.5, room[edge < 0 ? "in" : "out"][i] ?? 0),
-        far = edge * (half + level),
-        foot = edge * (half + level + 5.5);
+      // How far out it is level at either end, so neighbours meet.
+      const level = ([0, 1] as const).map((k) =>
+        Math.max(2.5, room[edge < 0 ? "in" : "out"][i + k] ?? 0),
+      );
+      const at = (k: 0 | 1, d: number, drop: number) =>
+        bank(k, edge * (half + (d && level[k] + d - 1)), drop);
       for (const [u, v, drop] of [
-        [near, far, 0],
-        [far, foot, 4],
+        [0, 1, 0],
+        [1, 6.5, 4],
       ])
         face(
-          bank(0, u, 0),
-          bank(1, u, 0),
-          bank(1, v, drop),
-          bank(0, v, drop),
+          at(0, u, 0),
+          at(1, u, 0),
+          at(1, v, drop),
+          at(0, v, drop),
           "grass",
           KIND.grass,
         );
