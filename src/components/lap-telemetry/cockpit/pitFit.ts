@@ -97,7 +97,7 @@ export function fitPitLane(
   const { edges, pitLanes } = circuit;
   const length = edges.length;
   const boxed = pitLanes?.find((lane) => lane.boxes);
-  if (!pitLanes || !boxed) return circuit;
+  if (!pitLanes || !boxed || !drives.length) return circuit;
   const place: Place = (m, side, out) => {
     const road = roadSection(edges, m);
     const across = way(side) * (road.width / 2 + out);
@@ -121,10 +121,21 @@ export function fitPitLane(
     return { m, out: way(side) * off - road.width / 2 };
   };
 
-  // Where each car stood at its box. A stop on the grid, in the gravel or for a
-  // penalty is not beside the lane, or not as far out as the boxes are.
-  const drawn = lay(boxed);
-  const laneOut = outAt(drawn);
+  const places = pitLanes.map((lane) => ({
+    side: lane.side,
+    half: (lane.width ?? 4) / 2,
+    points: lay(lane),
+  }));
+  const drawn = places[pitLanes.indexOf(boxed)].points;
+  const [from, to, front, ...rest] = boxed.boxes!;
+  const half = (boxed.width ?? 4) / 2;
+  const middle = (from + to) / 2;
+  const stood = boxed.stop ?? outAt(drawn)(middle) + half + 1.9;
+  /** Which way out of the lane the boxes are. */
+  const aside = Math.sign(stood - outAt(drawn)(middle));
+
+  // Where each car stood at its box: well aside of its own way in and out,
+  // wherever the lane was drawn. A car held at the exit or on the grid isn't.
   const runs = drives.flatMap<Run>((drive) => {
     const { m, x, z, t } = drive;
     let best: { stand: Stand; zero: number; seconds: number } | undefined;
@@ -143,10 +154,22 @@ export function fitPitLane(
         while (t[k] < (t[i] + t[j]) / 2) k++;
         const p = { x: x[k], z: z[k] };
         const stand = { ...besideRoad(p.x, p.z, m[k] - zero, boxed.side), p };
-        const beyond = Math.abs(stand.out - laneOut(stand.m));
-        const inLane =
-          stand.m > boxed.path[0][0] && stand.m < boxed.path.at(-1)![0];
-        if (inLane && beyond > 2 && beyond < BOX_REACH_M && stand.out > 3)
+        const off = (at: number) => {
+          const near = nearestOn(drawn, boxed.side, x[at], z[at]);
+          return near.away < Infinity ? [near.off] : [];
+        };
+        let before = i,
+          after = j;
+        while (before >= 0 && m[before] > m[k] - SWERVE_M) before--;
+        while (after < m.length && m[after] < m[k] + SWERVE_M) after++;
+        const passing = [before, after].flatMap((at) =>
+          at >= 0 && at < m.length ? off(at) : [],
+        );
+        const [box] = off(k);
+        const beyond = passing.length
+          ? aside * (box - passing.reduce((a, b) => a + b) / passing.length)
+          : 0;
+        if (stand.out > 3 && beyond > 2 && beyond < BOX_REACH_M)
           best = { stand, zero, seconds };
       }
       i = j + 1;
@@ -173,24 +196,20 @@ export function fitPitLane(
       u + step * (1 - smoothstep(at - m, 0, FADE_M)),
     ]);
   }
-  const places = pitLanes.map((lane, k) => ({
-    side: lane.side,
-    half: (lane.width ?? 4) / 2,
-    from: Math.min(lane.path[0][0], fitted[k].path[0][0]),
-    to: Math.max(lane.path.at(-1)![0], fitted[k].path.at(-1)![0]),
-    was: outAt(lay(lane)),
-    is: outAt(lay(fitted[k])),
-    garage: undefined as
-      | undefined
-      | { from: number; to: number; stood: number; stands: number },
-  }));
+  const moves: Move[] = places.map(({ side, half, points }, k) => {
+    const now = lay(fitted[k]);
+    return {
+      side,
+      half,
+      from: Math.min(points[0].m, now[0].m),
+      to: Math.max(points.at(-1)!.m, now.at(-1)!.m),
+      was: outAt(points),
+      is: outAt(now),
+    };
+  });
 
   const at = pitLanes.indexOf(boxed);
   const lane = fitted[at];
-  const [from, to, front, ...rest] = boxed.boxes!;
-  const half = (boxed.width ?? 4) / 2;
-  const middle = median(runs.map(({ stand }) => stand.m))!;
-  const stood = boxed.stop ?? places[at].was(middle) + half + 1.9;
   const stands = median(runs.map(({ stand }) => stand.out))!;
   lane.stop = stands;
   lane.bays = mergeBays(
@@ -205,14 +224,15 @@ export function fitPitLane(
     Math.max(to, last.middle + last.pitch / 2),
   ] as const;
   lane.boxes = [...ends, front + stands - stood, ...rest];
-  places[at].garage = { from: ends[0], to: ends[1], stood, stands };
+  moves[at].garage = { from: ends[0], to: ends[1], stood, stands };
   // Its far edge moves as the pit wall does, its near one with the lane.
-  const shift = shifter(places, length);
+  const { was, is } = moves[at];
+  const shift = shifter(moves, length);
   lane.walkway = boxed.walkway?.map(([a, b, wide, ...more]) => {
     const m = (a + b) / 2;
-    const near = places[at].was(m) - half - 0.2;
+    const near = was(m) - half - 0.2;
     const far = near - wide;
-    const moved = places[at].is(m) - places[at].was(m);
+    const moved = is(m) - was(m);
     return [
       a,
       b,
@@ -221,10 +241,11 @@ export function fitPitLane(
     ];
   });
   // The teams' stands keep their place on the pit wall, and off the lane.
-  if (boxed.perches !== undefined) {
-    const [was, is] = [places[at].was(middle), places[at].is(middle)];
-    lane.perches = Math.min((boxed.perches * is) / was, is - half - 0.5);
-  }
+  if (boxed.perches !== undefined)
+    lane.perches = Math.min(
+      (boxed.perches * is(middle)) / was(middle),
+      is(middle) - half - 0.5,
+    );
   // A team past the end of the drawn row has its doors where that has a wall,
   // whose thin cladding would hide them.
   const added = garages(lane).filter(
@@ -259,6 +280,35 @@ function outAt(points: readonly LanePoint[]) {
   return (m: number) => between(ms, outs, m);
 }
 
+/** The nearest bit of a lane to a place, among its points from one to another,
+ * and how far outwards of it the place is. */
+function nearestOn(
+  points: readonly LanePoint[],
+  side: Side,
+  x: number,
+  z: number,
+  from = 0,
+  to = Infinity,
+) {
+  const n = points.length;
+  let best = { away: Infinity, along: 0, off: 0 };
+  for (let i = Math.max(0, from); i < Math.min(n - 1, to); i++) {
+    const a = points[i].p,
+      b = points[i + 1].p;
+    const dx = b.x - a.x,
+      dz = b.z - a.z,
+      size = Math.hypot(dx, dz) || 1;
+    const u = ((x - a.x) * dx + (z - a.z) * dz) / (size * size);
+    const t = clamp(u, 0, 1);
+    const away = Math.hypot(x - a.x - t * dx, z - a.z - t * dz);
+    if (away >= best.away) continue;
+    const off = (way(side) * ((x - a.x) * dz - (z - a.z) * dx)) / size;
+    const past = (i === 0 && u < 0) || (i === n - 2 && u > 1);
+    best = { away: past ? Infinity : away, along: i + t, off };
+  }
+  return best;
+}
+
 /** How far out from each point of the lane the cars drove, a median of them. */
 function drivenBeside(
   points: readonly LanePoint[],
@@ -268,27 +318,10 @@ function drivenBeside(
   const n = points.length;
   const found: number[][] = points.map(() => []);
   const window = [points[0].m - 20, points[n - 1].m + 20];
-  /** The nearest bit of lane, among the points from one to another. */
-  const nearest = (x: number, z: number, from: number, to: number) => {
-    let best = { away: Infinity, along: 0, off: 0 };
-    for (let i = Math.max(0, from); i < Math.min(n - 1, to); i++) {
-      const a = points[i].p,
-        b = points[i + 1].p;
-      const dx = b.x - a.x,
-        dz = b.z - a.z,
-        size = Math.hypot(dx, dz) || 1;
-      const u = ((x - a.x) * dx + (z - a.z) * dz) / (size * size);
-      const t = clamp(u, 0, 1);
-      const away = Math.hypot(x - a.x - t * dx, z - a.z - t * dz);
-      if (away >= best.away) continue;
-      const off = (way(side) * ((x - a.x) * dz - (z - a.z) * dx)) / size;
-      const past = (i === 0 && u < 0) || (i === n - 2 && u > 1);
-      best = { away: past ? Infinity : away, along: i + t, off };
-    }
-    return best;
-  };
+  const nearest = (x: number, z: number, from?: number, to?: number) =>
+    nearestOn(points, side, x, z, from, to);
   for (const { drive, zero, stand } of runs) {
-    const box = nearest(stand.p.x, stand.p.z, 0, n).along;
+    const box = nearest(stand.p.x, stand.p.z).along;
     let last: { along: number; off: number } | undefined,
       read = -Infinity;
     for (let i = 0; i < drive.m.length; i++) {
@@ -301,7 +334,7 @@ function drivenBeside(
       let at = last
         ? nearest(x, z, Math.floor(last.along) - 4, Math.ceil(last.along) + 24)
         : { away: Infinity, along: 0, off: 0 };
-      if (at.away > REACH_M) at = nearest(x, z, 0, n);
+      if (at.away > REACH_M) at = nearest(x, z);
       const swerving = Math.abs(at.along - box) < SWERVE_M;
       if (at.away > REACH_M || swerving) {
         last = undefined;
@@ -346,11 +379,11 @@ function moveLane(
   ];
   // The path has points only where it bends: more, for it to bend elsewhere.
   const rough = lay({ ...lane, path });
+  const on = outAt(rough);
   const dense = path.flatMap((point, i): [number, number][] => {
     const next = path[i + 1];
     if (!next || Math.max(point[1], next[1]) > 12) return [point];
     const parts = Math.max(1, Math.round((next[0] - point[0]) / POINT_M));
-    const on = outAt(rough);
     return Array.from({ length: parts }, (_, k): [number, number] => {
       const m = lerp(point[0], next[0], k / parts);
       return k ? [m, on(m)] : point;
@@ -466,19 +499,20 @@ type Shift = (
   depth?: number,
 ) => number;
 
-function shifter(
-  places: {
-    side: Side;
-    half: number;
-    from: number;
-    to: number;
-    was: (m: number) => number;
-    is: (m: number) => number;
-    garage?: { from: number; to: number; stood: number; stands: number };
-  }[],
-  length: number,
-): Shift {
-  const lanes = places.map(({ garage, ...lane }) => {
+/** A lane that moved: how far out it ran and runs now, by lap metre. */
+interface Move {
+  side: Side;
+  half: number;
+  from: number;
+  to: number;
+  was: (m: number) => number;
+  is: (m: number) => number;
+  /** The boxes, and how far out cars stopped as drawn and as recorded. */
+  garage?: { from: number; to: number; stood: number; stands: number };
+}
+
+function shifter(moves: readonly Move[], length: number): Shift {
+  const lanes = moves.map(({ garage, ...lane }) => {
     const { from, to, was, is } = lane;
     const n = Math.ceil(to - from) + 1;
     const by = Float64Array.from({ length: n }, (_, i) => {
@@ -587,8 +621,32 @@ function moveScenery(circuit: Circuit, shift: Shift): Circuit {
         ? [moved, ...inner.map(({ m, out }): typeof row => [m, out, ...style])]
         : [moved];
     });
+  /** Legs as `gantry()` and its callers in `circuit.ts` place them: an arm's
+   * by a setback of its own, others in pairs about the middle of the road. */
+  const gantry = (row: Circuit["gantries"][number]): typeof row => {
+    const [m, span, , , kind, pier] = row;
+    if (kind === "wing" || kind === "arch" || kind === "bow") return row;
+    const { width } = roadSection(circuit.edges, m);
+    const legs = (side: Side, out: number, wide = 1) =>
+      shift(side, m - 1, m + 1, out - 0.5, wide);
+    const paired = (span - width) / 2 - 0.24;
+    if (kind === "arm" || kind === "rightArm") {
+      const [side, other]: Side[] = kind === "arm" ? ["L", "R"] : ["R", "L"];
+      const out =
+        typeof pier === "number" ? pier : kind === "arm" ? paired : 1.36;
+      // Further back than the road is wide, it stands on the other side of it.
+      const by = out < -width ? -legs(other, -out - width) : legs(side, out);
+      return by ? set(row, 5, out + by) : row;
+    }
+    const wide = kind === "bridge" ? 4 : 1;
+    const by =
+      legs("L", paired, wide) || (kind !== "lights" && legs("R", paired, wide));
+    // The far leg goes along, and must not come onto the road.
+    return by ? set(row, 1, Math.max(span + 2 * by, width + 1.4)) : row;
+  };
   return {
     ...circuit,
+    gantries: circuit.gantries.map(gantry),
     walls: { L: wall("L"), R: wall("R") },
     buildings: placed(circuit.buildings),
     stands: placed(circuit.stands),

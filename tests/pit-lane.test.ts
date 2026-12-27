@@ -129,7 +129,7 @@ test("no pit wall stands across its lane", () => wallsKeepOff(circuits));
 /** How far something beside the road reaches into the pit lane, metres. */
 const overLane = (
   { pitLanes, length }: Circuit,
-  thing: Circuit["screens" | "stands" | "buildings"][number],
+  thing: readonly [number, "L" | "R", number, number, number, ...unknown[]],
 ) => {
   const [m, side, near, long, depth] = thing;
   let most = -Infinity;
@@ -147,6 +147,29 @@ const overLane = (
   }
   return most;
 };
+
+/** The legs of each gantry as `circuit.ts` puts them: middle of the road to
+ * the middle of the leg, 0.95 m wide, or 4 m under a bridge. */
+const legs = ({ gantries, edges }: Circuit) =>
+  gantries.map(([m, span, , , kind, pier]) => {
+    if (kind === "wing" || kind === "arch" || kind === "bow") return [];
+    const { width } = roadSection(edges, m);
+    const arm = kind === "arm" ? 1 : kind === "rightArm" ? -1 : 0;
+    const own = typeof pier === "number" ? pier : arm < 0 ? 1.36 : undefined;
+    const wide = kind === "bridge" ? 4 : 0.95;
+    const reach =
+      kind === "bridge"
+        ? span / 2 + 1.6
+        : arm && own !== undefined
+          ? width / 2 + own
+          : span / 2 - 0.24;
+    const sides = arm ? [arm] : kind === "lights" ? [1] : [1, -1];
+    return sides.map((side) => {
+      const x = side * reach;
+      const out = Math.abs(x) - width / 2 - wide / 2;
+      return [m, x > 0 ? "L" : "R", out, 2, wide] as const;
+    });
+  });
 
 /** Where the game might really have a lane: off the drawn one by up to so
  * much, to either side in turn. */
@@ -249,6 +272,76 @@ test("one recorded stop puts a lane drawn metres off where cars drove", () => {
           `${name}: one of the ${kind} at ${thing[0]} m stands in the lane`,
         );
       }
+  for (const [i, { name, detail }] of fitted.entries()) {
+    const drawn = circuits[i >> 1].detail;
+    for (const [k, moved] of legs(detail).entries())
+      for (const [n, leg] of moved.entries()) {
+        const before = overLane(drawn, legs(drawn)[k][n]);
+        if (before > 0.3) continue;
+        assert.ok(
+          overLane(detail, leg) < Math.max(0, before) + 0.1,
+          `${name}: a gantry leg at ${leg[0]} m stands in the lane`,
+        );
+      }
+  }
+});
+
+/** The same drive, with the car held for a while where it passes a metre. */
+const heldAt = (
+  drive: PitDrive,
+  detail: Circuit,
+  m: number,
+  seconds: number,
+) => {
+  const k = drive.m.findIndex((at) => at > 7 * detail.length + m);
+  const again = (values: Float64Array, later = 0) =>
+    Float64Array.from([
+      ...values.slice(0, k + 1),
+      ...values.slice(k).map((v) => v + later),
+    ]);
+  return {
+    m: again(drive.m),
+    x: again(drive.x),
+    z: again(drive.z),
+    t: again(drive.t, seconds),
+  };
+};
+
+test("a car held at the pit exit isn't at its box", () => {
+  const { detail } = circuits.find(({ name }) => name === "suzuka")!;
+  const real = elsewhere(detail, 2.5);
+  const [{ bays, stop }] = detail.pitLanes!;
+  const wait = (boxM: number) =>
+    fitPitLane(detail, [
+      heldAt(driveThrough(real, boxM, stop! + 2.5), detail, 380, 20),
+    ]);
+  const [lane] = wait(bays![3]).pitLanes!;
+  assert.ok(Math.abs(lane.stop! - stop! - 2.5) < 0.3);
+  assert.equal(lane.bays!.length, bays!.length);
+  assert.equal(wait(9999), detail);
+});
+
+test("a box is found where the lane was drawn over it", () => {
+  for (const [name, byM] of [
+    ["monaco", 3.5],
+    ["miami", -4],
+  ] as const) {
+    const { detail } = circuits.find((c) => c.name === name)!;
+    const real = {
+      ...detail,
+      pitLanes: detail.pitLanes!.map((lane) => ({
+        ...lane,
+        path: lane.path.map(([m, out]): [number, number] => [
+          m,
+          out + byM * Math.min(1, Math.max(0, (out - 3) / 3)),
+        ]),
+      })),
+    };
+    const lane = detail.pitLanes!.find((l) => l.boxes)!;
+    const drive = driveThrough(real, garages(lane)[3].middle, lane.stop! + byM);
+    const boxes = fitPitLane(detail, [drive]).pitLanes!.find((l) => l.boxes)!;
+    assert.ok(Math.abs(boxes.stop! - lane.stop! - byM) < 0.3, name);
+  }
 });
 
 test("a twelfth team gets a garage of its own beside the other eleven", () => {
@@ -288,6 +381,10 @@ test("a stop is found whichever lap is listed with the new tyres", () => {
       { driverIndex: 2, lapNumbers: [3, 4, 5] },
       { driverIndex: 3, lapNumbers: [4] },
     ]);
+  // Nobody stopped where a lap was saved without its tyres' age.
+  const gappy = race(4);
+  for (const { laps } of gappy.drivers) Object.assign(laps[0], { tyreLaps: 3 });
+  assert.deepEqual(pitStopLaps(gappy as never)[0].lapNumbers, [3, 4, 5]);
 });
 
 test("a race without a recorded stop leaves the lane as drawn", () => {

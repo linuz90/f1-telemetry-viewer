@@ -42,8 +42,11 @@ export function pitStopLaps({ drivers }: LapRecordingManifest) {
         before?.lapNumber === lap.lapNumber - 1 &&
         // An unfinished lap can be listed with tyres nobody stopped for.
         lap.lapTime !== null &&
-        (lap.tyreCompound !== before.tyreCompound ||
-          (lap.tyreLaps ?? 0) < (before.tyreLaps ?? 0))
+        // Neither is always known, and nothing says nobody stopped.
+        ((!!lap.tyreCompound &&
+          !!before.tyreCompound &&
+          lap.tyreCompound !== before.tyreCompound) ||
+          lap.tyreLaps! < before.tyreLaps!)
       );
     });
     if (changed < 0) continue;
