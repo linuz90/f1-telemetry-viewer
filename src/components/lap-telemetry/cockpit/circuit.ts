@@ -672,6 +672,9 @@ function underRunoff(
   return ground.flatMap(cut).map((t) => t.map(lay) as Triangle);
 }
 
+/** A dash of the white line, and the gap after it, where pit cars cross. */
+const DASH_M = 3;
+
 /** How far from the road the land nobody drew begins and ends, in metres. */
 const WILD_FROM = 85,
   WILD_TO = 320;
@@ -1097,13 +1100,47 @@ export function buildCircuit(
             point.out < 9 && Math.abs((((point.m % len) + len) % len) - m) < 2,
         ),
     );
+  /** Where a pit lane lies over that side's white line, in lap order. */
+  const crossings = (side: Side) => {
+    const found: [from: number, to: number, ink: string | undefined][] = [];
+    for (const lane of laneRuns) {
+      if (lane.side !== side) continue;
+      const over = new Set(
+        lane.points
+          .filter(({ out }) => Math.abs(out) < lane.half)
+          .map(({ m }) => ((Math.floor(m) % len) + len) % len),
+      );
+      for (const from of over) {
+        if (over.has(from - 1)) continue;
+        let to = from + 1;
+        while (over.has(to)) to++;
+        found.push([from, to, lane.paint]);
+      }
+    }
+    return found
+      .sort(([a], [b]) => a - b)
+      .map(([from, to, ink]) => [from, to, ink ?? "#6d6b67"] as const);
+  };
   // Blades keep off the pit lane as they do off run-off.
   const covered = [
     ...runoff,
     ...pitLanes.flatMap((lane) => lanePaved(lane, len)),
   ];
   for (const s of ["L", "R"] as const) {
-    strip(s, 0, len, -0.1, 0.12, 0.016, detail.style?.edge ?? "edge");
+    // The white line, broken where pit cars cross it.
+    let solid = 0;
+    const paintLine = (to: number) => {
+      if (to > solid)
+        strip(s, solid, to, -0.1, 0.12, 0.016, detail.style?.edge ?? "edge");
+    };
+    for (const [from, to, ink] of crossings(s))
+      for (let m = from; m < to; m += 2 * DASH_M) {
+        const end = Math.min(m + DASH_M, to);
+        paintLine(m);
+        strip(s, m, end, -0.02, 0.16, 0.012, ink);
+        solid = end;
+      }
+    paintLine(len);
     const reach = grassReach(gates, nearRoad, s, 26, decks);
     const slopes = new Map<number, number>();
     // A wide, flat verge can hang above the hillside when seen from a lower road.
