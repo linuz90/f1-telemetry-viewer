@@ -53,8 +53,15 @@ export interface PitLane {
     width: Span,
     paint?: string | string[],
   ][];
-  /** The raised walkway between pit wall and lane, with its railing. */
-  walkway?: [from: number, to: number, width: number, height?: number][];
+  /** The raised walkway between pit wall and lane, with its railing. The paint
+   * is for its side, and carries lettering. */
+  walkway?: [
+    from: number,
+    to: number,
+    width: number,
+    height?: number | null,
+    paint?: string,
+  ][];
   /** Boards on posts over the lane. */
   signs?: [metre: number, paint: string, clear?: number][];
 }
@@ -642,7 +649,8 @@ export function buildPitLane(
         }
       }
     }
-  for (const [from, to, wide, high = 0.5] of lane.walkway ?? []) {
+  for (const [from, to, wide, tall, ink] of lane.walkway ?? []) {
+    const high = tall ?? 0.5;
     const lip = -half - 0.2;
     for (let i = nearest(from); i < nearest(to); i++) {
       const [near, far] = [lip, lip - wide];
@@ -652,8 +660,19 @@ export function buildPitLane(
         beside(i + 1, near, -0.1),
         beside(i + 1, near, high),
         beside(i, near, high),
-        "concrete",
+        ink ?? "concrete",
       );
+      if (
+        ink &&
+        (i - nearest(from)) % PANEL_M === 0 &&
+        i + PANEL_M <= nearest(to)
+      ) {
+        const ends = [i, i + PANEL_M].map((k) =>
+          beside(k, near + 0.03, high / 2),
+        );
+        if (turn > 0) ends.reverse();
+        print(ends[0], ends[1], high * 0.62, ink, i / PANEL_M);
+      }
       const rail = near - 0.12;
       for (const y of [high + 0.5, high + 1])
         face(
