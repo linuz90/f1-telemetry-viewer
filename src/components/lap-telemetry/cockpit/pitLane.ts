@@ -476,6 +476,13 @@ export function buildPitLane(
             spanAt(gap ?? RAIL_GAP_M, from, to, m) + 1.2,
           );
     }
+  // It widens towards that over a few metres, or its edge leaves a notch.
+  for (const wide of [room.in, room.out]) {
+    for (let i = 1; i < wide.length; i++)
+      wide[i] = Math.max(wide[i], wide[i - 1] - 0.5);
+    for (let i = wide.length - 2; i >= 0; i--)
+      wide[i] = Math.max(wide[i], wide[i + 1] - 0.5);
+  }
   for (let i = 0; i + 1 < points.length; i++) {
     const { m, out, own } = points[i];
     if (out + half < 0.2) continue;
