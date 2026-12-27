@@ -3115,7 +3115,8 @@ export function buildCircuit(
         for (const x of [0, w])
           put(x, h + 35, (z * l) / 2, 1.65, 72, 1.5, "white");
     }
-    for (let y = h; y > 1; y -= 3.7) {
+    // Garage doors take a pit building's ground floor.
+    for (let y = h; y > (kind === "pit" ? 3.6 : 1); y -= 3.7) {
       put(-0.2, y - 1.6, 0, 0.55, house ? 1.3 : 2.2, l * 0.96, "glass");
       if (!house)
         put(
