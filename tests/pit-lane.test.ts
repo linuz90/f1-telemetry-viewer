@@ -12,8 +12,10 @@ import type { Circuit } from "../src/components/lap-telemetry/cockpit/circuit";
 import {
   laneFloor,
   laneGround,
+  laneRuns,
   type Place,
 } from "../src/components/lap-telemetry/cockpit/pitLane";
+import { cutRamps } from "../src/components/lap-telemetry/cockpit/pitTunnel";
 
 const folder = new URL("../src/assets/cockpit/", import.meta.url);
 const circuits = readdirSync(folder).map((file) => ({
@@ -39,11 +41,7 @@ const placeOn =
 
 const settleOn = (detail: Circuit) => {
   const place = placeOn(detail);
-  const lanes = (detail.pitLanes ?? []).map((lane) => ({
-    ...lane,
-    half: (lane.width ?? 4) / 2,
-    points: laneGround(lane, detail.length, place),
-  }));
+  const lanes = laneRuns(detail.pitLanes ?? [], detail.length, place);
   const settle = laneFloor(lanes, detail.length, place);
   const car = (d: number, x: number, z: number, heading: number) =>
     carOnRoad(
@@ -165,6 +163,7 @@ test("a car drives through every pit lane without a jolt", () => {
                 p.z + aside * Math.cos(heading),
                 heading,
               ),
+              true,
             );
             const at = `${name} at ${m.toFixed(1)} m, ${aside.toFixed(1)} aside`;
             if (last) {
@@ -183,6 +182,67 @@ test("a car drives through every pit lane without a jolt", () => {
             last = now;
           }
       }
+  }
+});
+
+test("the pit exit runs under Turn 1, even when lap distance jumps", () => {
+  const { detail } = circuits.find(({ name }) => name === "yas-marina")!;
+  const { lanes, settle, car } = settleOn(detail);
+  const points = lanes.flatMap((l) => l.points);
+  const under = points.filter((p) => p.passage?.covered);
+  const coveredM = under
+    .slice(1)
+    .reduce((sum, { p }, i) => sum + p.distanceTo(under[i].p), 0);
+  assert.ok(Math.abs(coveredM - 57) < 3, "missing or truncated covered road");
+  let crossings = 0;
+  let previous: ReturnType<typeof car> | undefined;
+  for (const [i, { m, p, passage }] of points.entries()) {
+    if (!passage) continue;
+    const next = points[i + 1].p;
+    const heading = Math.atan2(next.z - p.z, next.x - p.x);
+    const pit = settle(car(i % 2 ? m : m + 22, p.x, p.z, heading), true);
+    assert.ok(Math.abs(pit.y - p.y) < 0.01, "pit car above the road");
+    if (previous) {
+      assert.ok(Math.hypot(pit.x - previous.x, pit.z - previous.z) < 1.1);
+      assert.ok(Math.abs(pit.y - previous.y) < 0.1);
+      assert.ok(Math.abs(pit.pitch - previous.pitch) < 0.03);
+    }
+    previous = pit;
+    if (!passage.covered) continue;
+    const road = roadSection(detail.edges, m);
+    const offset = (p.x - road.x) * road.nx + (p.z - road.z) * road.nz;
+    if (Math.abs(offset) > road.width / 2) continue;
+    // At the same map point, even a spinning car facing down the tunnel
+    // stays on the upper road unless this is a recorded exit.
+    const above = car(m, p.x, p.z, heading);
+    assert.deepEqual(settle(above), above);
+    assert.ok(above.y - pit.y > 4);
+    crossings++;
+  }
+  assert.ok(crossings > 10);
+});
+
+test("the ground opens over each ramp but still spans the covered road", () => {
+  const { detail } = circuits.find(({ name }) => name === "yas-marina")!;
+  const { lanes } = settleOn(detail);
+  const patches: T.Triangle[] = [];
+  const ground = cutRamps(lanes, (a, b, c, d) => {
+    patches.push(new T.Triangle(a, b, c), new T.Triangle(a, c, d));
+  });
+  for (const lane of lanes) {
+    const slope = lane.points.filter((p) => p.passage);
+    const i = Math.floor(slope.length / 2);
+    const p = slope[i].p.clone().setY(0);
+    const direction = slope[i + 1].p.clone().setY(0).sub(p).normalize();
+    const across = new T.Vector3(-direction.z, 0, direction.x);
+    const at = (d: number, m: number) =>
+      p.clone().addScaledVector(across, d).addScaledVector(direction, m);
+    patches.length = 0;
+    ground(at(-7, -3), at(7, -3), at(7, 3), at(-7, 3), "grass");
+    for (const off of [-5, -2, 0, 2, 5]) {
+      const covered = patches.some((t) => t.containsPoint(at(off, 0.25)));
+      assert.equal(covered, !!lane.covered || Math.abs(off) > 4);
+    }
   }
 });
 

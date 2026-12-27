@@ -531,6 +531,9 @@ export function buildLapCoach(
   return {
     spec,
     recorded: a.recorded,
+    pitOut: laps.map(
+      (lap, i) => !!lap.pitOutLap && !!lines[i]?.recorded && !lines[i].borrowed,
+    ),
     sample,
     wear,
     trackLengthM,

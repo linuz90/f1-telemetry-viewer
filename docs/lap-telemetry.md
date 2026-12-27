@@ -150,9 +150,11 @@ Two other sources were looked at and aren't used:
     - `boxes` draws the garage doors `front` metres out, with a `garage` or `pit` building standing right behind them.
     - Doors nearer the track than the lane face away from it. Monaco's garages stand between the two.
     - A brake board in the lane's way moves onto the barrier beyond it, so leave `boards` as the game has them.
-    - Abu Dhabi's tunnel under Turn 1 is two pieces, one each side of the track. The road between them isn't drawn.
+    - `tunnel` joins the end of one piece to the start of the next, which can be on the opposite side. End the two paths at the mouths and give them the same width. `down` and `up` are the lap metres where the ramps meet ground level. `depth` is the drop at each mouth and `clear` the headroom, both in metres.
+    - Give the bends between mouths as `via` points in map metres `[x, z]`. Lap distance can jump under a crossing. Only a recorded position on a pit-out lap takes the lower road where the two overlap.
+    - Leave the track, kerbs and run-off over the tunnel in place. The ramps cut their own openings inside the retaining walls, 1.08 m beyond each painted edge. Set the base of any track wall crossing the roof high enough to clear the ceiling.
     - More than about 16 m out, away from the boxes, the lane leaves the verge for a bank of its own. Cars stand on the lane as it is drawn (`laneFloor()`), fading in from the white line so it never moves a car on the track.
-    - `rails` are the lane's own barriers. Their gap to the lane may change on the way, painted ones carry lettering, `rail` and `whiteRail` are ribbed steel, and the last value adds a catch fence. Rows that follow one another need the same gap where they meet, or the wall breaks.
+    - `rails` are the lane's own barriers. Gap and height each take a number or a `[start, end]` pair for an even change. On ramps, measure retaining walls from ground level and guardrails from the lane. Painted walls outside ramps carry lettering, `rail` and `whiteRail` are ribbed steel, and the last value adds a catch fence. Rows that follow one another need the same gap where they meet, or the wall breaks.
     - `paved` is asphalt beside the lane, or a painted strip where it lists several paints. `walkway` is the raised kerb with a railing between pit wall and lane, lettered along its side where it has a paint, and `signs` are boards on posts over the lane.
     - `lines` paints the lane's edge lines, as the yellow ones in Melbourne and Monaco. The track's own white line turns into dashes by itself wherever the lane lies over it.
     - `limit` is 80 km/h unless it says otherwise. Read the boards on film: Monaco, Silverstone, Singapore and Zandvoort have 60.

@@ -9,6 +9,8 @@ import {
 import type { Circuit } from "./circuit";
 import { fieldCars, type ReplayPose } from "./fieldCars";
 import { createScene, paced, paceMemory } from "./renderer";
+import { projectLane } from "./pitLane";
+import type { Passage } from "./pitTunnel";
 import type { ReplayView } from "./replayCamera";
 
 /** Where a car's tag goes in the view, 0 to 1, and how far off the car is. */
@@ -28,7 +30,7 @@ const TAGGED_M = 160;
 function aim(
   camera: T.PerspectiveCamera,
   view: ReplayView,
-  car: ReturnType<typeof carOnRoad>,
+  car: ReturnType<typeof carOnRoad> & { passage?: Passage },
   trail: number,
   /** The highest the road climbs above the car within so many metres. */
   climb: (reachM: number) => number,
@@ -36,12 +38,18 @@ function aim(
   const { degToRad, radToDeg } = T.MathUtils;
   const overhead = view.camera === "overhead";
   const rear = view.camera === "rear";
+  const passage = car.passage;
+  const under = passage ? T.MathUtils.smoothstep(passage.inside, -18, -5) : 0;
+  // Directly above a tunnel the upper road turns independently of the car.
   const behind = car.heading - (overhead ? car.roadHeading : trail);
   const pan =
     degToRad(view.pan) +
     // The short way round, whichever side of half a turn the two lie.
-    (rear ? Math.PI : Math.atan2(Math.sin(behind), Math.cos(behind)));
-  const tilt = degToRad(view.tilt);
+    (rear
+      ? Math.PI
+      : Math.atan2(Math.sin(behind), Math.cos(behind)) *
+        (overhead ? 1 - under : 1));
+  const tilt = degToRad(view.tilt) * (overhead ? 1 - under : 1);
   const fov = Math.max(
     overhead ? 46 : rear ? 52 : 43,
     radToDeg(2 * Math.atan(0.64 / camera.aspect)),
@@ -73,8 +81,49 @@ function aim(
     // Its own road may climb across the picture, and must stay whole.
     if (overhead) {
       const across = up * Math.tan(degToRad(fov) / 2);
-      const top = 2.45 + climb(across * Math.max(1, camera.aspect));
+      const top =
+        2.45 + (1 - under) * climb(across * Math.max(1, camera.aspect));
       camera.near = Math.max(0.11, up - top - 12 * Math.abs(Math.sin(tilt)));
+    } else if (passage) {
+      // Orbit inside the retaining walls. On a bend even a camera directly
+      // behind the car can lie outside them, especially on the inside kerb.
+      const close = T.MathUtils.smoothstep(passage.depth, 0, 1.6);
+      const offset = camera.position;
+      const scale = Math.min(1, 6.8 / Math.hypot(offset.x, offset.z));
+      const sin = Math.sin(car.heading),
+        cos = Math.cos(car.heading);
+      const x = car.x - scale * (sin * offset.x + cos * offset.z);
+      const z = car.z + scale * (cos * offset.x - sin * offset.z);
+      const { p, distance } = projectLane(passage.guide, x, z);
+      const dx = p.x - x,
+        dz = p.z - z;
+      const inset = Math.max(0, 1 - (passage.half + 0.5) / distance);
+      offset.x = T.MathUtils.lerp(
+        offset.x,
+        offset.x * scale + inset * (cos * dz - sin * dx),
+        close,
+      );
+      offset.z = T.MathUtils.lerp(
+        offset.z,
+        offset.z * scale - inset * (cos * dx + sin * dz),
+        close,
+      );
+      offset.y = T.MathUtils.lerp(
+        offset.y,
+        T.MathUtils.clamp(offset.y, 1.3, passage.clear - 0.85),
+        close,
+      );
+      const away = Math.hypot(offset.x, offset.z + ahead);
+      camera.rotation.y = Math.atan2(offset.x, offset.z + ahead);
+      camera.rotation.x = T.MathUtils.lerp(
+        camera.rotation.x,
+        -Math.atan2(offset.y - 0.72, away),
+        close,
+      );
+      camera.fov = Math.max(
+        fov,
+        Math.min(96, radToDeg(2 * Math.atan2(2.45, away))) * close,
+      );
     }
   }
   camera.updateProjectionMatrix();
@@ -141,6 +190,7 @@ export function createReplayRenderer(
       const onRoad = (car: ReplayPose) =>
         stage.settle(
           carOnRoad(track.edges, session.trackLengthM, car, track.bankedRunoff),
+          car.pitOutLap,
         );
       const car = onRoad(chosen);
       const onboard = shot.camera === "onboard";
@@ -176,7 +226,12 @@ export function createReplayRenderer(
         if (distance > 350) continue;
         const other = onRoad(pose);
         grid.place(pose, other);
-        if (distance < TAGGED_M)
+        // A tag must not give away a car on the far side of the roof.
+        if (
+          distance < TAGGED_M &&
+          (!car.passage?.covered || other.passage) &&
+          (!other.passage?.covered || car.passage)
+        )
           rivals.push({ index: pose.index, awayM: distance, car: other });
       }
       stage.prepare(

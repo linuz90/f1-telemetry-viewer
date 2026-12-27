@@ -475,6 +475,10 @@ export function sampleField(
     const before =
       state.yaw === undefined ? null : carStateAt(timeline, atS - TRAIL_S);
     const lap = driver.laps.find((l) => l.lap.lapNumber === state.lap);
+    const positioned =
+      state.x !== undefined &&
+      state.z !== undefined &&
+      (!timeline.frames || !timeline.recordedPose || state.hasRecordedPose);
     return [
       {
         index,
@@ -482,6 +486,7 @@ export function sampleField(
         name,
         number,
         compound: lap?.lap.tyreCompound,
+        pitOutLap: positioned && lap?.lap.pitOutLap,
         trackLengthM: timeline.trackLengthM,
         state,
         time: lap ? atS - lap.startS : undefined,
@@ -503,10 +508,7 @@ export function sampleField(
         rpm: state.rpm,
         battery: state.battery,
         ersMode: state.ersMode,
-        positioned:
-          state.x !== undefined &&
-          state.z !== undefined &&
-          (!timeline.frames || !timeline.recordedPose || state.hasRecordedPose),
+        positioned,
       },
     ];
   });

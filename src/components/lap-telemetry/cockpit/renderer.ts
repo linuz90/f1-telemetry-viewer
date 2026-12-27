@@ -360,7 +360,11 @@ export function createRenderer(
   const ghost = coach.sample(0, 0).ghost
     ? makeGhost(renderer, colors[1], env, coach.spec, DESIGNS[coach.spec.model])
     : null;
-  const lines = racingLines(coach, colors);
+  const lines = racingLines(
+    coach,
+    colors,
+    track.pitLanes?.some((l) => l.tunnel) ? stage.settle : undefined,
+  );
   const line = distanceLine(colors[1]);
   scene.add(line.root, lines);
   if (ghost) {
@@ -380,8 +384,8 @@ export function createRenderer(
       pace.watch(moving);
       const frame = {
         ...sample,
-        car: stage.settle(sample.car),
-        ghost: sample.ghost && stage.settle(sample.ghost),
+        car: stage.settle(sample.car, coach.pitOut[0]),
+        ghost: sample.ghost && stage.settle(sample.ghost, coach.pitOut[1]),
       };
       const other = frame.ghost;
       if (ghost && other) ghost.update(other);

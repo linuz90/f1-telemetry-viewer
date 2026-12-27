@@ -181,7 +181,7 @@ test("exact incident frames align lapped cars and a car disappears through a rec
   );
   const recording = manifest("Race", [
     [recordedLap(3, 60_000)],
-    [recordedLap(2, 90_000)],
+    [{ ...recordedLap(2, 90_000), pitOutLap: true }],
     [recordedLap(3, 60_000)],
   ]);
   const { drivers, moments, flashbacks } = indexReplay(save, recording);
@@ -219,6 +219,10 @@ test("exact incident frames align lapped cars and a car disappears through a rec
   const atS = locateMoment(moment, tracks)?.atS ?? null;
   assert.ok(atS !== null && Math.abs(atS - 120.84) < 1e-8);
   const cars = sampleField(tracks, atS, geometry);
+  assert.deepEqual(
+    cars.map((car) => car.pitOutLap),
+    [false, true],
+  );
   assert.deepEqual(
     cars.map(({ index, state, x, z, positioned }) => [
       index,

@@ -1,5 +1,6 @@
 import * as T from "three";
 import type { Local, Side } from "./circuit";
+import { connectTunnel, tunnelLining, type Passage } from "./pitTunnel";
 import { KIND } from "./world";
 
 /**
@@ -12,6 +13,16 @@ export interface PitLane {
   /** The middle of the lane as it is driven, from where cars leave the track
    * to where they are back on it. */
   path: [metre: number, out: number][];
+  /** A covered road to the start of the next piece. The two ramps start
+   * and finish in lap metres. Between mouths the bends use map coordinates
+   * because one lap metre can cross the same lane several times. */
+  tunnel?: {
+    down: number;
+    up: number;
+    depth: number;
+    clear: number;
+    via: [x: number, z: number][];
+  };
   /** Between its painted edges, 4 m unless said. */
   width?: number;
   paint?: string;
@@ -36,7 +47,7 @@ export interface PitLane {
   /** The teams' stands on the pit wall, this far out. */
   perches?: number;
   /** Barriers of the lane's own, off its edge towards the track (`in`) or away
-   * from it (`out`). The gap to that edge may change on the way. Painted ones
+   * from it (`out`). Gap and height may change on the way. Painted ones
    * carry lettering, `fenced` ones a catch fence. `rail` and `whiteRail` are
    * ribbed steel. */
   rails?: [
@@ -45,7 +56,7 @@ export interface PitLane {
     edge: Edge | "both",
     paint?: string | null,
     gap?: Span | null,
-    height?: number | null,
+    height?: Span | null,
     fenced?: boolean,
   ][];
   /** Asphalt beside the lane, this wide from its edge. Several paints alternate
@@ -98,13 +109,25 @@ function pavedAt({ paved }: PitLane, edge: Edge, m: number) {
   return wide;
 }
 
-type Face = (
+/** Lettering read from one end to the other, following intermediate
+ * panel edges when the wall bends. */
+export type Print = (
+  from: T.Vector3,
+  to: T.Vector3,
+  high: number,
+  ink: string,
+  turn: number,
+  via?: T.Vector3[],
+) => void;
+
+export type Face = (
   a: T.Vector3,
   b: T.Vector3,
   c: T.Vector3,
   d: T.Vector3,
   ink: string,
   kind?: number,
+  kindEnd?: number,
 ) => void;
 
 const ASPHALT = "#6d6b67",
@@ -198,7 +221,9 @@ export function lanePaved(lane: PitLane, length: number) {
 /** One spot along a lane's middle. `own` is how far it has left the verge for a
  * bank of its own, 0 to 1, and `above` how far a ramp lifts it over the verge
  * there, null once it lies beyond that. */
-interface LanePoint {
+export interface LanePoint {
+  passage?: Passage;
+  normal?: T.Vector3;
   m: number;
   out: number;
   own: number;
@@ -302,8 +327,58 @@ export function laneGround(
   return points;
 }
 
+export interface LaneRun extends PitLane {
+  half: number;
+  points: LanePoint[];
+  covered?: boolean;
+}
+
+/** One drive, including any road between the pieces laid out from the track. */
+export function laneRuns(
+  lanes: PitLane[],
+  length: number,
+  place: Place,
+): LaneRun[] {
+  const runs = lanes.map((lane) => ({
+    ...lane,
+    half: (lane.width ?? 4) / 2,
+    points: laneGround(lane, length, place),
+  }));
+  return runs.flatMap((run, i) =>
+    run.tunnel ? [run, connectTunnel(run.tunnel, run, runs[i + 1])] : [run],
+  );
+}
+
+/** Closest point on a lane in plan view, for both car and trailing camera. */
+export function projectLane(path: T.Vector3[], x: number, z: number) {
+  let distance = Infinity,
+    index = 0,
+    fraction = 0;
+  for (let i = 0; i + 1 < path.length; i++) {
+    const a = path[i],
+      b = path[i + 1];
+    const dx = b.x - a.x,
+      dz = b.z - a.z;
+    const t = T.MathUtils.clamp(
+      ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz),
+      0,
+      1,
+    );
+    const away = Math.hypot(x - a.x - t * dx, z - a.z - t * dz);
+    if (away < distance) {
+      distance = away;
+      index = i;
+      fraction = t;
+    }
+  }
+  const p = path[index].clone().lerp(path[index + 1], fraction);
+  return { distance, index, fraction, p };
+}
+
 /** A car fades onto a lane over this much ground beside it, metres. */
 const EDGE_M = 1.5;
+/** How far a straight chord between sparse samples can cut a bend. */
+const CUT_M = 4;
 
 /**
  * Puts a car on a pit lane as that is drawn: level across, with a slope of its
@@ -315,34 +390,83 @@ export function laneFloor(
   place: Place,
 ) {
   const lap = (m: number) => ((m % length) + length) % length;
+  // Most cars are nowhere near the pits. Reject an entire run before
+  // projecting the car onto each metre of it.
+  const runs = lanes.map((lane) => {
+    const path = lane.points.map((p) => p.p);
+    const bounds = new T.Box3()
+      .setFromPoints(path)
+      .expandByScalar(lane.half + CUT_M);
+    return { lane, path, bounds };
+  });
   return <
     Car extends Record<"x" | "y" | "z" | "heading" | "pitch" | "bank", number>,
   >(
     car: Car,
-  ): Car => {
+    pitOutLap = false,
+  ): Car & { passage?: Passage } => {
     let near = Infinity,
-      hit: { lane: (typeof lanes)[number]; i: number; t: number } | undefined;
-    for (const lane of lanes)
-      for (let i = 0; i + 1 < lane.points.length; i++) {
-        const a = lane.points[i].p,
-          b = lane.points[i + 1].p;
-        const dx = b.x - a.x,
-          dz = b.z - a.z;
-        const t = T.MathUtils.clamp(
-          ((car.x - a.x) * dx + (car.z - a.z) * dz) / (dx * dx + dz * dz),
-          0,
-          1,
-        );
-        const away =
-          Math.hypot(car.x - a.x - t * dx, car.z - a.z - t * dz) - lane.half;
-        if (away > EDGE_M || away >= near) continue;
-        near = away;
-        hit = { lane, i, t };
-      }
+      hit:
+        | { lane: (typeof lanes)[number]; at: ReturnType<typeof projectLane> }
+        | undefined;
+    for (const {
+      lane,
+      path,
+      bounds: { min, max },
+    } of runs) {
+      if (car.x < min.x || car.x > max.x || car.z < min.z || car.z > max.z)
+        continue;
+      const at = projectLane(path, car.x, car.z);
+      const away = at.distance - lane.half;
+      const margin =
+        pitOutLap && lane.points[at.index].passage ? CUT_M : EDGE_M;
+      if (away > margin || away >= near) continue;
+      near = away;
+      hit = { lane, at };
+    }
     if (!hit) return car;
-    const { lane, i, t } = hit;
+    const {
+      lane,
+      at: { index: i, fraction: t, p, distance },
+    } = hit;
     const a = lane.points[i],
       b = lane.points[i + 1];
+    // A lap metre can jump at the crossing. Only a recorded pit exit
+    // belongs on the lower road where the two coincide.
+    const passage =
+      a.passage && b.passage
+        ? {
+            ...a.passage,
+            depth: T.MathUtils.lerp(a.passage.depth, b.passage.depth, t),
+            inside: T.MathUtils.lerp(a.passage.inside, b.passage.inside, t),
+          }
+        : undefined;
+    if (passage && !pitOutLap) return car;
+    const dx = b.p.x - a.p.x,
+      dz = b.p.z - a.p.z;
+    const grade = (b.p.y - a.p.y) / Math.hypot(dx, dz);
+    const turned = car.heading - Math.atan2(dz, dx);
+    const pitch = Math.atan(grade * Math.cos(turned)),
+      bank = grade * Math.sin(turned);
+    const y = T.MathUtils.lerp(a.p.y, b.p.y, t);
+    if (passage) {
+      // A sparse recording can cut the bend through a wall. Keep the
+      // measured line up to the last half metre of asphalt.
+      const back =
+        distance > lane.half - 0.5
+          ? (1 - (lane.half - 0.5) / distance) *
+            T.MathUtils.smoothstep(passage.depth, 0, 1)
+          : 0;
+      return {
+        ...car,
+        x: T.MathUtils.lerp(car.x, p.x, back),
+        z: T.MathUtils.lerp(car.z, p.z, back),
+        y,
+        pitch,
+        bank,
+        passage,
+      };
+    }
     const m = lap(T.MathUtils.lerp(a.m, b.m, t));
     const line = place(m, lane.side, 0),
       way = place(m, lane.side, 1).sub(line);
@@ -350,19 +474,11 @@ export function laneFloor(
     const on =
       T.MathUtils.smoothstep(out, 0, EDGE_M) *
       (1 - T.MathUtils.smoothstep(near, 0, EDGE_M));
-    const dx = b.p.x - a.p.x,
-      dz = b.p.z - a.p.z;
-    const grade = (b.p.y - a.p.y) / Math.hypot(dx, dz);
-    const turned = car.heading - Math.atan2(dz, dx);
     return {
       ...car,
-      y: T.MathUtils.lerp(car.y, T.MathUtils.lerp(a.p.y, b.p.y, t), on),
-      pitch: T.MathUtils.lerp(
-        car.pitch,
-        Math.atan(grade * Math.cos(turned)),
-        on,
-      ),
-      bank: T.MathUtils.lerp(car.bank, grade * Math.sin(turned), on),
+      y: T.MathUtils.lerp(car.y, y, on),
+      pitch: T.MathUtils.lerp(car.pitch, pitch, on),
+      bank: T.MathUtils.lerp(car.bank, bank, on),
     };
   };
 }
@@ -389,7 +505,7 @@ export function laneSurface(lane: PitLane, length: number, place: Place) {
 }
 
 export function buildPitLane(
-  lane: PitLane,
+  lane: LaneRun,
   {
     length,
     face,
@@ -403,14 +519,7 @@ export function buildPitLane(
     face: Face;
     place: Place;
     local: (m: number, side: Side, out: number) => Local;
-    /** Lettering along a board, read from `from` to `to`. */
-    print: (
-      from: T.Vector3,
-      to: T.Vector3,
-      high: number,
-      ink: string,
-      turn: number,
-    ) => void;
+    print: Print;
     /** Chain-link between two places, up to `top` over them. */
     net: (from: T.Vector3, to: T.Vector3, top: number) => void;
     /** A limit, or its end where none is given. */
@@ -429,21 +538,21 @@ export function buildPitLane(
   } = lane;
   const lap = (m: number) => ((m % length) + length) % length;
   const half = width / 2;
-  const points = laneGround(lane, length, place);
+  const { points } = lane;
   // Square to the lane itself: on its way behind a corner it runs at an angle
   // to the track.
   const turn = side === "L" ? 1 : -1;
   const across = points.map((_, i) => {
     const a = points[Math.max(0, i - 1)].p,
       b = points[Math.min(points.length - 1, i + 1)].p;
-    return new T.Vector3(b.z - a.z, 0, a.x - b.x)
+    return (points[i].normal?.clone() ?? new T.Vector3(b.z - a.z, 0, a.x - b.x))
       .normalize()
       .multiplyScalar(turn);
   });
   /** `d` metres out from the lane's middle, never over the track. */
   const beside = (i: number, d: number, y: number) => {
     const { m, out, p } = points[i];
-    if (out + d < 0.14) return place(lap(m), side, 0.14, y);
+    if (!lane.covered && out + d < 0.14) return place(lap(m), side, 0.14, y);
     const q = p.clone().addScaledVector(across[i], d);
     q.y += y;
     return q;
@@ -464,6 +573,10 @@ export function buildPitLane(
       ink,
       kind,
     );
+  if (lane.covered) {
+    tunnelLining(lane, beside, face, print);
+    return;
+  }
   // The bank is level out to whatever stands on it.
   const room: Record<Edge, number[]> = { in: [], out: [] };
   for (const [i, { m }] of points.entries())
@@ -584,20 +697,31 @@ export function buildPitLane(
       if (edge !== "both" && (edge === "out") !== way > 0) continue;
       const ink = paintOf ?? "concrete";
       const ribbed = ink === "rail" || ink === "whiteRail";
-      const high = tall ?? (ribbed ? 0.83 : 1.12);
+      // A retaining wall reaches above the surrounding ground. Guardrails
+      // stand on the lower road itself.
+      const depth = (i: number) =>
+        ribbed ? 0 : (points[i].passage?.depth ?? 0);
+      const height = (i: number) =>
+        depth(i) +
+        spanAt(tall ?? (ribbed ? 0.83 : 1.12), from, to, points[i].m);
       const first = nearest(from),
-        last = nearest(to);
+        last =
+          lane.tunnel && to >= points.at(-1)!.m
+            ? points.length - 1
+            : nearest(to);
       const at = (i: number) =>
         way * (half + spanAt(gap ?? RAIL_GAP_M, from, to, points[i].m));
       const stands = (i: number) => points[i].out + at(i) >= 0.8;
       for (let i = first; i < last; i++) {
         if (!stands(i) || !stands(i + 1)) continue;
         const [a, b] = [at(i), at(i + 1)];
+        const high = height(i),
+          endHigh = height(i + 1);
         const wall = (thick: number, low: number, tone: string) =>
           face(
             beside(i, a + way * thick, low),
             beside(i + 1, b + way * thick, low),
-            beside(i + 1, b + way * thick, high),
+            beside(i + 1, b + way * thick, endHigh),
             beside(i, a + way * thick, high),
             tone,
           );
@@ -605,11 +729,26 @@ export function buildPitLane(
         wall(THICK_M, -2, ink);
         face(
           beside(i, a, high),
-          beside(i + 1, b, high),
-          beside(i + 1, b + way * THICK_M, high),
+          beside(i + 1, b, endHigh),
+          beside(i + 1, b + way * THICK_M, endHigh),
           beside(i, a + way * THICK_M, high),
           ribbed ? "steel" : "concrete",
         );
+        if (lane.tunnel && depth(i) > 2.65 && !fenced && i % 2 === 0) {
+          const lamp = (t: number, y: number) =>
+            beside(i, a - way * 0.04, high + y).lerp(
+              beside(i + 1, b - way * 0.04, endHigh + y),
+              t,
+            );
+          face(
+            lamp(0.25, -0.89),
+            lamp(0.75, -0.89),
+            lamp(0.75, -0.65),
+            lamp(0.25, -0.65),
+            "#fff6df",
+            KIND.fixture,
+          );
+        }
         // Ribs catch the light above and lie dark below.
         if (ribbed)
           for (let y = 0.16; y < high - 0.1; y += 0.24) {
@@ -639,8 +778,8 @@ export function buildPitLane(
             face(
               beside(k, at(k), -0.4),
               beside(k, at(k) + way * THICK_M, -0.4),
-              beside(k, at(k) + way * THICK_M, high),
-              beside(k, at(k), high),
+              beside(k, at(k) + way * THICK_M, height(k)),
+              beside(k, at(k), height(k)),
               ink,
             );
         if ((i - first) % PANEL_M || i + PANEL_M > last || !stands(i + PANEL_M))
@@ -650,7 +789,7 @@ export function buildPitLane(
         const towards = -way;
         const line = (thick: number, y: number) =>
           [i, n].map((k) => beside(k, at(k) + way * thick, y));
-        if (paintOf && !ribbed) {
+        if (paintOf && !ribbed && !points[i].passage) {
           const bulge = (thick: number, sign: number) => {
             const [p, q] = line(thick, 0);
             return (
@@ -679,9 +818,18 @@ export function buildPitLane(
           }
         }
         if (fenced) {
-          const [p, q] = line(THICK_M / 2, high);
-          net(p, q, FENCE_M - high);
-          post(i, at(i) + way * THICK_M, 0, FENCE_M + 0.1, 0.09, "steel");
+          const [p, q] = [i, n].map((k) =>
+            beside(k, at(k) + (way * THICK_M) / 2, height(k)),
+          );
+          net(p, q, FENCE_M + depth(i) - high);
+          post(
+            i,
+            at(i) + way * THICK_M,
+            depth(i),
+            depth(i) + FENCE_M + 0.1,
+            0.09,
+            "steel",
+          );
         }
       }
     }

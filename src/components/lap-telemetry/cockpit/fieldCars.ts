@@ -30,6 +30,7 @@ export interface ReplayPose {
   /** Lap distance, and metres driven since the first lap began. */
   d: number;
   travelled: number;
+  pitOutLap?: boolean;
   speed: number;
   steer: number;
   gear: number;

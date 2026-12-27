@@ -17,6 +17,7 @@ import {
   type BankedSpan,
 } from "../../../analysis/lapCoach";
 import { asphalt, landscape, underRoof } from "./surface";
+import { cutRamps } from "./pitTunnel";
 import type { Lighting } from "./lighting";
 import { forest, photograph } from "./trees";
 import { blades, contact } from "./verge";
@@ -24,7 +25,7 @@ import {
   buildPitLane,
   LANE_DIP_M,
   laneFloor,
-  laneGround,
+  laneRuns as pitRoads,
   lanePath,
   lanePaved,
   laneSurface,
@@ -859,6 +860,11 @@ export function buildCircuit(
     ) => block(point(x, y, z), yaw, w, h, l, ink, kind);
     return Object.assign(put, { point, face });
   }
+  const len = gates.length;
+  const pitLanes = detail.pitLanes ?? [];
+  const roads = pitRoads(pitLanes, len, roadside);
+  const laneRuns = roads.filter((lane) => !lane.covered);
+  const groundFace = cutRamps(laneRuns, face);
   const roofed = underRoof(detail.tunnels);
   /** How dry a roof keeps paint, up to the 0.4 its kind can carry. */
   const dry = (m: number) => {
@@ -907,7 +913,7 @@ export function buildCircuit(
         low = y,
         high = y,
       ) =>
-        face(
+        (ridged ? face : groundFace)(
           beside(i, side, near, low),
           beside(j, side, nearEnd, low),
           beside(j, side, farEnd, high),
@@ -1023,8 +1029,6 @@ export function buildCircuit(
   const railRidge = detail.style?.rail ? "steel" : "pearl";
   const dark = new T.Color("#22252b"),
     bright = new T.Color("#e9e8e3");
-  const len = gates.length;
-  const pitLanes = detail.pitLanes ?? [];
   scene.add(asphalt(gates, light, shared, roofed, detail.style?.road));
   const wood = detail.style?.trees ?? "broadleaf";
   const palms = detail.palms ?? [];
@@ -1043,14 +1047,21 @@ export function buildCircuit(
     shared,
     album,
     // The land lies low under a lane that leaves the verge.
-    pitLanes.flatMap((lane) =>
-      lanePath(lane)
-        .filter(({ out }) => out > 12)
-        .map(({ m, out }) => ({
-          ...roadside(((m % len) + len) % len, lane.side, out),
-          width: 16,
-        })),
-    ),
+    [
+      ...roads.flatMap(({ points, half }) =>
+        points.flatMap(({ p, passage }, i) =>
+          passage && i % 5 === 0 ? [{ ...p, width: 2 * half + 8 }] : [],
+        ),
+      ),
+      ...pitLanes.flatMap((lane) =>
+        lanePath(lane)
+          .filter(({ out }) => out > 12)
+          .map(({ m, out }) => ({
+            ...roadside(((m % len) + len) % len, lane.side, out),
+            width: 16,
+          })),
+      ),
+    ],
   );
   // Taper isolated service aprons into a continuous painted shoulder. The
   // same spans have to mask the grass beneath them, in either lap direction.
@@ -1085,11 +1096,6 @@ export function buildCircuit(
       [side, b - taper, b, u, v, ink, u, u],
     ];
   });
-  const laneRuns = pitLanes.map((lane) => ({
-    ...lane,
-    half: (lane.width ?? 4) / 2,
-    points: laneGround(lane, len, roadside),
-  }));
   /** Whether a pit lane runs close behind that side's wall. */
   const byLane = (side: Side, m: number) =>
     laneRuns.some(
@@ -1269,7 +1275,7 @@ export function buildCircuit(
           if (!prev) join = row.slice(1, -1).reverse();
           if (prev) {
             for (let k = 0; k < 8; k++)
-              face(prev[k], prev[k + 1], row[k + 1], row[k], "grass");
+              groundFace(prev[k], prev[k + 1], row[k + 1], row[k], "grass");
             slopes.delete(i);
             slopes.delete(j - 1);
           }
@@ -1339,13 +1345,13 @@ export function buildCircuit(
         open,
         lanes.length ? rim : [],
       ))
-        face(p, q, r, p, "grass");
+        groundFace(p, q, r, p, "grass");
     }
     for (const [m, drop] of slopes) {
       if (inner.has(m) && inner.has(m + 1)) continue;
       const slope = (i: number, d: number) =>
         beside(i, s, reach[m] + d, -0.01 - d);
-      face(
+      groundFace(
         slope(m, 0),
         slope(m + 1, 0),
         slope(m + 1, drop),
@@ -1357,19 +1363,25 @@ export function buildCircuit(
       const j = (i + 1) % len;
       const a = verge(i, 2),
         b = verge(j, 2);
-      face(verge(i, 0), verge(j, 0), b, a, "grass");
+      groundFace(verge(i, 0), verge(j, 0), b, a, "grass");
       if (Math.max(reach[i], reach[j]) <= 2) continue;
       const c = inner.get(i),
         d = inner.get(j);
       if (c && d) {
-        face(a, b, d, c, "grass");
+        groundFace(a, b, d, c, "grass");
         continue;
       }
       const u = verge(i, 11),
         v = verge(j, 11);
-      face(a, b, v, u, "grass");
+      groundFace(a, b, v, u, "grass");
       if (Math.max(reach[i], reach[j]) > 11)
-        face(u, v, outer.get(j) ?? edge[j], outer.get(i) ?? edge[i], "grass");
+        groundFace(
+          u,
+          v,
+          outer.get(j) ?? edge[j],
+          outer.get(i) ?? edge[i],
+          "grass",
+        );
     }
     const wall = detail.walls[s];
     // Blades stand wherever that grass shows between the line and the wall.
@@ -1726,32 +1738,48 @@ export function buildCircuit(
     const y = 0.003 + paints.indexOf(ink) * layer;
     strip(s, a, b, u, v, y, ink, uEnd ?? u, vEnd ?? v, rise);
   }
-  for (const lane of pitLanes)
+  for (const lane of roads)
     buildPitLane(lane, {
       length: len,
       face,
       place: roadside,
       local,
-      print(from, to, high, ink, turn) {
+      print(from, to, high, ink, turn, via) {
         const word = spans[Math.floor(turn) % spans.length];
         const long = from.distanceTo(to);
         const tall = Math.min(high, (long * 0.86) / word.aspect);
         const reach = (tall * word.aspect) / long / 2;
-        const at = (k: number, y: number) =>
-          from
-            .clone()
-            .lerp(to, 0.5 + k * reach)
-            .add(new T.Vector3(0, y, 0));
-        words.add(
-          [
-            at(-1, -tall / 2),
-            at(1, -tall / 2),
-            at(1, tall / 2),
-            at(-1, tall / 2),
-          ],
-          wordUv(word),
-          letters(ink),
-        );
+        // A flat label would float clear of a tight bend. Split its
+        // texture at the same joints as the wall beneath it.
+        const path = via ? [from, ...via, to] : [from, to],
+          n = path.length - 1;
+        const uv = (i: number) =>
+          T.MathUtils.clamp(((i / n - 0.5) / reach + 1) / 2, 0, 1);
+        for (let i = 0; i < n; i++) {
+          const a = uv(i),
+            b = uv(i + 1);
+          if (a === b) continue;
+          const edge = (u: number, y: number) =>
+            path[i]
+              .clone()
+              .lerp(path[i + 1], (0.5 + reach * (2 * u - 1)) * n - i)
+              .add(new T.Vector3(0, y, 0));
+          words.add(
+            [
+              edge(a, -tall / 2),
+              edge(b, -tall / 2),
+              edge(b, tall / 2),
+              edge(a, tall / 2),
+            ],
+            [
+              [a * word.u, word.v0],
+              [b * word.u, word.v0],
+              [b * word.u, word.v1],
+              [a * word.u, word.v1],
+            ],
+            letters(ink),
+          );
+        }
       },
       net(from, to, top) {
         const up = (p: T.Vector3) => p.clone().setY(p.y + top);
@@ -3427,9 +3455,18 @@ export function buildCircuit(
       album.dispose();
     },
     /** Puts a car in the pits on the lane as it is drawn. */
-    settle: laneFloor(laneRuns, len, roadside),
+    settle: laneFloor(roads, len, roadside),
     /** 1 in the open, fading to 0 under a tunnel's roof. */
-    open({ x, z }: { x: number; z: number }) {
+    open({
+      x,
+      z,
+      passage,
+    }: {
+      x: number;
+      z: number;
+      passage?: { inside: number };
+    }) {
+      if (passage) return 1 - T.MathUtils.smoothstep(passage.inside, 0, 6);
       let best = 15 ** 2,
         open = 1;
       for (const [m, inside] of roofed) {
