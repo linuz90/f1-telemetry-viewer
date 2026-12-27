@@ -10,9 +10,15 @@ import {
 import type { FieldCar, ReplayDriver } from "../../analysis/sessionReplay";
 import { lapConditions } from "../../analysis/lapConditions";
 import { rubberPass, type RoadEdges } from "../../analysis/lapCoach";
+import { pitDrive, pitStopLaps } from "../../analysis/pitStops";
 import { rubberLaps } from "../../analysis/rubber";
 import { toMapFrame, type TrackMapGeometry } from "../../analysis/trackMap";
+import { useTelemetry } from "../../context/TelemetryContext";
 import { useLapTraces } from "../../hooks/useLapRecordings";
+import {
+  lapRecordingKeys,
+  lapTraceQueryOptions,
+} from "../../queries/lapRecordings";
 import type {
   LapRecordingManifest,
   LapTrace,
@@ -145,16 +151,65 @@ export function ReplayScene({
   labels: boolean;
 }) {
   const layout = getTrackId(manifest.trackName);
+  const { mode, lapRecordingStore } = useTelemetry();
+  const race = positions !== undefined;
   const { data, isError } = useQuery({
-    queryKey: ["session-circuit", layout],
+    // Among the recordings, so an upload that replaces one drops it with them.
+    queryKey: [
+      ...lapRecordingKeys.byMode(mode),
+      "circuit",
+      layout,
+      manifest.id,
+      race,
+    ],
     queryFn: async ({ client }) => {
-      const [{ track, interval }, { createReplayRenderer }] = await Promise.all(
-        [
-          client.fetchQuery(cockpitQueryOptions(layout)),
-          import("../lap-telemetry/cockpit/replay"),
-        ],
+      // The pit lane is where the field's own stops were. The scene waits for
+      // those laps, since a lane can't jump aside later, but not for one that
+      // fails to load.
+      const lapsOf = async ({
+        driverIndex,
+        lapNumbers,
+      }: ReturnType<typeof pitStopLaps>[number]) => {
+        const laps = await Promise.allSettled(
+          lapNumbers.map(async (lapNumber) => ({
+            lapNumber,
+            trace: await client.fetchQuery(
+              lapTraceQueryOptions(
+                mode,
+                manifest.id,
+                driverIndex,
+                lapNumber,
+                lapRecordingStore,
+              ),
+            ),
+          })),
+        );
+        return laps.flatMap((lap) =>
+          lap.status === "fulfilled" ? [lap.value] : [],
+        );
+      };
+      const [
+        { track, interval },
+        { createReplayRenderer },
+        { fitPitLane },
+        stops,
+      ] = await Promise.all([
+        client.fetchQuery(cockpitQueryOptions(layout)),
+        import("../lap-telemetry/cockpit/replay"),
+        import("../lap-telemetry/cockpit/pitFit"),
+        Promise.all((race ? pitStopLaps(manifest) : []).map(lapsOf)),
+      ]);
+      const drives = stops.flatMap(
+        (laps) =>
+          pitDrive(laps, track.edges.length, manifest.trackLengthM, (x, z) =>
+            toMapFrame(geometry.data, x, z),
+          ) ?? [],
       );
-      return { track, interval, createReplayRenderer };
+      return {
+        track: fitPitLane(track, drives),
+        interval,
+        createReplayRenderer,
+      };
     },
     staleTime: Infinity,
     retry: false,

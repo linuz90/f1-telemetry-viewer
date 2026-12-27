@@ -42,6 +42,9 @@ export interface PitLane {
     surround?: string | null,
     band?: string,
   ];
+  /** The lap metre each team's cars stop at, where that is known from a
+   * recording. The garages stand there, and not evenly from end to end. */
+  bays?: number[];
   /** How far out cars stop, right beside the lane unless said. */
   stop?: number;
   /** The teams' stands on the pit wall, this far out. */
@@ -159,6 +162,27 @@ const PANEL_M = 4;
 const STEEP = 0.2;
 /** How much lane either way a change of slope is spread over. */
 const ROUND_M = 6;
+
+/** The middle of each team's garage, and how much of the lane it takes up. */
+export function garages({ boxes, bays }: Pick<PitLane, "boxes" | "bays">) {
+  if (!boxes) return [];
+  const [from, to, , teams = TEAMS.length] = boxes;
+  if (!bays || bays.length < 2) {
+    const pitch = (to - from) / teams;
+    return Array.from({ length: teams }, (_, k) => ({
+      middle: from + (k + 0.5) * pitch,
+      pitch,
+    }));
+  }
+  return bays.map((middle, k) => ({
+    middle,
+    // Where teams stand in groups, what lies between them is nobody's.
+    pitch: Math.min(
+      middle - (bays[k - 1] ?? -Infinity),
+      (bays[k + 1] ?? Infinity) - middle,
+    ),
+  }));
+}
 
 /** The lane's middle every 2 m, eased so a corner in its data doesn't show. */
 export function lanePath({ path }: PitLane) {
@@ -955,12 +979,10 @@ export function buildPitLane(
     put(0, 2.52, -0.1, 0.24, 0.24, 0.12, "#25d366", "fixture");
   });
   if (!boxes) return;
-  const [from, to, front, teams = TEAMS.length, round, band] = boxes;
+  const [, , front, , round, band] = boxes;
   const surround = round ?? "pearl";
-  const pitch = (to - from) / teams;
-  for (let k = 0; k < teams; k++) {
-    const middle = from + (k + 0.5) * pitch,
-      team = TEAMS[k % TEAMS.length];
+  for (const [k, { middle, pitch }] of garages(lane).entries()) {
+    const team = TEAMS[k % TEAMS.length];
     const { out } = points[nearest(middle)];
     // Everything here is laid out from the doors, the lane on their minus side.
     const way = front < out ? -1 : 1;
