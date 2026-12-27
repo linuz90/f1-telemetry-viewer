@@ -376,6 +376,91 @@ test("another car's late-reset, line-synced clock is rebuilt to the official spl
   }
 });
 
+test("another car's clock set back mid-lap never parks it when it catches up", () => {
+  const { channels: clean } = syntheticLap({
+    trackLengthM: TRACK_LENGTH,
+    corners: CORNERS,
+  });
+  const sectorEndsMs = SECTOR_STARTS.map((x) =>
+    Math.round(clockAt(clean, x) * 1000),
+  ) as [number, number];
+  // The clock is set back by `lostS` at each `from` and gets it all back at
+  // `caughtUp`. Recordings up to Pits n' Giggles 5.0.0-beta.5 also lack the
+  // samples until it has caught up with itself.
+  for (const { name, sets, caughtUp, ...options } of [
+    { name: "just past the line", sets: [[2000, 5]], caughtUp: 3010 },
+    { name: "long past the line", sets: [[2000, 5]], caughtUp: 3400 },
+    { name: "a late lap start", sets: [[0, 8]], caughtUp: 1810 },
+    { name: "across a split", sets: [[2700, 7]], caughtUp: 3600 },
+    {
+      name: "twice in a sector",
+      sets: [
+        [1820, 2],
+        [2300, 6],
+      ],
+      caughtUp: 3400,
+      // Only the total is known: how it splits between the two is estimated.
+      withinS: 0.4,
+    },
+    { name: "kept samples", sets: [[2000, 5]], caughtUp: 3010, kept: true },
+  ] as {
+    name: string;
+    sets: [number, number][];
+    caughtUp: number;
+    withinS?: number;
+    kept?: boolean;
+  }[]) {
+    const { withinS = 0.05, kept } = options;
+    const prepared = lap(name, {}, { sectorEndsMs }, (c) => {
+      c["motion.position.x"] = c.lap_distance.map((d) => d);
+      c["motion.position.z"] = c.lap_distance.map(() => 0);
+      const seen = c.lap_time_ms.flatMap((ms, i) => {
+        const lost = sets.some(([from, lostS]) => {
+          const late = ms / 1000 - (from && clockAt(clean, from));
+          return late > 0 && late < lostS;
+        });
+        return c.lap_distance[i] > 0 && (kept || !lost) ? [i] : [];
+      });
+      c.lap_time_ms = c.lap_time_ms.map((ms, i) => {
+        const d = c.lap_distance[i];
+        const lostS = sets.reduce(
+          (sum, [from, lostS]) => sum + (d > from ? lostS : 0),
+          0,
+        );
+        return d < caughtUp ? ms - lostS * 1000 : ms;
+      });
+      for (const key of Object.keys(c)) c[key] = seen.map((i) => c[key][i]);
+      // The exporter can repeat a value just as the samples resume.
+      const back = c.lap_distance.findIndex((d, i, all) => d - all[i - 1] > 20);
+      if (back > 0) c.lap_time_ms[back] = c.lap_time_ms[back - 1];
+    });
+    for (let i = 1; i < prepared.d.length - 1; i += 1) {
+      const d = prepared.d[i];
+      const truth = clockAt(clean, d);
+      for (const clock of [prepared.t, prepared.clock]) {
+        const error = clock[i] - truth;
+        assert.ok(Math.abs(error) < withinS, `${name}: ${error} s at ${d} m`);
+      }
+    }
+  }
+});
+
+test("lap distance that leaps into the pit lane takes the car no time", () => {
+  const leap = (d: number) => (d > 3500 ? 27 : 0);
+  const prepared = lap("pitting", {}, {}, (c) => {
+    c["motion.position.x"] = c.lap_distance.map((d) => d);
+    c["motion.position.z"] = c.lap_distance.map(() => 0);
+    c.lap_distance = c.lap_distance.map((d) => d + leap(d));
+  });
+  const { clock, position } = prepared;
+  for (let i = 2; i < clock.length - 2; i += 1) {
+    const stepS = clock[i] - clock[i - 1];
+    const movedM = position!.x[i] - position!.x[i - 1];
+    assert.ok(stepS < 0.1, `${stepS} s at ${prepared.d[i]} m`);
+    assert.ok(movedM < 5, `${movedM} m at ${prepared.d[i]} m`);
+  }
+});
+
 test("a lap whose clock misses its lap time is flagged as unreliable", () => {
   const slow = lap("slow", {}, {}, (channels) => {
     channels.lap_time_ms = channels.lap_time_ms.map((ms) => ms * 1.03);

@@ -1,5 +1,6 @@
 import type { RaceControlEvent, TelemetrySession } from "../types/telemetry";
 import { isStandingStart } from "../utils/lapRecording/reader";
+import { curveAcross } from "./carMotion";
 import type {
   LapTrace,
   LapRecordingManifest,
@@ -242,8 +243,8 @@ export interface CarTimeline {
   /** The game's deploy mode (`ersModeLabel`). Unset without its sensor. */
   ersMode?: Float64Array;
   /**
-   * Samples further apart than this are a stretch nobody recorded. Unset in
-   * race time, where a gap can also be a car that stood still.
+   * Samples further apart than this are a stretch nobody recorded, or in race
+   * time a car that stood still, which left none.
    */
   maxGapS?: number;
   /** Raw frame IDs, aligned with t after flashbacks have been cut out. */
@@ -332,6 +333,7 @@ export function buildCarTimeline(
   };
   return {
     trackLengthM: sources[0].lap.lap.trackLengthM,
+    maxGapS: MAX_RACE_GAP_S,
     t: Float64Array.from(rows),
     lap: Int16Array.from(sources, ({ lap }) => lap.lapNumber),
     d: take((lap) => lap.d)!,
@@ -361,6 +363,12 @@ export interface RawLap {
 
 /** Longest gap between samples a car is drawn through. Judgement. */
 export const MAX_FRAME_GAP_S = 0.25;
+/**
+ * And in race time, whose recordings lose half a second for the whole field
+ * at once. Along a curve a car stays within 0.5 m of where it was in 19 of 20
+ * holes of 0.75 s. In 3 s that is 8 m, so past this it isn't drawn.
+ */
+export const MAX_RACE_GAP_S = 1;
 /** No frame takes this long: the game corrected the lap timer. */
 const MAX_FRAME_MS = 100;
 /** Nor this little (500 fps): a timer that barely moved over many frames crossed a flashback's gap. */
@@ -591,13 +599,20 @@ export interface CarState {
   ersMode?: number;
 }
 
+/** Whether the car was in another place at sample `i` than at the one before. */
+const movedOn = ({ lap, d }: CarTimeline, i: number) =>
+  lap[i] !== lap[i - 1] || Math.abs(d[i] - d[i - 1]) > 1;
+
 /**
  * Whether nothing was recorded between samples `i - 1` and `i`: a gap
  * longer than the timeline allows, or a whole lap the recording lacks.
  */
 function gapBefore(timeline: CarTimeline, i: number): boolean {
   const { t, lap, maxGapS = Number.POSITIVE_INFINITY } = timeline;
-  return t[i] - t[i - 1] > maxGapS || lap[i] - lap[i - 1] > 1;
+  if (lap[i] - lap[i - 1] > 1) return true;
+  return (
+    t[i] - t[i - 1] > maxGapS && (!!timeline.frames || movedOn(timeline, i))
+  );
 }
 
 /** Where a car was at a time on its timeline; null where it was not recorded. */
@@ -612,23 +627,21 @@ export function carStateAt(
   const i = j - 1;
   // A sample either side of a gap is still a sample.
   const between = atS > t[i] && atS < t[j];
-  const gap = between && gapBefore(timeline, j);
+  if (between && gapBefore(timeline, j)) return null;
   // Before v3 a stopped car didn't produce samples until distance advanced.
   // Hold the pose only if its next point is still within a metre of this one.
-  if (
-    gap &&
-    (timeline.frames ||
-      timeline.lap[i] !== timeline.lap[j] ||
-      Math.abs(timeline.d[j] - timeline.d[i]) > 1)
-  )
-    return null;
-  const w = gap || t[j] === t[i] ? 0 : (atS - t[i]) / (t[j] - t[i]);
+  const hole = between && t[j] - t[i] > MAX_FRAME_GAP_S;
+  const held = hole && !movedOn(timeline, j);
+  const w = held || t[j] === t[i] ? 0 : (atS - t[i]) / (t[j] - t[i]);
   const mix = (values: Float64Array) =>
     w === 0
       ? values[i]
       : w === 1
         ? values[j]
         : values[i] + (values[j] - values[i]) * w;
+  // Through a hole the car keeps to its curve: a straight line cuts corners.
+  const place = (values: Float64Array) =>
+    hole && !held ? curveAcross(t, values, j, atS) : mix(values);
   // Across the line distance runs on past the lap's end into the next lap.
   const crossing = timeline.lap[j] === timeline.lap[i] + 1;
   const runOn = crossing
@@ -651,19 +664,19 @@ export function carStateAt(
   return {
     lap,
     d,
-    x: timeline.x && mix(timeline.x),
-    z: timeline.z && mix(timeline.z),
+    x: timeline.x && place(timeline.x),
+    z: timeline.z && place(timeline.z),
     yaw,
     hasRecordedPose:
       !!timeline.recordedPose &&
       (w === 1 || !!timeline.recordedPose[i]) &&
       (w === 0 || !!timeline.recordedPose[j]),
-    speed: gap ? NaN : mix(timeline.speed),
-    throttle: gap ? NaN : mix(timeline.throttle),
-    brake: gap ? NaN : mix(timeline.brake),
+    speed: held ? NaN : mix(timeline.speed),
+    throttle: held ? NaN : mix(timeline.throttle),
+    brake: held ? NaN : mix(timeline.brake),
     steering: mix(timeline.steering),
     // A step: blending two gears would invent one.
-    gear: gap ? NaN : timeline.gear[w < 0.5 ? i : j],
+    gear: held ? NaN : timeline.gear[w < 0.5 ? i : j],
     rpm: timeline.rpm && mix(timeline.rpm),
     battery: timeline.battery && mix(timeline.battery),
     ersMode: timeline.ersMode?.[w < 0.5 ? i : j],

@@ -73,3 +73,32 @@ export function curveThrough(t: ArrayLike<number>, values: ArrayLike<number>) {
     );
   };
 }
+
+/** Samples a car's way into and out of a hole is read over, past a late one. */
+const WAY_SAMPLES = 5;
+
+/**
+ * Reads a series inside the hole before sample `j`, carrying on the way it was
+ * going on either side. Where another hole is that close, it goes straight.
+ */
+export function curveAcross(
+  t: ArrayLike<number>,
+  values: ArrayLike<number>,
+  j: number,
+  at: number,
+): number {
+  const i = j - 1;
+  const h = t[j] - t[i];
+  const slope = (a: number, b: number) =>
+    a >= 0 && b < t.length && t[b] - t[a] < h
+      ? (values[b] - values[a]) / (t[b] - t[a])
+      : (values[j] - values[i]) / h;
+  const into = slope(i - WAY_SAMPLES, i);
+  const out = slope(j, j + WAY_SAMPLES);
+  const w = (at - t[i]) / h,
+    v = 1 - w;
+  return (
+    v * v * ((1 + 2 * w) * values[i] + w * h * into) +
+    w * w * ((1 + 2 * v) * values[j] - v * h * out)
+  );
+}

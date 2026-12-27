@@ -131,7 +131,7 @@ test("a car whose laps weren't recorded joins without laps, so the replay can sa
 
 /** A lap driven at constant speed: distance and time rise together. */
 function steadyLap(lapNumber: number, lapS: number): PreparedLap {
-  const n = 41;
+  const n = 401;
   const d = Float64Array.from(
     { length: n },
     (_, i) => (i / (n - 1)) * TRACK_LENGTH_M,
@@ -546,6 +546,45 @@ test("a car is drawn through a gap of up to 0.25 s", () => {
   };
   assert.ok(halfway(12));
   assert.equal(halfway(13), null);
+});
+
+test("in race time a short hole is bridged, a long one hides the car and a stop holds it", () => {
+  // Round a 100 m circle at 50 m/s, a sample every 0.02 s.
+  const RADIUS_M = 100;
+  const at = (t: number) => (50 * t) / RADIUS_M;
+  const through = (holeS: number, stands = false) => {
+    const t = Array.from({ length: 400 }, (_, i) => i * 0.02).map((s) =>
+      s > 4 ? s + holeS : s,
+    );
+    const driven = t.map((s) => (stands && s > 4 ? s - holeS - 0.01 : s));
+    const timeline = buildCarTimeline([
+      {
+        lapNumber: 1,
+        startS: 0,
+        lap: {
+          ...steadyLap(1, 80),
+          d: Float64Array.from(driven, (s) => 50 * s),
+          t: Float64Array.from(t),
+          position: {
+            x: Float64Array.from(driven, (s) => RADIUS_M * Math.cos(at(s))),
+            z: Float64Array.from(driven, (s) => RADIUS_M * Math.sin(at(s))),
+          },
+        },
+      },
+    ]);
+    assert.ok(timeline);
+    return carStateAt(timeline, 4 + holeS / 2);
+  };
+  const bridged = through(0.8);
+  assert.ok(bridged);
+  // A straight line would pass 2 m inside the circle.
+  assert.ok(Math.abs(Math.hypot(bridged.x!, bridged.z!) - RADIUS_M) < 0.5);
+  assert.equal(through(3), null);
+  for (const stoodS of [0.8, 3]) {
+    const held = through(stoodS, true);
+    assert.equal(held?.d, 200);
+    assert.ok(Number.isNaN(held?.speed));
+  }
 });
 
 test("a car is missing where it wasn't recorded, and after it retires", () => {

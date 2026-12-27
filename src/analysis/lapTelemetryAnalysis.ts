@@ -91,6 +91,13 @@ const UNIT_GAP_HALF_WINDOW_M = 20;
 // after each sector line it jumps to the official split. Between corrections
 // it ticks at the right rate. The player's own clock and offline AI cars are
 // exact. Measured on Bahrain, Oct 2026: 354 laps of 18 online rivals.
+//
+// The game can also set that clock back by 2–10 s mid-lap, for most of the
+// field at once around a full safety car, and gives the time back in one step
+// after a later line. Pits n' Giggles up to 5.0.0-beta.5 drops every sample
+// until the clock has caught up, so the next one is hundreds of metres on and
+// no time later. Seen in 3 of 33 races, on up to 104 laps of one (Imola, Nov
+// 2026).
 
 /**
  * Corrections land within this distance after the line or a sector start
@@ -111,8 +118,16 @@ const FASTEST_MPS = 100;
  * reference line, not the car's), so steps there are trusted.
  */
 const CLOCK_RESYNC_TOLERANCE_S = 0.04;
-/** A longer step is the car standing in its pit box, which the clock times right. */
+/**
+ * A longer step is the car standing, in its pit box or after a spin, which the
+ * clock times right. Unless the car was moving at both ends of it: then a
+ * clock that had been set back caught up, up to 1.3 km past the line. Cars standing
+ * read under 30 km/h there and moving ones over 60, in 9,135 laps.
+ */
 const CLOCK_RESYNC_MAX_S = 0.5;
+const STANDING_KMH = 30;
+/** Lap distance grows by under 2 m a sample. A longer step is a leap. */
+const LEAP_M = 10;
 /**
  * A lap whose rebuilt clock misses its official lap time by more than this
  * is flagged: its trace is not the lap that was timed, or the car warped.
@@ -444,11 +459,15 @@ export function fillGaps(values: Float64Array): void {
  * is reached from the line at its own speed, and a step near a timing line
  * that disagrees with distance over speed is replaced by it. Without a clock,
  * time comes from speed. The official sector splits, when known, then anchor
- * either at the sector starts.
+ * either at the sector starts. Where samples are lost and the clock can't say
+ * for how long, `travel` only estimates it, so that leap takes whatever its
+ * sector is out by.
  */
 function lapClock(
   d: Float64Array,
-  speed: Float64Array,
+  travel: Float64Array,
+  /** Only a recording with both can tell a clock that was set back. */
+  car: { driven: Float64Array; speed: Float64Array } | undefined,
   clock: readonly number[],
   context: LapContext,
   sectorStartsM: readonly [number, number] | undefined,
@@ -482,15 +501,6 @@ function lapClock(
           [0, 0],
           [trackLengthM, lapTimeS],
         ];
-  // Seconds from the line to each sample at the speeds between: the time when
-  // there is no clock, and the yardstick for clock steps when there is.
-  const travel = new Float64Array(n);
-  for (let i = 1; i < n; i += 1) {
-    travel[i] =
-      travel[i - 1] +
-      (d[i] - d[i - 1]) / Math.max((speed[i] + speed[i - 1]) / 7.2, 1);
-  }
-
   // The exporter repeats the previous clock value on alternate samples, so
   // only samples where it moved count; a clock frozen at one value is none.
   let moved = 0;
@@ -501,6 +511,10 @@ function lapClock(
   let clockDriftS: number | undefined;
   // Where and when the recording began, for a lap recorded from mid-lap.
   let recordedFrom: [number, number] | undefined;
+  /** Samples whose time from the one before is only an estimate. */
+  const leapt: number[] = [];
+  const moving = (i: number) => !!car && car.speed[i] > STANDING_KMH;
+  const leapM = (i: number) => (car ? car.driven[i] - car.driven[i - 1] : 0);
   if (moved < clock.length / 4) {
     t = Float64Array.from(travel);
   } else {
@@ -514,7 +528,8 @@ function lapClock(
     // A standing start begins on the grid, the clock running from lights
     // out, so past the line it already holds that time. Read it after the
     // last reset near the line: another car's clock can be stale at first.
-    if (isStandingStart(context, context.sessionType)) {
+    const standingStart = isStandingStart(context, context.sessionType);
+    if (standingStart) {
       let start = 1;
       for (let i = 2; i < n - 1 && d[i] <= CLOCK_RESYNC_WINDOW_M; i += 1) {
         if (clock[i - 1] < clock[i - 2]) start = i;
@@ -533,9 +548,25 @@ function lapClock(
     ) {
       t[1] = clock[0];
       recordedFrom = [d[1], clock[0]];
-    }
+    } else if (
+      car &&
+      !standingStart &&
+      // Lost before the first sample, or braking into its pit box there.
+      (d[1] > CLOCK_RESYNC_WINDOW_M || !moving(1))
+    )
+      leapt.push(1);
     let last = 1;
     for (let i = 2; i < n - 1; i += 1) {
+      if (
+        leapM(i) > LEAP_M &&
+        leapM(i) > (clock[i - 1] - clock[i - 2]) * FASTEST_MPS
+      ) {
+        t[i - 1] = t[last] + travel[i - 1] - travel[last];
+        t[i] = t[i - 1] + travel[i] - travel[i - 1];
+        leapt.push(i);
+        last = i;
+        continue;
+      }
       // A repeated or missing value is filled in by distance below.
       if (!Number.isFinite(clock[i - 1]) || clock[i - 1] === clock[last - 1])
         continue;
@@ -544,13 +575,16 @@ function lapClock(
       const step = clock[i - 1] - clock[last - 1];
       const expected = travel[i] - travel[last];
       const correction =
-        nearLine(d[i]) &&
-        Math.abs(step - expected) > CLOCK_RESYNC_TOLERANCE_S &&
-        step < CLOCK_RESYNC_MAX_S;
+        step < CLOCK_RESYNC_MAX_S
+          ? nearLine(d[i]) &&
+            Math.abs(step - expected) > CLOCK_RESYNC_TOLERANCE_S
+          : d[i] - d[last] < LEAP_M && moving(last) && moving(i);
       t[i] = t[last] + (step >= 0 && !correction ? step : expected);
       last = i;
     }
     t[n - 1] = t[last] + travel[n - 1] - travel[last];
+    if (car && trackLengthM - d[last] > CLOCK_RESYNC_WINDOW_M)
+      leapt.push(n - 1);
     let previous = 0;
     for (let i = 1; i < n; i += 1) {
       if (Number.isNaN(t[i])) continue;
@@ -569,9 +603,27 @@ function lapClock(
   // recorded from mid-lap keeps its own start: the anchors behind it have
   // no samples to stretch.
   const start = recordedFrom;
-  const anchors = start
-    ? [start, ...lapAnchors.filter(([x]) => x > start[0])]
-    : lapAnchors;
+  // A split inside a leap can't say where in it the car was.
+  const anchors = (
+    start ? [start, ...lapAnchors.filter(([x]) => x > start[0])] : lapAnchors
+  ).filter(([x]) => !leapt.some((i) => d[i - 1] < x && x < d[i]));
+  // Between two official times only the leaps are estimates, so they take up
+  // what is out, each by its share, and the driving recorded stays as it was.
+  for (let k = 1; k < anchors.length; k += 1) {
+    const [[x0, official0], [x1, official1]] = anchors.slice(k - 1);
+    const leaps = leapt.filter((i) => d[i] > x0 && d[i] <= x1);
+    const owedS =
+      official1 - official0 - (valueAt(d, t, x1) - valueAt(d, t, x0));
+    const estimatedS = leaps.reduce((sum, i) => sum + t[i] - t[i - 1], 0);
+    for (const i of leaps) {
+      const stepS = t[i] - t[i - 1];
+      const lateS = Math.max(
+        (owedS * stepS) / estimatedS,
+        leapM(i) / FASTEST_MPS - stepS,
+      );
+      for (let j = i; j < n; j += 1) t[j] += lateS;
+    }
+  }
   const from = anchors.map(([x]) => valueAt(d, t, x));
   const rebuilt = Float64Array.from(t);
   let k = 0;
@@ -675,17 +727,10 @@ function reachLine(
 
 /** The lap's clock without its frame jitter: only its drift from the recorded speed is averaged. */
 function replayClock(
-  d: Float64Array,
+  travel: Float64Array,
   t: Float64Array,
-  speed: Float64Array,
   ends: readonly [number, number],
 ): Float64Array {
-  const travel = new Float64Array(d.length);
-  for (let i = 1; i < d.length; i += 1) {
-    travel[i] =
-      travel[i - 1] +
-      (d[i] - d[i - 1]) / Math.max((speed[i] + speed[i - 1]) / 7.2, 1);
-  }
   const drift = steady(
     ends,
     t.map((value, i) => value - travel[i]),
@@ -697,6 +742,36 @@ function replayClock(
     clock[i] = Math.min(end, Math.max(clock[i], clock[i - 1]));
   clock[clock.length - 1] = end;
   return clock;
+}
+
+/**
+ * Lap distance as the car drove it. Turning into the pits the game measures
+ * from the pit lane instead, and lap distance leaps some 27 m at once at
+ * Spielberg while the car moves one. Read as driving, that put half a second
+ * between two samples a frame apart. A leap no car could make in its clock
+ * step is only believed when the position made it too.
+ */
+function drivenDistance(
+  d: Float64Array,
+  speed: Float64Array,
+  clock: readonly number[],
+  { x, z }: { x: Float64Array; z: Float64Array },
+): Float64Array {
+  const driven = Float64Array.from(d);
+  let remeasured = 0;
+  for (let i = 2; i < d.length - 1; i += 1) {
+    const leap = d[i] - d[i - 1];
+    const stepS = clock[i - 1] - clock[i - 2];
+    if (leap > LEAP_M && stepS >= 0 && leap > stepS * FASTEST_MPS) {
+      // Two samples on, past a position that is a frame late.
+      const j = Math.min(i + 2, d.length - 2);
+      if (Math.hypot(x[j] - x[i - 1], z[j] - z[i - 1]) < LEAP_M)
+        remeasured += leap - Math.min(leap, (speed[i] / 3.6) * stepS);
+    }
+    driven[i] -= remeasured;
+  }
+  driven[d.length - 1] -= remeasured;
+  return driven;
 }
 
 /**
@@ -822,13 +897,6 @@ export function prepareLap(
     ? speed
     : new Float64Array(n).fill((trackLengthM / context.lapTimeMs) * 3600);
   const ends = steadyEnds(d, pace);
-  const { t, clockDriftS } = lapClock(
-    d,
-    pace,
-    keep.map((sourceIndex) => (trace.lap_time_ms?.[sourceIndex] ?? NaN) / 1000),
-    context,
-    sectorStartsM,
-  );
 
   const wear = ["tyre_wear.fl", "tyre_wear.fr", "tyre_wear.rl", "tyre_wear.rr"]
     .filter((name) => trace[name])
@@ -849,7 +917,31 @@ export function prepareLap(
           z: reachLine(d, ends, channel("motion.position.z", hasPosition)),
         }
       : undefined;
-  const steadied = raw && alongPath(d, t, raw.x, raw.z, ends);
+  const recordedClock = keep.map(
+    (sourceIndex) => (trace.lap_time_ms?.[sourceIndex] ?? NaN) / 1000,
+  );
+  const car =
+    raw && hasSpeed
+      ? { driven: drivenDistance(d, speed, recordedClock, raw), speed }
+      : undefined;
+  const metres = car?.driven ?? d;
+  // Seconds from the line to each sample at the speeds between: the time when
+  // there is no clock, and the yardstick for clock steps when there is.
+  const travel = new Float64Array(n);
+  for (let i = 1; i < n; i += 1) {
+    travel[i] =
+      travel[i - 1] +
+      (metres[i] - metres[i - 1]) / Math.max((pace[i] + pace[i - 1]) / 7.2, 1);
+  }
+  const { t, clockDriftS } = lapClock(
+    d,
+    travel,
+    car,
+    recordedClock,
+    context,
+    sectorStartsM,
+  );
+  const steadied = raw && alongPath(metres, t, raw.x, raw.z, ends);
   const position = raw &&
     steadied && {
       x: steadied(raw.x),
@@ -917,7 +1009,7 @@ export function prepareLap(
     trackLengthM,
     d,
     t,
-    clock: replayClock(d, t, pace, ends),
+    clock: replayClock(travel, t, ends),
     clockDriftS,
     speed,
     missingSpeed:

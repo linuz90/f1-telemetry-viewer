@@ -477,7 +477,7 @@ test("a legacy car stays at its last recorded position through a stop", () => {
       lap_distance,
       (_, i) => i * 100 + (i > 300 ? 3000 : 0),
     ),
-    speed: new Float32Array(600).fill(240),
+    speed: new Float32Array(600).fill(240).fill(0, 300, 302),
   };
   const tracks = buildReplayWindow(
     recording,
