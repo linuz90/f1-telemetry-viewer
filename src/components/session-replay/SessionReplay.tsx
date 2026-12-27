@@ -62,7 +62,8 @@ import { Button } from "../ui/Button";
 import { CopyButton } from "../ui/CopyButton";
 import { PillSelect } from "../ui/PillSelect";
 import { ReplayCameraControls } from "./ReplayCameraControls";
-import { LoadingRegion, Skeleton } from "../ui/Skeleton";
+import { LoadingRegion } from "../ui/Skeleton";
+import { CircuitLoader, ReplayLoading, replayLayout } from "./ReplayLoading";
 import { ReplayHud } from "./ReplayHud";
 import { DriverPicker, ReplayLapPicker } from "./ReplayPickers";
 import { ReplayRail } from "./ReplayRail";
@@ -90,9 +91,9 @@ export default function SessionReplay({
   const index = useReplayIndex(session, manifest);
   const map = useTrackMap(manifest.trackName);
   const { viewed } = useDriverParams(session["classification-data"] ?? []);
-  if (!index) return <Skeleton className="my-4 h-[60dvh]" />;
-  if (!map || !index.drivers.length || !(manifest.trackLengthM > 0)) {
-    if (map === undefined) return <Skeleton className="my-4 h-[60dvh]" />;
+  if (!index || map === undefined)
+    return <ReplayLoading track={manifest.trackName} />;
+  if (!map || !index.drivers.length || !(manifest.trackLengthM > 0))
     return (
       <p className="py-6 text-sm text-tone-400">
         {!map
@@ -100,7 +101,6 @@ export default function SessionReplay({
           : "This save has no recorded laps with usable timing."}
       </p>
     );
-  }
   return (
     <Player
       session={session}
@@ -166,6 +166,7 @@ function Player({
   const [mark, setMark] = useState<number | null>(null);
   const [loop, setLoop] = useState(false);
   const [failedScene, setFailedScene] = useState(false);
+  const [drawn, setDrawn] = useState(false);
   const [mapView, setMapView] = useState(params.get("camera") === "map");
   const [shot, setShot] = useState(() => initialView(params));
   const { camera } = shot;
@@ -523,18 +524,12 @@ function Player({
   );
   const showRail = drivers.length > 1 || moments.length > 0;
   return (
-    <div
-      className={cn(
-        "grid min-h-0 gap-4 lg:flex-1 lg:py-4",
-        showRail &&
-          "lg:grid-cols-[minmax(0,1fr)_18rem] xl:grid-cols-[minmax(0,1fr)_20rem] lg:grid-rows-[minmax(0,1fr)]",
-      )}
-    >
-      <div ref={main} className="flex min-h-0 min-w-0 flex-col gap-2 lg:gap-3">
+    <div className={cn(replayLayout.grid, showRail && replayLayout.withRail)}>
+      <div ref={main} className={replayLayout.main}>
         {slot && createPortal(controls, slot)}
         <div className="lg:hidden">{controls}</div>
-        <div className="lap-coach flex min-h-0 flex-col overflow-hidden rounded-xl bg-canvas ring-1 ring-tone-800 lg:flex-1">
-          <div className="coach-view relative isolate min-h-52 max-lg:aspect-[16/10] lg:flex-1">
+        <div className={replayLayout.frame}>
+          <div className={replayLayout.view}>
             {!inMap && (
               <ReplayScene
                 manifest={manifest}
@@ -548,6 +543,7 @@ function Player({
                 moving={clock.playing || clock.gliding}
                 select={select}
                 onFailure={failScene}
+                onDrawn={setDrawn}
                 labels={labels}
               />
             )}
@@ -579,12 +575,9 @@ function Player({
               </div>
             )}
             {!shown ? (
-              <div
-                role="status"
-                className="absolute inset-0 grid place-items-center bg-canvas text-sm text-tone-400"
-              >
-                Loading recorded laps…
-              </div>
+              <p role="status" className="sr-only">
+                Loading recorded laps
+              </p>
             ) : !live ? (
               <LoadingRegion
                 label="Loading recorded laps"
@@ -636,6 +629,10 @@ function Player({
                 choose={chooseCamera}
               />
             )}
+            <CircuitLoader
+              geometry={geometry}
+              done={!!shown && (inMap || mapFallback || drawn)}
+            />
           </div>
         </div>
         <div className="space-y-2">

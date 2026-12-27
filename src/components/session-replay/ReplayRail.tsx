@@ -13,6 +13,7 @@ import { SegmentedControl } from "../ui/SegmentedControl";
 import { ScrollArea } from "../ui/ScrollArea";
 import { listItemClass } from "../ui/surfaces";
 import { TyreMark } from "../ui/TyreMark";
+import { replayLayout } from "./ReplayLoading";
 import { interval } from "./ReplayPickers";
 
 const Events = memo(function Events({
@@ -141,7 +142,7 @@ export function ReplayRail({
     [filter, index, only, driver],
   );
   return (
-    <aside className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl bg-canvas text-sm ring-1 ring-tone-800 max-lg:h-96">
+    <aside className={replayLayout.rail}>
       <div className="space-y-3 border-b border-tone-800 p-3">
         {options.length > 1 ? (
           <SegmentedControl

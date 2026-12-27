@@ -4,7 +4,6 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
-  useState,
   type Dispatch,
   type SetStateAction,
 } from "react";
@@ -26,7 +25,6 @@ import { path } from "../lap-telemetry/RoadMapLayers";
 import type { createReplayRenderer } from "../lap-telemetry/cockpit/replay";
 import { preset, type ReplayView } from "../lap-telemetry/cockpit/replayCamera";
 import { useCameraGestures } from "./ReplayCameraControls";
-import { Skeleton } from "../ui/Skeleton";
 import { placeTags, ReplayTag, type Box } from "./ReplayTags";
 
 export function FieldMap({
@@ -127,6 +125,7 @@ export function ReplayScene({
   moving,
   select,
   onFailure,
+  onDrawn,
   labels,
 }: {
   manifest: LapRecordingManifest;
@@ -141,6 +140,8 @@ export function ReplayScene({
   moving: boolean;
   select: (d: ReplayDriver) => void;
   onFailure: () => void;
+  /** Whether there is a picture to see yet. */
+  onDrawn: (drawn: boolean) => void;
   labels: boolean;
 }) {
   const layout = getTrackId(manifest.trackName);
@@ -199,7 +200,6 @@ export function ReplayScene({
       };
     });
   }
-  const [drawn, setDrawn] = useState(false);
   const latest = useRef({
     cars,
     driver,
@@ -230,7 +230,7 @@ export function ReplayScene({
         overhead: shot.camera === "overhead",
         taken: taken.current,
       });
-      setDrawn(true);
+      onDrawn(true);
     } catch (error) {
       console.error("The replay scene failed to draw", error);
       onFailure();
@@ -350,6 +350,7 @@ export function ReplayScene({
       el.removeEventListener("webglcontextlost", lost);
       view.current?.dispose();
       view.current = null;
+      onDrawn(false);
     };
   }, [data, isError, layout, manifest]);
   return (
@@ -369,9 +370,6 @@ export function ReplayScene({
         }
         aria-label={`${camera} camera following ${driver.name}`}
       />
-      {!drawn && (
-        <Skeleton className="absolute inset-0 size-full bg-tone-800" />
-      )}
       <div className="pointer-events-none absolute inset-0 isolate overflow-hidden *:pointer-events-auto">
         {(labels ? drivers : []).map((d) => (
           <ReplayTag
