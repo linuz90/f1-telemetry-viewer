@@ -989,11 +989,11 @@ export function buildCircuit(
     map.colorSpace = T.SRGBColorSpace;
     map.anisotropy = 8;
     const sign = new T.Mesh(
-      new T.PlaneGeometry(0.85, 0.85),
+      new T.PlaneGeometry(0.62, 0.62),
       new T.MeshLambertMaterial({ map }),
     );
     const f = gate(m);
-    sign.position.copy(roadside(m, side, out, 1.62));
+    sign.position.copy(roadside(m, side, out, 1.3));
     sign.rotation.y = Math.atan2(f.nz, -f.nx);
     scene.add(sign);
   };

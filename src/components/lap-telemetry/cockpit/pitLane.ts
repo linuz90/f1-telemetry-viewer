@@ -15,8 +15,9 @@ export interface PitLane {
   /** Between its painted edges, 4 m unless said. */
   width?: number;
   paint?: string;
-  /** Where the speed limit starts and ends, 80 km/h unless said. */
-  limit?: [from: number, to: number, kmh?: number];
+  /** Where the speed limit starts and ends, 80 km/h unless said. The
+   * board at its start stands on the track side unless said. */
+  limit?: [from: number, to: number, kmh?: number | null, board?: Edge];
   /** The teams' garages: how far out their doors stand, how many teams, and
    * the colours round the doors and of a lettered band above them. Doors nearer
    * the track than the lane face away from it, as in Monaco. */
@@ -726,8 +727,10 @@ export function buildPitLane(
       0,
     );
   }
-  limit?.slice(0, 2).forEach((m, ends) => {
-    const i = nearest(m!);
+  const [start, end, kmh, board] = limit ?? [];
+  [start, end].forEach((m, ends) => {
+    if (m === undefined) return;
+    const i = nearest(m);
     const long = (d: number) =>
       beside(i, d, 0.036).lerp(beside(i + 1, d, 0.036), 0.35);
     face(
@@ -739,12 +742,13 @@ export function buildPitLane(
       KIND.paint,
     );
     const { out } = points[i];
-    const near = out - half - 0.35;
+    const beyond = !ends && board === "out";
+    const near = beyond ? out + half + 0.35 : out - half - 0.35;
     if (near > 0.5)
-      speedSign(lap(m!), side, near, ends ? undefined : (limit[2] ?? 80));
+      speedSign(lap(m), side, near, ends ? undefined : (kmh ?? 80));
     // The lights that hold the cars on the way out.
     if (!ends) return;
-    const put = local(lap(m!), side, Math.max(0.6, near - 0.25));
+    const put = local(lap(m), side, Math.max(0.6, near - 0.25));
     put(0, 1.5, 0, 0.09, 3, 0.09, "steel");
     put(0, 2.7, 0, 0.42, 0.95, 0.24, "carbon");
     put(0, 2.94, -0.1, 0.24, 0.24, 0.12, "#5c1512");
