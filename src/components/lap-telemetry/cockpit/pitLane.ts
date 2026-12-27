@@ -46,13 +46,14 @@ export interface PitLane {
     fenced?: boolean,
   ][];
   /** Asphalt beside the lane, this wide from its edge. Several paints alternate
-   * along it, as on the strip in front of the boxes. */
+   * along it every `band` metres, as on the strip in front of the boxes. */
   paved?: [
     from: number,
     to: number,
     edge: Edge,
     width: Span,
     paint?: string | string[],
+    band?: number,
   ][];
   /** The raised walkway between pit wall and lane, with its railing. The paint
    * is for its side, and carries lettering. */
@@ -476,13 +477,14 @@ export function buildPitLane(
     if (out + half < 0.2) continue;
     strip(i, -half, half, 0.024, paint);
     const boxed = !!boxes && m >= boxes[0] && m < boxes[1];
-    for (const [from, to, edge, wide, ink = "#74716b"] of lane.paved ?? []) {
+    for (const row of lane.paved ?? []) {
+      const [from, to, edge, wide, ink = "#74716b", band = BAND_M] = row;
       if (m < from || m >= to) continue;
       const way = edge === "in" ? -1 : 1;
       const [near, far] = [half, half + spanAt(wide, from, to, m)];
       const bands = Array.isArray(ink);
       const tone = bands
-        ? ink[Math.floor((m - from) / BAND_M) % ink.length]
+        ? ink[Math.floor((m - from) / band) % ink.length]
         : ink;
       strip(i, way * near, way * far, bands ? 0.029 : 0.021, tone);
       face(
