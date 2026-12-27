@@ -23,8 +23,10 @@ const WHOLE_STOPS = 2;
 
 /**
  * The laps that show a race's pit lane: a stop for each team, since each has a
- * box of its own. Races don't flag the laps into and out of a stop, but the lap
- * with the stop in it is the first one listed on other tyres.
+ * box of its own. Races don't flag the laps into and out of a stop, but the
+ * tyres change with it. Pits n' Giggles lists a lap with the tyres it ended on,
+ * so the stop can be either side of where the list changes should that ever be
+ * put right for garages before the finish line. The slower lap has the stop.
  */
 export function pitStopLaps({ drivers }: LapRecordingManifest) {
   const teams = new Map<
@@ -34,7 +36,7 @@ export function pitStopLaps({ drivers }: LapRecordingManifest) {
   for (const { index, team, laps } of drivers) {
     const key = team ?? `car ${index}`;
     if (teams.has(key)) continue;
-    const stop = laps.find((lap, i) => {
+    const changed = laps.findIndex((lap, i) => {
       const before = laps[i - 1];
       return (
         before?.lapNumber === lap.lapNumber - 1 &&
@@ -44,7 +46,9 @@ export function pitStopLaps({ drivers }: LapRecordingManifest) {
           (lap.tyreLaps ?? 0) < (before.tyreLaps ?? 0))
       );
     });
-    if (!stop) continue;
+    if (changed < 0) continue;
+    const [before, after] = [laps[changed - 1], laps[changed]];
+    const stop = (before.lapTime ?? 0) > (after.lapTime ?? 0) ? before : after;
     const n = stop.lapNumber;
     const near = teams.size < WHOLE_STOPS ? [n - 1, n, n + 1] : [n];
     teams.set(key, {

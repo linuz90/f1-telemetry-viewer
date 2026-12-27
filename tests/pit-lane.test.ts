@@ -9,7 +9,7 @@ import {
   slopeOn,
 } from "../src/analysis/lapCoach";
 import { LAP_START_M, startsInPits } from "../src/analysis/pitExit";
-import type { PitDrive } from "../src/analysis/pitStops";
+import { pitStopLaps, type PitDrive } from "../src/analysis/pitStops";
 import type { Circuit } from "../src/components/lap-telemetry/cockpit/circuit";
 import { fitPitLane } from "../src/components/lap-telemetry/cockpit/pitFit";
 import {
@@ -267,6 +267,27 @@ test("a twelfth team gets a garage of its own beside the other eleven", () => {
       side === "R" && Math.abs(m - 52) < 8 && out > lane.stop! && out < front,
   );
   assert.deepEqual(hidden, []);
+});
+
+test("a stop is found whichever lap is listed with the new tyres", () => {
+  const race = (newFrom: number) => ({
+    drivers: ["Ferrari", "Ferrari", "Alpine", "Haas"].map((team, index) => ({
+      index,
+      team,
+      laps: [90, 91, 90, 112, 94, 90].map((seconds, i) => ({
+        lapNumber: i + 1,
+        lapTime: seconds * 1000,
+        tyreCompound: i + 1 < newFrom ? "Medium" : "Hard",
+      })),
+    })),
+  });
+  // The stop is on lap 4, whose list changes there or a lap late.
+  for (const newFrom of [4, 5])
+    assert.deepEqual(pitStopLaps(race(newFrom) as never), [
+      { driverIndex: 0, lapNumbers: [3, 4, 5] },
+      { driverIndex: 2, lapNumbers: [3, 4, 5] },
+      { driverIndex: 3, lapNumbers: [4] },
+    ]);
 });
 
 test("a race without a recorded stop leaves the lane as drawn", () => {
