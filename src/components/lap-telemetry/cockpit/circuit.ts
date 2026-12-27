@@ -993,7 +993,7 @@ export function buildCircuit(
       new T.MeshLambertMaterial({ map }),
     );
     const f = gate(m);
-    sign.position.copy(roadside(m, side, out, 1.3));
+    sign.position.copy(roadside(m, side, out, 0.85));
     sign.rotation.y = Math.atan2(f.nz, -f.nx);
     scene.add(sign);
   };
