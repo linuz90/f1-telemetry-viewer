@@ -6,9 +6,12 @@ import { addMirrors } from "./mirrors";
 import { DESIGNS } from "./design";
 import { makeCar } from "./car";
 import { makeGhost } from "./ghost";
-import { fitOut, surroundings, weld } from "./finish";
+import { fitOut, roadGlow, surroundings, weld } from "./finish";
 import { addLens } from "./lens";
 import { bakeOpenness, carShade } from "./shade";
+import { bounceLight } from "./bounce";
+import { farShade, fieldShade, nearShade } from "./sunshade";
+import { roadRubber } from "./surface";
 import { rainfall } from "./rain";
 import { liveSurroundings } from "./probe";
 import { racingLines } from "./lines";
@@ -20,7 +23,11 @@ import { freeGrain, sunlight } from "./world";
 import { affords, LEVELS, pickLevel, slowdown } from "./quality";
 import { VIEW_FOV, VIEW_HALF_WIDTH } from "./view";
 import { COMPOUND_COLORS } from "../../../constants/colors";
-import type { CoachFrame, CoachModel } from "../../../analysis/lapCoach";
+import {
+  roadSection,
+  type CoachFrame,
+  type CoachModel,
+} from "../../../analysis/lapCoach";
 
 interface Session {
   layout: string;
@@ -30,6 +37,8 @@ interface Session {
   lapNumber?: number;
   /** Decides what the wheel calls the manual burst; the 2026 car if unsaid. */
   is2026?: boolean;
+  /** Other cars stand on the road with it, and cast shadows. */
+  field?: boolean;
 }
 
 /** The circuit, lighting and driver's cockpit live for the whole replay.
@@ -82,6 +91,10 @@ export function createScene(
     sky.texture,
   );
   const probe = liveSurroundings();
+  const far = farShade(renderer, light),
+    near = nearShade(renderer, light),
+    field = fieldShade(renderer, light, !!session.field),
+    bounce = bounceLight(renderer);
   const paint = fitOut(
     car.root,
     reflections.texture,
@@ -91,8 +104,17 @@ export function createScene(
     light.wet,
   );
   car.root.traverse((part) => (part.receiveShadow = true));
+  const rubber = roadRubber(
+    track.edges.map((_, m) => roadSection(track.edges, m)),
+  );
+  rubber.lay(coach.wear);
   const world = {
     ...shade.uniforms,
+    ...rubber.uniforms,
+    ...far.uniforms,
+    ...near.uniforms,
+    ...field.uniforms,
+    ...bounce.uniforms,
     ...ground.uniforms,
     skyMap: { value: sky.texture },
     rich: { value: 0 },
@@ -101,11 +123,18 @@ export function createScene(
     renderer,
     scene,
     track,
-    coach,
     light,
     session.layout,
     world,
   );
+  const along = track.edges.flatMap(([ax, ay, az, bx, by, bz], m) =>
+    m % 8
+      ? []
+      : [new T.Vector3((ax + bx) / 2e3, (ay + by) / 2e3, (az + bz) / 2e3)],
+  );
+  // Shadows first: the ground they lie on sends less light back.
+  far.bake(scene, sun, along);
+  bounce.bake(scene, along);
   scene.add(car.root);
   const rain = light.wet ? rainfall(light) : null;
   if (rain) scene.add(rain.mesh);
@@ -124,8 +153,17 @@ export function createScene(
     css,
     env: reflections.texture,
     unseen,
+    layRubber: rubber.lay,
+    settle: circuit.settle,
+    /** What `FIELD_SHADE` and `FAR_SHADE` read, for the cars and under them. */
+    fieldShade: {
+      ...field.uniforms,
+      ...far.uniforms,
+      ...bounce.uniforms,
+      roadGlow: { value: roadGlow(light) },
+    },
     set rich(rich: boolean) {
-      lens.rich = circuit.rich = probe.on = rich;
+      lens.rich = circuit.rich = probe.on = near.on = field.close = rich;
       world.rich.value = rich ? 1 : 0;
     },
     resize(w: number, h: number, ratio: number, halfWidth = VIEW_HALF_WIDTH) {
@@ -142,17 +180,44 @@ export function createScene(
       );
       camera.updateProjectionMatrix();
     },
+    /** Stands the car and everything that follows it. `outside` is the way a
+     * camera outside the car looks over the ground, and how much of its view
+     * lies ahead of the car, 0 straight down, and how far away it is, metres. `others` are the cars besides the cockpit,
+     * for their shadows. */
     prepare(
       frame: WheelFrame,
       moving: boolean,
-      onboard: boolean,
-      tuning = false,
+      {
+        tuning = false,
+        outside,
+        others = [],
+      }: {
+        tuning?: boolean;
+        outside?: { heading: number; far: number; away: number };
+        others?: Iterable<T.Object3D>;
+      } = {},
     ) {
+      const onboard = !outside;
       car.root.visible = true;
       car.update(frame.car);
-      follow(frame.car, frame.car.heading);
+      const {
+        heading,
+        far: reach,
+        away,
+      } = outside ?? {
+        heading: frame.car.heading,
+        far: 1,
+        away: 7,
+      };
+      follow(frame.car, heading, reach);
+      const look = {
+        x: Math.cos(heading) * reach,
+        z: Math.sin(heading) * reach,
+      };
+      near.update(scene, sun, frame.car, look, away);
+      field.update(others, frame.car, look);
       if (onboard) updateWheel(frame, moving, tuning);
-      shade.update(frame.car);
+      shade.update(frame.car, onboard);
       car.root.visible = onboard;
       rain?.update(frame, moving, circuit.open(frame.car));
       if (!onboard) return;
@@ -184,6 +249,11 @@ export function createScene(
       mirrors.dispose();
       circuit.free();
       shade.dispose();
+      far.dispose();
+      near.dispose();
+      rubber.dispose();
+      field.dispose();
+      bounce.dispose();
       probe.dispose();
       reflections.dispose();
       sky.dispose();
@@ -195,10 +265,88 @@ export function createScene(
   };
 }
 
-/** The level a lap last settled at, and the highest that kept up: a machine
- * is the same one from lap to lap. */
-let settled = 0,
-  ceiling = LEVELS.length - 1;
+type Scene = ReturnType<typeof createScene>;
+
+/** The level a view last settled at, and the highest that kept up: a machine
+ * is the same one from visit to visit, but each kind of view asks its own of it. */
+export const paceMemory = () => ({ settled: 0, ceiling: LEVELS.length - 1 });
+const onboard = paceMemory();
+
+/** Draws a scene as well as this machine can afford, and no better. */
+export function paced(stage: Scene, memory: ReturnType<typeof paceMemory>) {
+  const slowed = slowdown();
+  let tuning = false;
+  let level = 0,
+    width = 0,
+    height = 0,
+    halfWidth = VIEW_HALF_WIDTH;
+  const pixelRatio = (l: number) =>
+    Math.min(
+      devicePixelRatio,
+      2,
+      Math.sqrt(LEVELS[l].pixels / (width * height)),
+    );
+  const fit = () => stage.resize(width, height, pixelRatio(level), halfWidth);
+  function use(next: number) {
+    const { rich } = LEVELS[next];
+    if (rich !== LEVELS[level].rich) stage.rich = rich;
+    const resized = pixelRatio(next) !== pixelRatio(level);
+    level = next;
+    if (resized) fit();
+  }
+  return {
+    get tuning() {
+      return tuning;
+    },
+    /** Sets a level by hand, for side-by-side pictures and timings. */
+    use,
+    /** `half` widens the view, for a still that fits any window. */
+    resize(w: number, h: number, half = VIEW_HALF_WIDTH) {
+      width = w;
+      height = h;
+      halfWidth = half;
+      fit();
+    },
+    /**
+     * Picks how much this machine can afford by timing a few real frames, so
+     * call it while nothing moves, and draw again after. `interval` is the
+     * screen's time between frames, in ms.
+     */
+    tune(draw: () => void, interval: number) {
+      if (!width || !height) return;
+      const gl = stage.renderer.getContext();
+      const pixel = new Uint8Array(4);
+      /** Draws and waits until the graphics card is done. */
+      const time = () => {
+        const start = performance.now();
+        draw();
+        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+        return performance.now() - start;
+      };
+      tuning = true;
+      const next = pickLevel(
+        memory.settled,
+        memory.ceiling,
+        (l) => {
+          use(l);
+          return affords(interval, time);
+        },
+        (l) =>
+          LEVELS[l].rich === LEVELS[l - 1].rich &&
+          pixelRatio(l) === pixelRatio(l - 1),
+      );
+      tuning = false;
+      use(next);
+      memory.settled = next;
+    },
+    /** Call before each frame: steps down when playback falls behind. */
+    watch(moving: boolean) {
+      if (tuning || !slowed(performance.now(), moving) || !level) return;
+      memory.ceiling = memory.settled = level - 1;
+      use(memory.ceiling);
+    },
+  };
+}
 
 export function createRenderer(
   canvas: HTMLCanvasElement,
@@ -212,7 +360,11 @@ export function createRenderer(
   const ghost = coach.sample(0, 0).ghost
     ? makeGhost(renderer, colors[1], env, coach.spec, DESIGNS[coach.spec.model])
     : null;
-  const lines = racingLines(coach, colors);
+  const lines = racingLines(
+    coach,
+    colors,
+    track.pitLanes?.some((l) => l.tunnel) ? stage.settle : undefined,
+  );
   const line = distanceLine(colors[1]);
   scene.add(line.root, lines);
   if (ghost) {
@@ -220,80 +372,28 @@ export function createRenderer(
     stage.unseen.push(ghost.root);
   }
   const tag = new T.Vector3();
-  const slowed = slowdown();
-  let tuning = false;
-  let level = 0,
-    width = 0,
-    height = 0;
-  const pixelRatio = (l: number) =>
-    Math.min(
-      devicePixelRatio,
-      2,
-      Math.sqrt(LEVELS[l].pixels / (width * height)),
-    );
-  function use(next: number) {
-    const { rich } = LEVELS[next];
-    if (rich !== LEVELS[level].rich) {
-      stage.rich = rich;
-    }
-    const resized = pixelRatio(next) !== pixelRatio(level);
-    level = next;
-    if (resized) view.resize(width, height);
-  }
+  const pace = paced(stage, onboard);
   const view = {
-    /** Sets a level by hand, for side-by-side pictures and timings. */
-    use,
-    /** `halfWidth` widens the view, for a still that fits any window. */
-    resize(w: number, h: number, halfWidth = VIEW_HALF_WIDTH) {
-      width = w;
-      height = h;
-      stage.resize(w, h, pixelRatio(level), halfWidth);
-    },
-    /**
-     * Picks how much this machine can afford by timing a few real frames, so
-     * call it while nothing moves, and draw again after. `interval` is the
-     * screen's time between frames, in ms.
-     */
+    use: pace.use,
+    resize: pace.resize,
     tune(frame: CoachFrame, showLines: boolean, interval: number) {
-      if (!width || !height) return;
-      const gl = renderer.getContext();
-      const pixel = new Uint8Array(4);
-      /** Draws and waits until the graphics card is done. */
-      const time = () => {
-        const start = performance.now();
-        view.draw(frame, showLines, true);
-        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
-        return performance.now() - start;
-      };
-      tuning = true;
-      const next = pickLevel(
-        settled,
-        ceiling,
-        (l) => {
-          use(l);
-          return affords(interval, time);
-        },
-        (l) =>
-          LEVELS[l].rich === LEVELS[l - 1].rich &&
-          pixelRatio(l) === pixelRatio(l - 1),
-      );
-      tuning = false;
-      use(next);
-      settled = next;
+      pace.tune(() => view.draw(frame, showLines, true), interval);
     },
     /** `moving` while the lap plays, for the blur of the road going by. */
-    draw(frame: CoachFrame, showLines: boolean, moving = false) {
-      if (!tuning && slowed(performance.now(), moving) && level > 0) {
-        ceiling = settled = level - 1;
-        use(ceiling);
-      }
+    draw(sample: CoachFrame, showLines: boolean, moving = false) {
+      pace.watch(moving);
+      const frame = {
+        ...sample,
+        car: stage.settle(sample.car, coach.pitOut[0]),
+        ghost: sample.ghost && stage.settle(sample.ghost, coach.pitOut[1]),
+      };
       const other = frame.ghost;
       if (ghost && other) ghost.update(other);
       const at = frame.marker;
       if (at) line.update(at);
       // Paint racing lines only in the forward view.
       lines.visible = false;
-      stage.prepare(frame, moving, true, tuning);
+      stage.prepare(frame, moving, { tuning: pace.tuning });
       lines.visible = showLines;
       if (ghost && other?.behind) ghost.root.visible = false;
       stage.render(camera, moving);

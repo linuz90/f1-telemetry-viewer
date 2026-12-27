@@ -1,12 +1,16 @@
 import { useRef, useState, type CSSProperties, type ReactNode } from "react";
-import type { CoachFrame } from "../../analysis/lapCoach";
 import { BOOST_MODE, OVERTAKE_BOOST_MODE } from "../../analysis/lapEnergy";
-import type { LapSeriesSet } from "../../analysis/lapTelemetryAnalysis";
 import { ERS_MODE_COLORS } from "../../constants/colors";
 import { LAP_HUD_PLACE_STORAGE_KEY } from "../../constants/storage";
 import { cn } from "../../utils/cn";
 import { readStoredString, writeStoredString } from "../../utils/storage";
-import { Battery, DeployMode, PedalTrace, ShiftLights } from "./LapInstruments";
+import {
+  Battery,
+  DeployMode,
+  PedalTrace,
+  ShiftLights,
+  type PedalSeries,
+} from "./LapInstruments";
 import { signed } from "./LapTipsList";
 
 /** The HUD never touches the view's edge, px. */
@@ -90,10 +94,26 @@ function useDraggable() {
   };
 }
 
+/** What the HUD reads off the car. Null or NaN is something not recorded. */
+export interface HudFrame {
+  gear: number;
+  /** km/h. */
+  speed: number;
+  lights: number | null;
+  /** 0 to 1. */
+  battery: number | null;
+  /** From `shownErsMode()`. */
+  ersMode: number | null;
+  /** Seconds lost to the other car or lap at this place. */
+  delta: number | null;
+}
+
 /**
- * The instruments over the cockpit: both laps' pedals along the road, then
- * your gear, speed and battery. It rests on the halo until it is dragged
- * elsewhere (`coach.css` holds both places).
+ * The instruments over the view: both laps' pedals along the road, then the
+ * car's gear, speed and battery. In a cockpit it rests on the halo and from
+ * outside at the foot of the view, until it is dragged elsewhere (`coach.css`
+ * holds every place). Lap telemetry and the session replay share it, and the
+ * place it was dragged to.
  */
 export function LapHud({
   frame: f,
@@ -101,14 +121,20 @@ export function LapHud({
   at,
   is2026,
   movable = true,
+  outside = false,
+  lead,
   children,
 }: {
-  frame: CoachFrame;
-  series: LapSeriesSet;
+  frame: HudFrame;
+  series: PedalSeries;
   at: number;
   is2026: boolean;
   /** False keeps it in its own place, wherever this driver last dragged it. */
   movable?: boolean;
+  /** Seen from outside the car, where there is no halo to rest on. */
+  outside?: boolean;
+  /** Whose instruments these are, where that isn't always the same car. */
+  lead?: ReactNode;
   /** The running target, which sits outside the HUD's edge. */
   children?: ReactNode;
 }) {
@@ -125,6 +151,8 @@ export function LapHud({
             ? "overtake"
             : undefined
       }
+      data-over-scene
+      data-outside={outside || undefined}
       data-placed={place ? (place.y < 0.5 ? "high" : "low") : undefined}
       style={
         {
@@ -142,16 +170,17 @@ export function LapHud({
       })}
     >
       {children}
+      {lead}
       <PedalTrace series={series} at={at} className="coach-hud-trace" />
       <div className="flex w-[9.6em] shrink-0 flex-col justify-between">
         {f.lights !== null && <ShiftLights lit={f.lights} />}
         <div className="flex flex-1 items-center justify-between">
           <span className="w-[.75em] text-center text-[2.8em]/[.8] font-bold">
-            {f.gear < 0 ? "R" : f.gear || "N"}
+            {Number.isNaN(f.gear) ? "–" : f.gear < 0 ? "R" : f.gear || "N"}
           </span>
           <span className="text-right leading-none font-semibold">
             <span className="text-[1.85em]/none">
-              {Math.round(f.car.speed)}
+              {Number.isFinite(f.speed) ? Math.round(f.speed) : "–"}
             </span>
             <span className="mt-[.15em] block text-[.73em]/none font-medium text-zinc-400">
               km/h

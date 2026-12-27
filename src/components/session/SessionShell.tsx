@@ -54,13 +54,34 @@ import {
   LAP_TELEMETRY_ENTRY,
   LapTelemetryFrame,
 } from "../lap-telemetry/LapTelemetryFrame";
+import { ReplayLoading } from "../session-replay/ReplayLoading";
 import {
   formatDayLabel,
   sessionClock,
   sessionResult,
 } from "../sessions/sessionFormat";
 
-const SessionReplay = lazy(() => import("../session-replay/SessionReplay"));
+const openReplay = () => import("../session-replay/SessionReplay");
+const SessionReplay = lazy(openReplay);
+
+/**
+ * The replay's window while its page still loads, so a reload or a shared link
+ * opens straight into it instead of flashing the page first.
+ */
+export function SessionReplayLoading({ summary }: { summary: SessionSummary }) {
+  useEffect(() => {
+    openReplay().catch(() => {});
+  }, []);
+  return (
+    <LapTelemetryFrame
+      track={summary.track}
+      replay
+      detail={`${titleLabel(summary, summaryKind(summary), summary.sessionType)} replay`}
+    >
+      <ReplayLoading track={summary.track} />
+    </LapTelemetryFrame>
+  );
+}
 
 export interface SessionTab<K extends PageTabKey = PageTabKey> {
   key: K;
@@ -234,6 +255,10 @@ export function SessionShell<K extends PageTabKey>({
   const { recording, manifest, pending, failed } = useSessionRecording([slug], {
     anyLaps: true,
   });
+  // Its code loads beside the recording, not after it.
+  useEffect(() => {
+    if (replay) openReplay().catch(() => {});
+  }, [replay]);
   const covered = replay || activeTab === "lap-telemetry";
   useEffect(() => {
     if (covered) return;
@@ -456,17 +481,9 @@ export function SessionShell<K extends PageTabKey>({
             detail={`${titleLabel(summary, kind, info["session-type"])} replay`}
           >
             {pending ? (
-              <p role="status" className="py-6 text-sm text-tone-400">
-                Opening recording…
-              </p>
+              <ReplayLoading track={trackName} />
             ) : manifest ? (
-              <Suspense
-                fallback={
-                  <p role="status" className="py-6 text-sm text-tone-400">
-                    Opening replay…
-                  </p>
-                }
-              >
+              <Suspense fallback={<ReplayLoading track={trackName} />}>
                 <SessionReplay
                   key={manifest.id}
                   session={session}

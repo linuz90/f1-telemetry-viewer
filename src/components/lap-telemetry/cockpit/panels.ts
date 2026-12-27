@@ -61,6 +61,7 @@ export function skin(
   g.setAttribute("color", new T.Float32BufferAttribute(color, 3));
   g.setIndex(index);
   g.computeVertexNormals();
+  g.userData.grid = [along, across];
   return painted(g, finishes);
 }
 
@@ -108,7 +109,9 @@ export function closed(g: T.BufferGeometry) {
   }
   cap.setIndex(index);
   cap.computeVertexNormals();
-  return mergeGeometries([g, cap]);
+  const result = mergeGeometries([g, cap]);
+  result.userData.grid = g.userData.grid;
+  return result;
 }
 
 /** Turns a part inside out: some of the driver's own face inwards, which only

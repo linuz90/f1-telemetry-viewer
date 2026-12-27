@@ -1,6 +1,6 @@
 import * as T from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
-import { addGloves } from "./gloves";
+import { addGloves, gripShape } from "./gloves";
 import { addScreen, type ScreenLap, type WheelFrame } from "./wheelScreen";
 
 // Everything here is in wheel millimetres: x to the right, y up the wheel, z
@@ -141,7 +141,11 @@ const PODS: Point[][] = [
     [68, -44],
   ],
 ];
-interface Wheel {
+/** Where the wheel stands in the car, and how far it leans back. High enough
+ * that a 16:9 onboard shows the whole screen. */
+export const HUB = { at: [0, 0.756, -0.876], lean: -0.32 } as const;
+
+export interface Wheel {
   plate: Point[];
   pods: Point[][];
   buttons: typeof BUTTONS;
@@ -480,9 +484,8 @@ export function addWheel(
 ) {
   const rim = new T.Group();
   rim.userData.moves = true;
-  // High enough that a 16:9 onboard shows the whole screen.
-  rim.position.set(0, 0.756, -0.876);
-  rim.rotation.x = -0.32;
+  rim.position.set(...HUB.at);
+  rim.rotation.x = HUB.lean;
   car.add(rim);
   // Rotate everything about the steering column, including the driver's
   // contact points on each grip.
@@ -573,31 +576,21 @@ export function addWheel(
       [68, -72],
     ])
       add(disc(s * x, y, 3.3, 17, 19), face);
-    // The shift paddle sits behind the fingers and the thumb opening.
-    add(
-      new RoundedBoxGeometry(53, 92, 7, 3, 3)
-        .rotateZ(-s * 0.08)
-        .translate(s * 122, 0, -38),
-      rubber,
-    );
-    // Each grip is a horn: it leaves the shoulder and ends below the hand.
-    const grip = new T.CatmullRomCurve3(
-      [
-        [118, 62, -2],
-        [140, 50, -1],
-        [149, 12, 0],
-        [148, -28, 0],
-        [143, -60, 1],
-        [134, -88, 3],
-      ].map(([x, y, z]) => new T.Vector3(s * x, y, z)),
-    );
-    add(new T.TubeGeometry(grip, 40, 15, 16), rubber);
-    add(
-      new T.SphereGeometry(15, 16, 10)
-        .scale(1, 0.6, 1)
-        .translate(s * 134, -88, 3),
-      rubber,
-    );
+    // Behind the plate: the shift paddle over the first finger and the
+    // clutch paddle under the last.
+    for (const [x, y, w, h] of [
+      [111, 43, 46, 35],
+      [105, -69, 36, 23],
+    ])
+      add(
+        new RoundedBoxGeometry(w, h, 5.5, 3, 2.6)
+          .rotateZ(-s * 0.08)
+          .translate(s * x, y, -31),
+        rubber,
+      );
+    const grip = new T.Mesh(gripShape(), rubber);
+    grip.scale.x = s;
+    panel.add(grip);
   }
   // The quick release and the column behind it.
   add(

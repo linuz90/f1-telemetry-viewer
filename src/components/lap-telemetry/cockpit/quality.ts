@@ -5,7 +5,8 @@
 export interface Quality {
   /** Pixels drawn at most, however large the screen. */
   pixels: number;
-  /** Shade where things meet, and thicker grass that reaches further. */
+  /** Shade where things meet, thicker grass that reaches further, and finer
+   * shadows near the camera, softer the further they fall. */
   rich: boolean;
 }
 

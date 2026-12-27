@@ -299,7 +299,7 @@ export function dallaraShell(parts: Panels) {
   front(parts);
   cockpitSides(parts);
   rearSuspension(parts, 0.63);
-  add(closed(halo()));
+  add(closed(halo(undefined, true)));
   add(flipped(pillar()));
   both(
     box([0, 0, 0], [mirror.width + 0.018, mirror.height + 0.024, 0.092], 0.023)

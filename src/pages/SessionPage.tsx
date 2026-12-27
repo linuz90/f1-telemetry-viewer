@@ -7,6 +7,7 @@ import { dashboardPath, sessionPath } from "../utils/routes";
 import { getFormulaComparisonKey } from "../utils/sessionTypes";
 import { SESSION_TAB_QUERY_PARAM } from "../constants/routes";
 import { LapTelemetryLoading } from "../components/lap-telemetry/LapTelemetrySection";
+import { SessionReplayLoading } from "../components/session/SessionShell";
 import { ActionEmptyState } from "../components/ActionEmptyState";
 import { DemoPreviewState } from "../components/DemoPreviewState";
 import { RaceView } from "./session/RaceView";
@@ -33,8 +34,10 @@ export function SessionPage() {
 
   if (loading) {
     const summary = sessions.find((s) => s.slug === slug);
-    return searchParams.get(SESSION_TAB_QUERY_PARAM) === "lap-telemetry" &&
-      summary ? (
+    const tab = searchParams.get(SESSION_TAB_QUERY_PARAM);
+    if (tab === "replay" && summary)
+      return <SessionReplayLoading summary={summary} />;
+    return tab === "lap-telemetry" && summary ? (
       <LapTelemetryLoading
         track={summary.track}
         sessionType={summary.sessionType}

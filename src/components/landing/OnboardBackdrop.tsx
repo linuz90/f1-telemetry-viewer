@@ -207,9 +207,10 @@ function Lap({ lap, paused, onLive }: LiveProps & { lap: LandingLap }) {
 
 function Hud({ lap, store }: { lap: LandingLap; store: HoverStore }) {
   const at = useHoverDistance(store) ?? 0;
+  const frame = lap.sample(at);
   return (
     <LapHud
-      frame={lap.sample(at)}
+      frame={{ ...frame, speed: frame.car.speed }}
       series={lap.series}
       at={at}
       is2026

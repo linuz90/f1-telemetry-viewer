@@ -59,6 +59,8 @@ export function useLandingLap() {
       lines,
       track.edges,
       ersCapacityJ(context) / 1e6,
+      undefined,
+      track.bankedRunoff,
     );
     // The ghost laps faster, so it would drop back at the line every time the
     // lap starts over. Its lead gives that much back on the way round.

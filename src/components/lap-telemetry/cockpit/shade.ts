@@ -13,7 +13,7 @@ const REACH_M = 3.4;
  * beside it still sees. Add `carShade().uniforms` to a shader that uses it.
  */
 export const CAR_SHADE = `
- uniform sampler2DShadow carMap; uniform mat4 carView,carSpace; uniform float carShadow;
+ uniform sampler2DShadow carMap; uniform mat4 carView,carSpace; uniform float carShadow,carHere;
  float carSun(vec3 p){
  vec3 q=(carView*vec4(p,1.)).xyz;
  if(carShadow<.01||any(lessThan(q,vec3(0.)))||any(greaterThan(q,vec3(1.)))) return 1.;
@@ -59,6 +59,8 @@ export function carShade(
     carView: { value: new T.Matrix4() },
     carSpace: { value: new T.Matrix4() },
     carShadow: { value: light.shadow },
+    /** 0 while the camera is outside and the cockpit's car is not drawn. */
+    carHere: { value: 1 },
   };
   // The casters are the car's own meshes, borrowed rather than reparented.
   const casters = new T.Scene();
@@ -93,7 +95,9 @@ export function carShade(
   return {
     uniforms,
     /** Call once the car stands where this frame has it. */
-    update(car: CoachFrame["car"]) {
+    update(car: CoachFrame["car"], here = true) {
+      uniforms.carHere.value = here ? 1 : 0;
+      if (!here) return;
       root.updateMatrixWorld();
       unseen.matrixWorld.copy(root.matrixWorld);
       uniforms.carSpace.value.copy(root.matrixWorld).invert();

@@ -103,6 +103,38 @@ export function weld(group: T.Object3D) {
   }
 }
 
+/** What open ground gets from the sun and the sky, over π. */
+const groundLight = (light: Lighting) =>
+  light.sunColor
+    .clone()
+    .multiplyScalar((light.sunIntensity * light.key.y) / Math.PI)
+    .add(light.hemi[0].clone().multiplyScalar(light.hemi[2] / Math.PI));
+
+const ROAD = "#72716e";
+/** The light `surroundings()` has coming off the road, for `REAL_GROUND`. */
+export const roadGlow = (light: Lighting) =>
+  new T.Color(ROAD).multiply(groundLight(light));
+
+/**
+ * `surroundings()` knows one sunlit road and an open sky. These trade them for
+ * what is really round the car: `realGround` is the light off the ground
+ * towards `way` as a share of that road's, and the sky's share in w. Goes
+ * after `BOUNCE`; add `roadGlow` to the uniforms.
+ */
+export const REAL_GROUND = `
+ uniform vec3 roadGlow;
+ vec3 realGround(vec3 p,vec3 way,float rough){
+ float down=max(.12,-way.y), high=max(.1,p.y-bounceScale.y-textureLod(bounceMap,bounceUv(p.xz),0.).a);
+ vec2 at=p.xz+way.xz*min(9.,high/down);
+ vec3 share=clamp(bouncedAt(at,1.+rough*5.)/roadGlow,vec3(.05),vec3(3.));
+ return mix(share,vec3(.4),roofedOver(p,vec3(0.,1.,0.)));
+ }
+ vec3 surrounded(vec3 light,vec3 p,vec3 way,float rough){
+ float sees=mix(.3,1.,surroundingsAt(p,vec3(0.)).a);
+ return light*mix(vec3(sees),realGround(p,way,rough),smoothstep(.06+rough*.3,-.06-rough*.3,way.y));
+ }
+`;
+
 /** What the car's paint reflects: the session's sky over a lit trackside. */
 export function surroundings(
   renderer: T.WebGLRenderer,
@@ -110,10 +142,7 @@ export function surroundings(
   open: boolean,
   sky: T.Texture,
 ) {
-  const lit = light.sunColor
-    .clone()
-    .multiplyScalar((light.sunIntensity * light.key.y) / Math.PI)
-    .add(light.hemi[0].clone().multiplyScalar(light.hemi[2] / Math.PI));
+  const lit = groundLight(light);
   const dome = new T.Mesh(
     new T.SphereGeometry(50, 48, 32),
     new T.ShaderMaterial({
@@ -124,7 +153,7 @@ export function surroundings(
         glow: { value: light.sky.glow },
         sun: { value: light.sun },
         lamps: { value: light.lamps },
-        road: { value: new T.Color("#72716e").multiply(lit) },
+        road: { value: new T.Color(ROAD).multiply(lit) },
         side: {
           value: new T.Color(open ? "#8d8674" : "#4a5c2c")
             .multiply(lit)
@@ -164,6 +193,85 @@ export function surroundings(
   dome.material.dispose();
   return map;
 }
+
+/**
+ * What gloves and overalls are sewn from. `rest` is where a point was before
+ * the arm bent, in mm, and `lay` where it is on the glove (`layOn()`).
+ */
+const CLOTH = `
+ float weave(vec3 p,float size){
+ return noise2d(p.xy/size+p.z/size*.7)*.5+noise2d(p.zy/size+17.)*.5;
+ }
+ /** Sharp creases with round cloth between them. */
+ float creased(vec3 p,float size){
+ return abs(weave(p,size)-.5)*2.;
+ }
+ float band(float x,float from,float to,float soft){
+ return smoothstep(from-soft,from+soft,x)*(1.-smoothstep(to-soft,to+soft,x));
+ }
+ vec3 sewn(inout float rough,inout float lift){
+ vec3 p=vRest.xyz;
+ float px=max(length(fwidth(p)),.05), fine=1.-smoothstep(.5,1.6,px);
+ float knit=weave(p,.9)*.6+weave(p,2.3)*.4;
+ vec3 dye;
+ if(vPart<-.5){
+ // Overalls: quilted Nomex, with a seam down the arm between two stripes.
+ dye=vec3(.05,.053,.063)*(.8+.4*knit);
+ float round_=atan(p.y,p.x)*46., line=abs(round_-20.);
+ dye=mix(dye,trim*.8,band(line,3.,5.,max(px*.7,.2)));
+ dye=mix(dye,vec3(.006),band(line,-1.,.5,max(px*.7,.2)));
+ lift+=(1.-smoothstep(.3,1.4,line))*-.5+creased(vec3(p.xy*.55,p.z+p.x*.5),24.)*1.3+creased(p,8.)*.22+knit*.05*fine;
+ rough=.9;
+ return dye;
+ }
+ float back=vLay.x, along=vLay.y, s=vLay.w;
+ float cut=max(fwidth(back)*.7,.15), hem=max(fwidth(s)*.7,.15), step_=max(fwidth(along)*.7,.15);
+ float arm=smoothstep(-2.,2.,s-1.);
+ float thumb=step(.5,vPart), upper=smoothstep(-cut,cut,back);
+ // Palm and fingertips: suede under rows of silicone.
+ vec3 suede=vec3(.02,.021,.024)*(.75+.5*knit);
+ vec2 cell=vec2(vLay.z,along)/vec2(4.2,3.1); cell.x+=.5*step(1.,mod(cell.y,2.));
+ vec2 in_=abs(fract(cell)-.5);
+ float dots=(1.-smoothstep(.3,.42,max(in_.x,in_.y)))*(1.-upper)*(1.-arm)*fine*smoothstep(-30.,-20.,along);
+ // Back of the hand: pale Nomex, a dark stretch panel over the knuckles.
+ vec3 nomex=vec3(.46,.455,.45)*(.86+.28*knit);
+ float ribs=band(along,-17.,5.,step_)*(1.-thumb)+band(along,-27.,-17.,step_)*thumb;
+ vec3 stretch=vec3(.03,.031,.035);
+ dye=mix(suede+dots*.012,mix(nomex,stretch,ribs),upper);
+ rough=mix(mix(.95,.6,dots),.9,upper);
+ // Piping along the side of the hand, a plain seam on into the fingers.
+ float pipe=band(back,-1.1,1.1,cut);
+ dye=mix(dye,along<2.&&thumb<.5?trim:vec3(.012),pipe);
+ lift+=dots*.12+ribs*upper*.45*sin(along*2.6)*fine;
+ lift+=.6*(1.-smoothstep(.2,1.3,abs(back)))-.5*band(abs(back),1.3,2.2,.4);
+ // Two rows of thread beside the seam.
+ float true_=fwidth(back)/px;
+ float thread=band(abs(abs(back)-3.4),-1.,.32,max(px*.6,.15))*step(.4,fract(along*.42))*fine*band(true_,.4,1.6,.1);
+ dye=mix(dye,vec3(.12),thread*.6); lift+=thread*.2;
+ // The strap round the wrist, with its tab, then the gauntlet.
+ float strap=band(s,3.,25.,hem), cuff=smoothstep(-hem,hem,s-25.);
+ float tab=strap*smoothstep(-px,px,p.x-141.)*(1.-smoothstep(-px,px,p.x-176.));
+ vec3 sleeve_=vec3(.028,.029,.034)*(.8+.4*knit);
+ dye=mix(dye,vec3(.022),max(strap,0.)); dye=mix(dye,trim*.9,tab);
+ dye=mix(dye,sleeve_,cuff);
+ dye=mix(dye,nomex,cuff*band(s,34.,37.,hem));
+ dye=mix(dye,trim,band(s,59.,63.,hem));
+ dye=mix(dye,vec3(.01),band(s,66.,200.,hem));
+ rough=mix(rough,.62,strap); rough=mix(rough,.9,cuff);
+ lift+=strap*(.07*sin(s*4.2)*fine-.5*(1.-smoothstep(.0,.8,min(abs(s-3.),abs(s-25.)))));
+ lift-=.4*(1.-smoothstep(.2,.9,abs(s-57.5)))*cuff;
+ // Loose cloth creases, most where the hand bends.
+ float loose=mix(.45,1.,smoothstep(-34.,-4.,s))*(1.-strap);
+ lift+=loose*(creased(p,10.)*.85+creased(p+31.,4.4)*.3)+knit*.06*fine;
+ return dye;
+ }
+ /** Tilts a surface by how far each pixel stands out from it, in metres. */
+ vec3 raised(vec3 n,vec3 at,float h){
+ vec3 x=dFdx(at), y=dFdy(at);
+ vec3 r1=cross(y,n), r2=cross(n,x);
+ float det=dot(x,r1);
+ return normalize(abs(det)*n-sign(det)*(dFdx(h)*r1+dFdy(h)*r2));
+ }`;
 
 /** Alpha tells the lens which pixels travel with the camera. */
 function stayPut(shader: { fragmentShader: string }) {
@@ -228,7 +336,8 @@ export function fitOut(
  attribute vec2 finish; varying vec2 vFinish;
  #endif
  #ifdef CLOTH
- varying vec2 vSeam; varying vec3 vCloth;
+ attribute vec4 rest,lay; attribute float part;
+ varying vec4 vRest,vLay; varying float vPart;
  #endif
  uniform mat4 carSpace,sunView; uniform sampler2D sunMap;
  #include <packing>
@@ -252,7 +361,9 @@ export function fitOut(
  vFinish=finish;
  #endif
  #ifdef CLOTH
- vSeam=uv; vCloth=position*1000.;
+ vRest=rest; vLay=lay; vPart=part;
+ // An arm raised off its place in the bake comes out into the light.
+ vOpen=max(open,.62*smoothstep(.6,.95,vCar.y))*(part<-.5?rest.w:1.);
  #endif`,
         );
       shader.fragmentShader =
@@ -262,8 +373,9 @@ export function fitOut(
  varying vec2 vFinish;
  #endif
  #ifdef CLOTH
- varying vec2 vSeam; varying vec3 vCloth; uniform vec3 trim;
+ varying vec4 vRest,vLay; varying float vPart; uniform vec3 trim;
  ${NOISE}
+ ${CLOTH}
  #endif
  ${CAR_SHADE}
  uniform samplerCube liveMap; uniform float live,rain; uniform bool still;
@@ -299,21 +411,16 @@ export function fitOut(
  }
  #endif
  #ifdef CLOTH
- // A pale back, dark suede where the hand grips, and a seam between them.
- float cut=max(fwidth(vSeam.x),.2), hem=max(fwidth(vSeam.y),.2);
- float back=smoothstep(-cut,cut,vSeam.x)*(1.-smoothstep(-hem,hem,vSeam.y-82.));
- float seam=1.-smoothstep(.7,.7+cut,abs(vSeam.x)), band=1.-smoothstep(1.4,1.4+hem,abs(vSeam.y-111.));
- vec3 dye=mix(vec3(.017,.018,.021),vec3(.3,.3,.32),back);
- if(vSeam.y<-500.) dye=vec3(.042,.045,.055);
- dye=mix(dye,vec3(.006),seam*step(vSeam.y,82.)*.85);
- dye=mix(dye,trim,band);
- float knit=noise2d(vCloth.xy*.9+vCloth.z*.7)*.5+noise2d(vCloth.zy*.33)*.5;
- diffuseColor.rgb*=dye*(.84+.32*knit);
+ float lift=0.;
+ diffuseColor.rgb*=sewn(roughnessFactor,lift)*vRest.w;
  #endif`,
           )
           .replace(
             "#include <normal_fragment_maps>",
             `#include <normal_fragment_maps>
+ #ifdef CLOTH
+ normal=raised(normal,-vViewPosition,lift*.001);
+ #endif
  vec3 reach_=fwidth(vCar);
  if(rain>0.&&vOpen>.2&&still){
  vec3 lies=abs((carSpace*vec4(inverseTransformDirection(normal,viewMatrix),0.)).xyz);
@@ -340,7 +447,7 @@ export function fitOut(
             "#include <opaque_fragment>",
             `#ifdef CLOTH
  // Fibres catch the light round the edge of a sleeve.
- outgoingLight+=1.6*pow(1.-saturate(dot(normal,normalize(vViewPosition))),3.)*diffuseColor.rgb;
+ outgoingLight+=vOpen*pow(1.-saturate(dot(normal,normalize(vViewPosition))),3.)*diffuseColor.rgb;
  #endif
  #include <opaque_fragment>`,
           )

@@ -689,7 +689,10 @@ export function forest(light: Lighting, album: Album, random: Random) {
  vec3 leaf=vTint*(.38+t.r*.92)*(.8+.4*mottle)*(1.+(grain-.5)*.4*close);
  // Young leaves at the outside are yellower than the old ones within.
  leaf*=mix(vec3(.86,.94,1.1),vec3(1.1,1.04,.8),clamp(open*.8+(t.r-.6)*.9,0.,1.));
- vec3 ink=mix(vec3(.085,.068,.052),leaf,t.b);
+ // Bark runs up the trunk, in the shade of its own crown.
+ float bark=noise2d(fine*vec2(260.,34.))*.6+noise2d(fine*vec2(90.,120.))*.4;
+ vec3 ink=mix(vec3(.082,.071,.06)*(.35+1.1*bark),leaf,t.b);
+ open*=mix(.42,1.,t.b);
  vec3 c=leaves(ink,n,look,key,sun,above,below,open);
  c=mix(haze,c,exp(-murk*murk*away*away));
  gl_FragColor=vec4(veiled(c,vWorld),cover);
@@ -710,6 +713,19 @@ export function forest(light: Lighting, album: Album, random: Random) {
  // Sun comes through the crown in patches, which dapple the road.
  float gap=noise2d(vec2(vWorld.x+vWorld.z,vWorld.y)*1.1+vTint.xy*90.)*.6+noise2d(vec2(vWorld.x-vWorld.z,vWorld.y)*2.7)*.4;
  if(texture2D(paint,vUv).a<.45||gap>.6) discard; gl_FragColor=packDepthToRGBA(gl_FragCoord.z);}`,
+      });
+      // From above every tree is a round crown, for `bounceLight()`.
+      mesh.userData.canopy = new T.ShaderMaterial({
+        uniforms,
+        side: T.DoubleSide,
+        vertexShader: `attribute vec3 at,tint; attribute vec4 form; varying vec2 vAt; varying vec3 vTint;
+ void main(){
+ vAt=position.xy*2.-vec2(0.,1.); vTint=tint;
+ vec3 p=at+vec3(vAt.x*abs(form.x)*.42,form.y*.72,vAt.y*abs(form.x)*.42);
+ gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
+ }`,
+        fragmentShader: `uniform vec3 sun,above,key; varying vec2 vAt; varying vec3 vTint;
+ void main(){if(dot(vAt,vAt)>1.) discard; gl_FragColor=vec4(vTint*(sun*key.y*.5+above),1.);}`,
       });
       scene.add(mesh);
       // After the walls and stands that hide them, before the land behind.
@@ -735,7 +751,10 @@ export function forest(light: Lighting, album: Album, random: Random) {
         set wild(on: boolean) {
           g.instanceCount = count = on ? trees.at.length / 3 : usual;
         },
-        free: () => mesh.customDepthMaterial!.dispose(),
+        free() {
+          mesh.customDepthMaterial!.dispose();
+          mesh.userData.canopy.dispose();
+        },
       };
     },
   };

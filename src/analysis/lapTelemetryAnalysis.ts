@@ -961,6 +961,7 @@ export type LapSeriesChannel =
 
 export interface LapSeries {
   key: string;
+  pitOutLap?: boolean;
   channels: Record<LapSeriesChannel, Float32Array>;
   /** Elapsed seconds at each grid point. */
   time: Float32Array;
@@ -1069,6 +1070,7 @@ export function buildLapSeries(laps: readonly PreparedLap[]): LapSeriesSet {
     for (let i = 0; i < ersMj.length; i += 1) ersMj[i] /= MJ;
     return {
       key: lap.context.key,
+      pitOutLap: lap.context.pitOutLap,
       formula: lap.context.formula,
       recorded: lap.recorded && {
         speed: lap.recorded.speed,
