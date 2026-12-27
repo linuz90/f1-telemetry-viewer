@@ -152,9 +152,11 @@ Two other sources were looked at and aren't used:
     - A brake board in the lane's way moves onto the barrier beyond it, so leave `boards` as the game has them.
     - Abu Dhabi's tunnel under Turn 1 is two pieces, one each side of the track. The road between them isn't drawn.
     - More than about 16 m out, away from the boxes, the lane leaves the verge for a bank of its own. Cars stand on the lane as it is drawn (`laneFloor()`), fading in from the white line so it never moves a car on the track.
-    - `rails` are the lane's own barriers. Their gap to the lane may change on the way, painted ones carry lettering, and the last value adds a catch fence.
-    - `paved` is asphalt beside the lane, or a painted strip where it lists several paints. `walkway` is the raised kerb with a railing between pit wall and lane, and `signs` are boards on posts over the lane.
-    - Where a race was recorded, take the path from the cars that stopped. Elsewhere it comes from onboards.
+    - `rails` are the lane's own barriers. Their gap to the lane may change on the way, painted ones carry lettering, `rail` and `whiteRail` are ribbed steel, and the last value adds a catch fence. Rows that follow one another need the same gap where they meet, or the wall breaks.
+    - `paved` is asphalt beside the lane, or a painted strip where it lists several paints. `walkway` is the raised kerb with a railing between pit wall and lane, lettered along its side where it has a paint, and `signs` are boards on posts over the lane.
+    - `lines` paints the lane's edge lines, as the yellow ones in Melbourne and Monaco. The track's own white line turns into dashes by itself wherever the lane lies over it.
+    - `limit` is 80 km/h unless it says otherwise. Read the boards on film: Monaco, Silverstone, Singapore and Zandvoort have 60.
+    - Where a race was recorded with positions (Austria, Barcelona, Imola), the path comes from the cars that stopped. Elsewhere it comes from onboards. Monaco, Zandvoort, Paul Ricard and Portimão had no game footage of a whole stop, so parts of their entries and exits are estimates.
     - Check a lane against an onboard of a real stop, frame by frame at the same metre. The game shows the lap time and speed on screen, which gives each frame its place. A plausible lane built without that had walls missing for 120 m.
   - `fenceBanners`: `cloth` is see-through shade netting and `sign` has lettering. The default is a plain board.
   - Stands: `open` after the fascia shows the steel frame instead of a concrete base, then a roof paint. Roof `6` is thin sheeting on trusses.
