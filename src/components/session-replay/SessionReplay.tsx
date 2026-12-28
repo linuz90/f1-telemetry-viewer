@@ -567,6 +567,7 @@ function Player({
                 shot={shot}
                 setShot={setShot}
                 moving={moving}
+                waiting={!live}
                 select={select}
                 onFailure={failScene}
                 onDrawn={setDrawn}

@@ -39,10 +39,10 @@ const ROOMY_PX = 600;
 // for each frame alone come and go several times a second. While the picture
 // moves, one that is up has the advantage over one that isn't.
 
-/** The most a tag climbs to clear another, px. */
+/** The most a tag climbs to clear another, px, and the room left between them:
+ * for a new one, and for one that is up already or in a still picture. */
 const CLIMB = 74;
 const HOLD_CLIMB = 150;
-/** Room left between tags, px. */
 const NEW_GAP = 10;
 const HOLD_GAP = 4;
 /** Cars without a tag choose as if they were this many times as far away. */
@@ -169,13 +169,17 @@ export function tagLayout() {
           bottom = hit.top - gap - 1;
         }
         const climb = base - bottom;
-        if (climb > (tag.on ? HOLD_CLIMB : CLIMB) || bottom - height < 6)
+        if (
+          climb > (tag.on || !moving ? HOLD_CLIMB : CLIMB) ||
+          bottom - height < 6
+        )
           return;
         const box = { left, right: left + width, top: bottom - height, bottom };
         return { full, climb, lean, box };
       };
       const close =
-        view.width >= ROOMY_PX && awayM < (tag.full ? KEEP_M : CLOSE_M);
+        view.width >= ROOMY_PX &&
+        awayM < (tag.on && tag.full ? KEEP_M : CLOSE_M);
       const open = close ? fit(true) : undefined;
       tag.roomy = open && (tag.roomy ?? clock);
       const opens =

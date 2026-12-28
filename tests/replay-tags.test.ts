@@ -80,7 +80,9 @@ test("a still picture shows all that fits at once, apart", () => {
   const all = tagLayout()(apart, view, 0, false);
   assert.equal(all.length, 6);
   assert.ok(all.every((tag) => tag.opacity === 1));
-  const placed = tagLayout()(pack(3), view, 0, false);
+  const layout = tagLayout();
+  const placed = layout(pack(3), view, 0, false);
+  assert.deepEqual(layout(pack(3), view, FRAME_MS, false), placed);
   assert.equal(covered(placed), 0);
   assert.ok(placed.some((tag) => tag.index === pack(3)[0].index));
 });

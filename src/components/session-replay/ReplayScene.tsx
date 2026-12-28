@@ -132,6 +132,7 @@ export function ReplayScene({
   shot,
   setShot,
   moving,
+  waiting,
   select,
   onFailure,
   onDrawn,
@@ -147,6 +148,8 @@ export function ReplayScene({
   shot: ReplayView;
   setShot: Dispatch<SetStateAction<ReplayView>>;
   moving: boolean;
+  /** Held on this picture until the next laps are here. */
+  waiting: boolean;
   select: (d: ReplayDriver) => void;
   onFailure: () => void;
   /** Whether there is a picture to see yet. */
@@ -268,6 +271,7 @@ export function ReplayScene({
     driver,
     shot,
     moving,
+    waiting,
     onFailure,
     labels,
     passes,
@@ -276,7 +280,8 @@ export function ReplayScene({
   function draw() {
     const renderer = view.current;
     if (!renderer) return;
-    const { cars, driver, shot, moving, onFailure, labels } = latest.current;
+    const { cars, driver, shot, moving, waiting, onFailure, labels } =
+      latest.current;
     try {
       const points = renderer.draw(
         cars.filter((c) => c.positioned),
@@ -300,7 +305,7 @@ export function ReplayScene({
             taken: taken.current,
           },
           performance.now(),
-          moving && same,
+          moving && !waiting && same,
         ),
       );
       onDrawn(true);
@@ -332,12 +337,13 @@ export function ReplayScene({
       driver,
       shot,
       moving,
+      waiting,
       onFailure,
       labels,
       passes,
     };
     draw();
-  }, [cars, driver, shot, moving, onFailure, labels, passes]);
+  }, [cars, driver, shot, moving, waiting, onFailure, labels, passes]);
   useEffect(() => {
     if (!passes) return;
     view.current?.layRubber(passes);
