@@ -99,6 +99,27 @@ test("pausing keeps the tags that were up", () => {
     );
 });
 
+test("pausing names a nearer car that had to wait", () => {
+  const overhead = { ...view, overhead: true };
+  const near = { index: 1, awayM: 8, x: 0.47, y: 0.245 };
+  const far = { index: 2, awayM: 9, x: 0.54, y: 0.21625 };
+  const layout = tagLayout();
+  layout([far], overhead, 0, false);
+  layout([near, far], overhead, FRAME_MS, true);
+  const still = layout([near, far], overhead, 2 * FRAME_MS, false);
+  assert.deepEqual(still.map((tag) => tag.index).sort(), [1, 2]);
+});
+
+test("time in a background tab doesn't count as time on screen", () => {
+  const layout = tagLayout();
+  const car = [{ index: 1, awayM: 60, x: 0.5, y: 0.5 }];
+  layout(car, view, 0, true);
+  assert.equal(layout(car, view, 30_000, true).length, 0);
+  let ms = 30_000;
+  while (ms < 30_400) layout(car, view, (ms += FRAME_MS), true);
+  assert.equal(layout(car, view, ms + FRAME_MS, true).length, 1);
+});
+
 test("a car on its way out of the picture isn't named", () => {
   const across = (perS: number) => {
     const layout = tagLayout();

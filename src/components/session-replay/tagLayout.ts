@@ -106,6 +106,8 @@ function leavesIn(
 export function tagLayout() {
   let held = new Map<number, Held>();
   let last = 0;
+  // Its own clock, so that time in a background tab isn't time on screen.
+  let clock = 0;
   return (
     points: readonly CarTag[],
     view: TagView,
@@ -114,13 +116,14 @@ export function tagLayout() {
   ): PlacedTag[] => {
     const dt = Math.min(100, Math.max(0, now - last));
     last = now;
+    clock += dt;
     const cars = points.map((point) => ({
       ...point,
       tag: held.get(point.index) ?? unseen(),
     }));
     held = new Map(cars.map(({ index, tag }) => [index, tag]));
     const turn = ({ awayM, tag }: (typeof cars)[number]) =>
-      awayM * (tag.on ? 1 : NEWCOMER);
+      awayM * (tag.on || !moving ? 1 : NEWCOMER);
     cars.sort((a, b) => turn(a) - turn(b));
     const occupied: Box[] = [...view.taken];
     return cars.flatMap(({ index, x, y, awayM, tag }) => {
@@ -174,20 +177,21 @@ export function tagLayout() {
       const close =
         view.width >= ROOMY_PX && awayM < (tag.full ? KEEP_M : CLOSE_M);
       const open = close ? fit(true) : undefined;
-      tag.roomy = open && (tag.roomy ?? now);
+      tag.roomy = open && (tag.roomy ?? clock);
       const opens =
-        !moving || !tag.on || tag.full || now - tag.roomy! >= OPEN_MS;
+        !moving || !tag.on || tag.full || clock - tag.roomy! >= OPEN_MS;
       const place = open && opens ? open : fit(false);
 
       const fits = !!place;
       if (!moving) tag.on = fits;
       if (fits === tag.on) tag.waiting = undefined;
       else {
-        tag.waiting ??= { since: now, x };
-        const waited = now - tag.waiting.since;
+        tag.waiting ??= { since: clock, x };
+        const waited = clock - tag.waiting.since;
         const turns = tag.on
           ? waited >= GRACE_MS
-          : waited >= APPEAR_MS && leavesIn(x, tag.waiting, now) >= LEAVING_MS;
+          : waited >= APPEAR_MS &&
+            leavesIn(x, tag.waiting, clock) >= LEAVING_MS;
         if (turns) {
           tag.on = fits;
           tag.waiting = undefined;

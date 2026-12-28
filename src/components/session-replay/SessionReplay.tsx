@@ -259,13 +259,15 @@ function Player({
     restartS: replayFrom,
   });
   const moving = clock.playing || clock.gliding;
+  // While laps load the picture stands still, so what is about it is exact.
+  const running = moving && !!live;
   const listed = useMemo(
     () => board,
-    [index, moving ? Math.floor(shownS * LISTS_HZ) : board],
+    [index, running ? Math.floor(shownS * LISTS_HZ) : board],
   );
   const mapped = useMemo(
     () => cars,
-    [onScreen, moving ? Math.floor(shownS * MAP_HZ) : cars],
+    [onScreen, running ? Math.floor(shownS * MAP_HZ) : cars],
   );
   const available =
     hasCockpit(getTrackId(manifest.trackName)) && manifest.position !== false;
@@ -731,7 +733,6 @@ function Player({
             start={from}
             end={to}
             atS={atS}
-            moving={moving}
             seek={seek}
             mark={mark}
             driver={driver}
@@ -896,7 +897,6 @@ function Scrubber({
   start,
   end,
   atS,
-  moving,
   seek,
   mark,
   driver,
@@ -905,7 +905,6 @@ function Scrubber({
   start: number;
   end: number;
   atS: number;
-  moving: boolean;
   seek: (t: number) => void;
   mark: number | null;
   driver: ReplayDriver;
@@ -915,8 +914,6 @@ function Scrubber({
   // second to get that far, and until then there is nothing to lay out again.
   const position = (t: number) =>
     `${((100 * (t - start)) / (end - start)).toFixed(2)}%`;
-  // The slider itself is unseen, and only says where it is.
-  const value = moving ? Math.max(start, Math.floor(atS)) : atS;
   // Laps and contacts, which stay put while the playhead moves.
   const marks = useMemo(() => {
     const ticks =
@@ -969,9 +966,9 @@ function Scrubber({
         min={start}
         max={end}
         step={0.01}
-        value={value}
+        value={atS}
         aria-label="Replay time"
-        aria-valuetext={stamp(value)}
+        aria-valuetext={stamp(atS)}
         onChange={(e) => seek(Number(e.target.value))}
         className="absolute h-full w-full cursor-pointer opacity-0"
       />
