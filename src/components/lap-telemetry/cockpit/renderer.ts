@@ -135,6 +135,9 @@ export function createScene(
   // Shadows first: the ground they lie on sends less light back.
   far.bake(scene, sun, along);
   bounce.bake(scene, along);
+  // Three would place every object again for each picture of the scene, and a
+  // frame takes several: `prepare()` does it once for them all.
+  scene.matrixWorldAutoUpdate = false;
   scene.add(car.root);
   const rain = light.wet ? rainfall(light) : null;
   if (rain) scene.add(rain.mesh);
@@ -200,6 +203,8 @@ export function createScene(
       const onboard = !outside;
       car.root.visible = true;
       car.update(frame.car);
+      if (onboard) updateWheel(frame, moving, tuning);
+      scene.updateMatrixWorld();
       const {
         heading,
         far: reach,
@@ -216,7 +221,6 @@ export function createScene(
       };
       near.update(scene, sun, frame.car, look, away);
       field.update(others, frame.car, look);
-      if (onboard) updateWheel(frame, moving, tuning);
       shade.update(frame.car, onboard);
       car.root.visible = onboard;
       rain?.update(frame, moving, circuit.open(frame.car));

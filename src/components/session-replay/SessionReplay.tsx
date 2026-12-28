@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useEffectEvent,
@@ -6,6 +7,7 @@ import {
   useMemo,
   useState,
   useRef,
+  type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import { useSearchParams, useLocation } from "react-router-dom";
@@ -75,6 +77,11 @@ const NO_CARS: FieldCar[] = [];
 /** The arrows' step in seconds and how fast they glide, alone and with Shift. */
 const FINE: readonly [stepS: number, boost: number] = [0.1, 1];
 const FAST: typeof FINE = [5, 4];
+/** How many times a second of the race the lists take the running order while
+ * it plays. The picture's own tags and HUD take every frame's. */
+const LISTS_HZ = 4;
+/** And the small map: its cars move half a pixel in that time. */
+const MAP_HZ = 12;
 
 function stamp(t: number) {
   const n = Math.max(0, Math.round(t * 100));
@@ -251,6 +258,17 @@ function Player({
     loop,
     restartS: replayFrom,
   });
+  const moving = clock.playing || clock.gliding;
+  // While laps load the picture stands still, so what is about it is exact.
+  const running = moving && !!live;
+  const listed = useMemo(
+    () => board,
+    [index, running ? Math.floor(shownS * LISTS_HZ) : board],
+  );
+  const mapped = useMemo(
+    () => cars,
+    [onScreen, running ? Math.floor(shownS * MAP_HZ) : cars],
+  );
   const available =
     hasCockpit(getTrackId(manifest.trackName)) && manifest.position !== false;
   const inMap = mapView || !available || failedScene;
@@ -341,6 +359,7 @@ function Player({
     if (pending) leaveReview();
     clock.seek(t);
   }
+  const nudge = (byS: number) => seek(atS + byS);
   const press: typeof clock.press = (...how) => {
     if (pending) leaveReview();
     clock.press(...how);
@@ -381,7 +400,7 @@ function Player({
   };
   // Replace a paused address, never push a history entry per camera or tick.
   useEffect(() => {
-    if (clock.playing || clock.gliding || pending || !tracks || warning) return;
+    if (moving || pending || !tracks || warning) return;
     const timer = setTimeout(() => {
       const next = new URL(link()).searchParams;
       if (next.toString() !== params.toString())
@@ -392,18 +411,7 @@ function Player({
         });
     }, 300);
     return () => clearTimeout(timer);
-  }, [
-    atS,
-    driver,
-    shot,
-    inMap,
-    mark,
-    clock.playing,
-    clock.gliding,
-    pending,
-    tracks,
-    warning,
-  ]);
+  }, [atS, driver, shot, inMap, mark, moving, pending, tracks, warning]);
   const key = useEffectEvent((e: KeyboardEvent) => {
     if (
       e.altKey ||
@@ -485,42 +493,60 @@ function Player({
       window.removeEventListener("keyup", keyUp, true);
     };
   }, []);
-  const controls = (
-    <div className="flex min-w-0 flex-wrap items-center gap-2 lg:gap-3">
-      <DriverPicker
-        driver={driver}
-        board={board}
-        race={race}
-        select={(id) => select(byIndex(id)!)}
-        className="max-lg:flex-1"
-      />
-      <ReplayLapPicker
-        rows={laps}
-        current={currentLap?.lap.lapNumber}
-        race={race}
-        seek={seekLap}
-      />
-      <div className="ml-auto">
-        {available && !inMap && (
-          <Button
-            size="icon"
-            variant="ghost"
-            title="Driver labels"
-            aria-label="Driver labels"
-            aria-pressed={labels}
-            className="aria-pressed:text-tone-100"
-            onClick={() => setLabels(!labels)}
-          >
-            <Tags className="size-4" />
-          </Button>
-        )}
+  // The menus and buttons are rendered again only when they change. Every frame,
+  // they took longer than the rest of the page. So they act on what is latest
+  // when they are pressed, not on what was there when they were rendered.
+  const latest = useRef({ clock, link, press, seekLap, nudge });
+  useLayoutEffect(() => {
+    latest.current = { clock, link, press, seekLap, nudge };
+  });
+  const lapNumber = currentLap?.lap.lapNumber;
+  const controls = useMemo(
+    () => (
+      <div className="flex min-w-0 flex-wrap items-center gap-2 lg:gap-3">
+        <DriverPicker
+          driver={driver}
+          board={listed}
+          race={race}
+          select={(id) => select(byIndex(id)!)}
+          className="max-lg:flex-1"
+        />
+        <ReplayLapPicker
+          rows={laps}
+          current={lapNumber}
+          race={race}
+          seek={(n) => latest.current.seekLap(n)}
+        />
+        <div className="ml-auto">
+          {available && !inMap && (
+            <Button
+              size="icon"
+              variant="ghost"
+              title="Driver labels"
+              aria-label="Driver labels"
+              aria-pressed={labels}
+              className="aria-pressed:text-tone-100"
+              onClick={() => setLabels(!labels)}
+            >
+              <Tags className="size-4" />
+            </Button>
+          )}
+        </div>
+        <CopyButton
+          getText={() => latest.current.link()}
+          label="Copy link to this moment"
+          className="text-tone-400"
+        />
       </div>
-      <CopyButton
-        getText={link}
-        label="Copy link to this moment"
-        className="text-tone-400"
-      />
-    </div>
+    ),
+    [driver, listed, race, select, laps, lapNumber, available, inMap, labels],
+  );
+  const cameraMenu = useMemo(
+    () =>
+      available && (
+        <ReplayCameraControls view={shot} map={inMap} choose={chooseCamera} />
+      ),
+    [available, shot, inMap],
   );
   const showRail = drivers.length > 1 || moments.length > 0;
   return (
@@ -540,7 +566,8 @@ function Player({
                 positions={positions}
                 shot={shot}
                 setShot={setShot}
-                moving={clock.playing || clock.gliding}
+                moving={moving}
+                waiting={!live}
                 select={select}
                 onFailure={failScene}
                 onDrawn={setDrawn}
@@ -568,7 +595,7 @@ function Player({
               >
                 <FieldMap
                   geometry={geometry}
-                  cars={cars}
+                  cars={mapped}
                   focus={onScreen.index}
                   mini
                 />
@@ -622,13 +649,7 @@ function Player({
                 outside={inMap || camera !== "onboard"}
               />
             )}
-            {available && (
-              <ReplayCameraControls
-                view={shot}
-                map={inMap}
-                choose={chooseCamera}
-              />
-            )}
+            {cameraMenu}
             <CircuitLoader
               geometry={geometry}
               done={!!shown && (inMap || mapFallback || drawn)}
@@ -719,81 +740,14 @@ function Player({
             moments={moments}
           />
           <div className="flex flex-wrap items-center gap-x-1 gap-y-1 sm:gap-x-2">
-            <div className="[&_button]:h-9 [&_svg]:size-4 [&>div>button]:w-9">
-              <PlaybackControls
-                playback={clock}
-                playLabel="Play session"
-                speedPicker={
-                  <PillSelect
-                    ariaLabel="Playback speed"
-                    value={clock.speed}
-                    trigger={{
-                      className:
-                        "h-9 w-14 rounded-lg text-xs font-medium text-tone-200 hover:bg-tone-800",
-                      children: `${clock.speed}×`,
-                    }}
-                    options={clock.rates.map((v) => ({
-                      label: v + "×",
-                      value: v,
-                    }))}
-                    onChange={(v) =>
-                      clock.setSpeed(
-                        clock.rates.find((r) => String(r) === v) ?? 1,
-                      )
-                    }
-                  />
-                }
-              />
-            </div>
-            {(
-              [
-                [-1, FAST, Rewind],
-                [-1, FINE, ChevronLeft],
-                [1, FINE, ChevronRight],
-                [1, FAST, FastForward],
-              ] as const
-            ).map(([way, pace, Icon]) => {
-              const [step] = pace;
-              const label = `${way < 0 ? "Back" : "Forward"} ${step} s`;
-              const keys = `${pace === FAST ? "⇧" : ""}${way < 0 ? "←" : "→"}`;
-              return (
-                <Button
-                  key={way * step}
-                  size="icon"
-                  variant="ghost"
-                  className={cn(
-                    "touch-none text-tone-400 select-none",
-                    step > 1 && "max-sm:hidden",
-                  )}
-                  title={`${label} (${keys}) · Hold to ${way < 0 ? "rewind" : "fast-forward"}`}
-                  aria-label={label}
-                  onPointerDown={(e) => {
-                    if (e.button) return;
-                    e.currentTarget.setPointerCapture(e.pointerId);
-                    press(way, ...pace);
-                  }}
-                  onLostPointerCapture={() => clock.release(way)}
-                  onContextMenu={(e) => e.preventDefault()}
-                  // A pointer's own click has already stepped.
-                  onClick={(e) => {
-                    if (!e.detail) seek(atS + way * step);
-                  }}
-                >
-                  <Icon className="size-4" />
-                </Button>
-              );
-            })}
-            <Button
-              size="icon"
-              variant="ghost"
-              aria-pressed={loop}
-              title="Loop playback"
-              aria-label="Loop playback"
-              className="aria-pressed:text-active"
-              onClick={() => setLoop(!loop)}
-            >
-              <Repeat className="size-4" />
-            </Button>
+            <Transport
+              playing={clock.playing}
+              speed={clock.speed}
+              rates={clock.rates}
+              loop={loop}
+              setLoop={setLoop}
+              latest={latest}
+            />
             <span className="ml-auto text-xs tabular-nums text-tone-400">
               <span className="font-medium text-tone-100">{stamp(atS)}</span> /{" "}
               {stamp(to)}
@@ -827,12 +781,118 @@ function Player({
           jump={jump}
           driver={driver}
           select={select}
-          board={board}
+          board={listed}
         />
       )}
     </div>
   );
 }
+
+type Clock = ReturnType<typeof useReplayTransport>;
+
+/** The buttons that play, step and loop. */
+const Transport = memo(function Transport({
+  playing,
+  speed,
+  rates,
+  loop,
+  setLoop,
+  latest,
+}: Pick<Clock, "playing" | "speed" | "rates"> & {
+  loop: boolean;
+  setLoop: (loop: boolean) => void;
+  latest: RefObject<{
+    clock: Clock;
+    press: Clock["press"];
+    nudge: (byS: number) => void;
+  }>;
+}) {
+  return (
+    <>
+      <div className="[&_button]:h-9 [&_svg]:size-4 [&>div>button]:w-9">
+        <PlaybackControls
+          playback={{
+            playing,
+            speed,
+            toggle: () => latest.current.clock.toggle(),
+            restart: () => latest.current.clock.restart(),
+            cycleSpeed: () => latest.current.clock.cycleSpeed(),
+          }}
+          playLabel="Play session"
+          speedPicker={
+            <PillSelect
+              ariaLabel="Playback speed"
+              value={speed}
+              trigger={{
+                className:
+                  "h-9 w-14 rounded-lg text-xs font-medium text-tone-200 hover:bg-tone-800",
+                children: `${speed}×`,
+              }}
+              options={rates.map((v) => ({
+                label: v + "×",
+                value: v,
+              }))}
+              onChange={(v) =>
+                latest.current.clock.setSpeed(
+                  rates.find((r) => String(r) === v) ?? 1,
+                )
+              }
+            />
+          }
+        />
+      </div>
+      {(
+        [
+          [-1, FAST, Rewind],
+          [-1, FINE, ChevronLeft],
+          [1, FINE, ChevronRight],
+          [1, FAST, FastForward],
+        ] as const
+      ).map(([way, pace, Icon]) => {
+        const [step] = pace;
+        const label = `${way < 0 ? "Back" : "Forward"} ${step} s`;
+        const keys = `${pace === FAST ? "⇧" : ""}${way < 0 ? "←" : "→"}`;
+        return (
+          <Button
+            key={way * step}
+            size="icon"
+            variant="ghost"
+            className={cn(
+              "touch-none text-tone-400 select-none",
+              step > 1 && "max-sm:hidden",
+            )}
+            title={`${label} (${keys}) · Hold to ${way < 0 ? "rewind" : "fast-forward"}`}
+            aria-label={label}
+            onPointerDown={(e) => {
+              if (e.button) return;
+              e.currentTarget.setPointerCapture(e.pointerId);
+              latest.current.press(way, ...pace);
+            }}
+            onLostPointerCapture={() => latest.current.clock.release(way)}
+            onContextMenu={(e) => e.preventDefault()}
+            // A pointer's own click has already stepped.
+            onClick={(e) => {
+              if (!e.detail) latest.current.nudge(way * step);
+            }}
+          >
+            <Icon className="size-4" />
+          </Button>
+        );
+      })}
+      <Button
+        size="icon"
+        variant="ghost"
+        aria-pressed={loop}
+        title="Loop playback"
+        aria-label="Loop playback"
+        className="aria-pressed:text-active"
+        onClick={() => setLoop(!loop)}
+      >
+        <Repeat className="size-4" />
+      </Button>
+    </>
+  );
+});
 
 function Scrubber({
   start,
@@ -851,23 +911,20 @@ function Scrubber({
   driver: ReplayDriver;
   moments: ReplayMoment[];
 }) {
-  const position = (t: number) => `${(100 * (t - start)) / (end - start)}%`;
-  const ticks = useMemo(
-    () =>
+  // To a tenth of a pixel or so. Over a race the playhead takes a quarter of a
+  // second to get that far, and until then there is nothing to lay out again.
+  const position = (t: number) =>
+    `${((100 * (t - start)) / (end - start)).toFixed(2)}%`;
+  // Laps and contacts, which stay put while the playhead moves.
+  const marks = useMemo(() => {
+    const ticks =
       mark !== null
         ? [mark]
         : moments
             .filter((m) => m.event["message-type"] === "COLLISION")
-            .map((m) => m.atS),
-    [mark, moments],
-  );
-  return (
-    <div className="relative flex h-8 items-center rounded-md focus-within:ring-1 focus-within:ring-tone-500">
-      <div className="pointer-events-none absolute inset-x-1.5 h-1 rounded-full bg-tone-700">
-        <div
-          className="h-full rounded-full bg-tone-200"
-          style={{ width: position(atS) }}
-        />
+            .map((m) => m.atS);
+    return (
+      <>
         {mark === null &&
           driver.laps
             .slice(1)
@@ -889,6 +946,17 @@ function Scrubber({
               />
             ),
         )}
+      </>
+    );
+  }, [mark, moments, driver, start, end]);
+  return (
+    <div className="relative flex h-8 items-center rounded-md focus-within:ring-1 focus-within:ring-tone-500">
+      <div className="pointer-events-none absolute inset-x-1.5 h-1 rounded-full bg-tone-700">
+        <div
+          className="h-full rounded-full bg-tone-200"
+          style={{ width: position(atS) }}
+        />
+        {marks}
         <span
           className="absolute top-1/2 size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-tone-50 ring-2 ring-tone-900"
           style={{ left: position(atS) }}

@@ -1,102 +1,40 @@
-import type { FieldCar } from "../../analysis/sessionReplay";
+import { memo, useCallback } from "react";
+import type { FieldCar, ReplayDriver } from "../../analysis/sessionReplay";
 import { isBoost } from "../../analysis/lapEnergy";
 import { CHART_THEME, ERS_MODE_COLORS } from "../../constants/colors";
-import { cn } from "../../utils/cn";
 import { TyreMark } from "../ui/TyreMark";
-import type { CarTag } from "../lap-telemetry/cockpit/replay";
+import type { PlacedTag } from "./tagLayout";
 
-/** Close enough to read what the driver is doing, metres. A tag that shows it
- * keeps it a little longer, so it never flickers at the edge. */
-const CLOSE_M = 45;
-const KEEP_M = 52;
-/** Room between a tag and the car it names, px. */
-const STEM = 10;
-/** The most a tag climbs to clear another, px. */
-const CLIMB = 74;
-/** Views narrower than this have room for names alone, px. */
-const ROOMY_PX = 600;
-
-export type Box = { left: number; right: number; top: number; bottom: number };
-
-/**
- * Places the tags for a frame by moving their elements, as they follow the
- * cars at the screen's own rate. The nearest car chooses first. The others
- * climb clear of it on their stems, then give up their telemetry, then go.
- */
+/** Moves the tags' elements to where `tagLayout` put them, as they follow the
+ * cars at the screen's own rate. */
 export function placeTags(
   tags: ReadonlyMap<number, HTMLElement>,
-  points: readonly CarTag[],
-  view: {
-    width: number;
-    height: number;
-    overhead: boolean;
-    /** What lies over the scene already: the camera buttons and the map. */
-    taken: readonly Box[];
-  },
+  placed: readonly PlacedTag[],
 ) {
-  const placed: Box[] = [...view.taken];
   const shown = new Set<number>();
-  for (const { index, x, y, awayM } of [...points].sort(
-    (a, b) => a.awayM - b.awayM,
-  )) {
+  for (const {
+    index,
+    x,
+    y,
+    scale,
+    stem,
+    lean,
+    full,
+    opacity,
+    awayM,
+  } of placed) {
     const tag = tags.get(index);
     if (!tag) continue;
-    const at = x * view.width;
-    // From overhead the point is the driver's helmet: tags stand off the nose.
-    const foot = y * view.height - (view.overhead ? view.height * 0.12 : 0);
-    // Far cars are named smaller, like everything else about them.
-    const scale = 1 - 0.22 * Math.min(1, Math.max(0, (awayM - 30) / 130));
-    const wasFull = !tag.hidden && tag.dataset.full === "true";
-    const close =
-      view.width >= ROOMY_PX && awayM < (wasFull ? KEEP_M : CLOSE_M);
-    for (const full of close ? [true, false] : [false]) {
-      const width = (full ? 148 : 116) * scale,
-        height = (full ? 42 : 21) * scale;
-      let bottom = foot - STEM * scale;
-      let left = at - width / 2;
-      // Beside the view's edge, its buttons or its map a tag leans off its
-      // stem, while the stem still reaches it.
-      left = Math.min(Math.max(left, 6), view.width - 6 - width);
-      for (const box of view.taken)
-        if (
-          left < box.right + 5 &&
-          left + width > box.left - 5 &&
-          bottom > box.top - 5 &&
-          bottom - height < box.bottom + 5
-        )
-          left =
-            at < (box.left + box.right) / 2
-              ? box.left - 5 - width
-              : box.right + 5;
-      const lean = at - (left + width / 2);
-      if (Math.abs(lean) > width * 0.44) continue;
-      const right = left + width;
-      for (let pass = 0; pass < placed.length; pass++) {
-        const hit = placed.find(
-          (box) =>
-            left < box.right + 4 &&
-            right > box.left - 4 &&
-            bottom > box.top - 4 &&
-            bottom - height < box.bottom + 4,
-        );
-        if (!hit) break;
-        bottom = hit.top - 5;
-      }
-      const climbed = foot - STEM * scale - bottom;
-      if (climbed > CLIMB || bottom - height < 6) continue;
-      placed.push({ left, right, top: bottom - height, bottom });
-      shown.add(index);
-      tag.dataset.full = String(full);
-      tag.style.transform = `translate(${(at - lean).toFixed(1)}px, ${bottom.toFixed(1)}px) translate(-50%, -100%) scale(${scale.toFixed(3)})`;
-      tag.style.setProperty(
-        "--stem",
-        `${((foot - bottom) / scale - 1).toFixed(1)}px`,
-      );
-      tag.style.setProperty("--lean", `${(lean / scale).toFixed(1)}px`);
-      // The nearest stands over the rest, as its car does.
-      tag.style.zIndex = String(Math.round(200 - awayM));
-      break;
-    }
+    shown.add(index);
+    if (tag.dataset.full !== String(full)) tag.dataset.full = String(full);
+    tag.style.opacity = opacity.toFixed(2);
+    tag.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%) scale(${scale.toFixed(3)})`;
+    // Its stem down to the car. Only transforms: a new height or variable for
+    // every tag has the browser lay them all out again each frame.
+    (tag.lastElementChild as HTMLElement).style.transform =
+      `translateX(${(lean / scale).toFixed(1)}px) scaleY(${Math.max(0, stem / scale - 1).toFixed(1)})`;
+    // The nearest stands over the rest, as its car does.
+    tag.style.zIndex = String(Math.round(200 - awayM));
   }
   for (const [index, tag] of tags) tag.hidden = !shown.has(index);
 }
@@ -148,33 +86,39 @@ function Charge({ battery, mode }: { battery: number; mode?: number }) {
 }
 
 /** A car's name over it, and close up what its driver is doing. */
-export function ReplayTag({
+export const ReplayTag = memo(function ReplayTag({
+  driver,
+  compound,
   car,
-  name,
-  color,
   position,
   select,
-  ref,
+  tags,
 }: {
+  driver: ReplayDriver;
+  compound?: string;
+  /** What it is doing, only where that can show: it changes every frame. */
   car?: FieldCar;
-  name: string;
-  color: string;
   position?: number;
-  select: () => void;
-  ref: (el: HTMLButtonElement | null) => void;
+  select: (driver: ReplayDriver) => void;
+  /** Where it leaves its element for `placeTags`. */
+  tags: Map<number, HTMLElement>;
 }) {
+  const { index, name, color } = driver;
+  const ref = useCallback(
+    (el: HTMLButtonElement) => {
+      tags.set(index, el);
+      return () => void tags.delete(index);
+    },
+    [tags, index],
+  );
   return (
     <button
       type="button"
       ref={ref}
       hidden
-      onClick={select}
+      onClick={() => select(driver)}
       aria-label={`Follow ${name}`}
-      className={cn(
-        "replay-tag group absolute top-0 left-0 w-29 origin-bottom rounded-[5px] bg-zinc-950/80 text-left text-white tabular-nums shadow-[0_1px_4px_#0006] ring-1 ring-white/10 transition-colors ring-inset hover:bg-zinc-950 focus-visible:ring-white data-[full=true]:w-37",
-        // Its stem down to the car.
-        "after:absolute after:top-full after:left-[calc(50%+var(--lean))] after:h-(--stem) after:w-px after:bg-linear-to-b after:from-white/55 after:to-white/10",
-      )}
+      className="replay-tag group absolute top-0 left-0 w-29 origin-bottom rounded-[5px] bg-zinc-950/80 text-left text-white tabular-nums shadow-[0_1px_4px_#0006] ring-1 ring-white/10 transition-colors ring-inset hover:bg-zinc-950 focus-visible:ring-white data-[full=true]:w-37"
     >
       <span className="flex h-[21px] items-center gap-1.5 pr-1.5">
         <span
@@ -188,8 +132,8 @@ export function ReplayTag({
         <span className="min-w-0 flex-1 truncate text-2xs font-semibold">
           {name}
         </span>
-        {car?.compound && (
-          <TyreMark compound={car.compound} className="text-[8.5px]/none" />
+        {compound && (
+          <TyreMark compound={compound} className="text-[8.5px]/none" />
         )}
       </span>
       {car && (
@@ -206,6 +150,10 @@ export function ReplayTag({
           )}
         </span>
       )}
+      <span
+        aria-hidden
+        className="absolute top-full left-1/2 h-px w-px origin-top bg-linear-to-b from-white/55 to-white/10"
+      />
     </button>
   );
-}
+});

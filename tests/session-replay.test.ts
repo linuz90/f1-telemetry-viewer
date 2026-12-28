@@ -8,6 +8,7 @@ import {
   lapsInView,
   locateMoment,
   replayCache,
+  replayWindow,
   sampleField,
 } from "../src/analysis/sessionReplay";
 import {
@@ -619,6 +620,45 @@ test("a car prepared ahead is used again, whichever copy of its lap turns up", (
   const copy = { ...one, trace: { ...one.trace } };
   assert.equal(joinCar(recording, drivers[0], [two, copy], cache), ahead);
   assert.notEqual(joinCar(recording, drivers[0], [one], cache), ahead);
+});
+
+test("a window on the game's frames prepared ahead is used again", () => {
+  const recording = manifest("Race", [
+    [recordedLap(1, 60_000), recordedLap(2, 60_000)],
+    [recordedLap(1, 60_000)],
+  ]);
+  const { drivers } = indexReplay(
+    session("Race", [driver(0, [60_000, 60_000]), driver(1, [60_000])]),
+    recording,
+  );
+  const frames = Array.from({ length: 200 }, (_, i) => 100 + i);
+  const lap = (car: number, n: number) => ({
+    ...drivers[car].laps[n],
+    trace: framedTrace(frames, 1000, frames, 4),
+  });
+  const [own, next, other] = [lap(0, 0), lap(0, 1), lap(1, 0)];
+  const flashbacks: number[] = [];
+  const cache = replayCache();
+  const span = () => [1, 3] as const;
+  const build = (laps: (typeof own)[], nearS: number) =>
+    buildReplayWindow(recording, drivers, laps, nearS, flashbacks, cache, span);
+  const ahead = replayWindow(
+    recording,
+    drivers,
+    [own, other],
+    2,
+    flashbacks,
+    cache,
+    span,
+  );
+  const first = ahead(drivers[0]);
+  assert.ok(first.timeline?.frames);
+  const copy = { ...own, trace: { ...own.trace } };
+  assert.equal(build([copy, other], 2)[0], first);
+  // Another lap can change the clock every car is read against.
+  assert.notEqual(build([own, next, other], 2)[0], first);
+  assert.notEqual(build([own, other], 2.5)[0], first);
+  assert.equal(build([own, other], 2)[0], first, "still there on the way back");
 });
 
 test("rewinding over a lap line finds the car as it was left", () => {

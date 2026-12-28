@@ -8,7 +8,7 @@ import type {
 } from "../utils/lapRecording/types";
 import {
   buildReplayWindow,
-  joinCar,
+  replayWindow,
   joins,
   replayCache,
   indexReplay,
@@ -159,6 +159,14 @@ export function useSessionReplay(
     () => [...new Set([...needed, ...around(start)])],
     [needed, around, start],
   );
+  /** The seconds of each car a window decodes. */
+  const spanFrom = useMemo(
+    () => (from: number) => (d: ReplayDriver) =>
+      inHud(d)
+        ? ([from - HUD_BACK_S, from + WINDOW_S + HUD_AHEAD_S] as const)
+        : ([from - 1, from + WINDOW_S + 1] as const),
+    [inHud],
+  );
   const options = useMemo(
     () => (l: (typeof laps)[number]) => ({
       ...lapTraceQueryOptions(
@@ -186,18 +194,13 @@ export function useSessionReplay(
       start + WINDOW_S / 2,
       index.flashbacks,
       cache,
-      pending
-        ? undefined
-        : (d) =>
-            inHud(d)
-              ? [start - HUD_BACK_S, start + WINDOW_S + HUD_AHEAD_S]
-              : [start - 1, start + WINDOW_S + 1],
+      pending ? undefined : spanFrom(start),
     );
   }, [
     traces,
     laps,
     needed,
-    inHud,
+    spanFrom,
     manifest,
     field,
     start,
@@ -222,7 +225,6 @@ export function useSessionReplay(
     ),
     combine: nothing,
   });
-  const whole = !result?.some((track) => track.timeline?.frames);
   useEffect(() => {
     // What is on screen comes first.
     if (!ready) return;
@@ -245,16 +247,24 @@ export function useSessionReplay(
         const inView = lapsInView(field, from, from + WINDOW_S);
         const coming = [...new Set([...inView, ...around(from)])];
         await load([...coming]);
-        // One car between two frames, or the whole field joins at once as it
-        // starts a lap and the picture stands still.
-        for (const d of whole ? field : []) {
+        if (stop) return;
+        const track = replayWindow(
+          manifest,
+          field,
+          fitting(coming, inView, (l) =>
+            client.getQueryData<LapTrace>(options(l).queryKey),
+          ),
+          from + WINDOW_S / 2,
+          index.flashbacks,
+          cache,
+          spanFrom(from),
+        );
+        // One car between two frames, or the whole field is worked out at once
+        // as playback gets there, and the picture stands still.
+        for (const d of field) {
           await new Promise((resolve) => setTimeout(resolve, 40));
           if (stop) return;
-          const own = coming.filter((l) => l.driver.index === d.index);
-          const loaded = fitting(own, inView, (l) =>
-            client.getQueryData<LapTrace>(options(l).queryKey),
-          );
-          joinCar(manifest, d, loaded, cache);
+          track(d);
         }
       }
       await load([...near]);
@@ -269,10 +279,11 @@ export function useSessionReplay(
     start,
     near,
     ready,
-    whole,
     around,
+    spanFrom,
     options,
     manifest,
+    index,
     cache,
   ]);
   return {
