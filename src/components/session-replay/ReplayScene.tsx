@@ -1,9 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import {
+  memo,
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   type Dispatch,
   type SetStateAction,
 } from "react";
@@ -31,9 +33,10 @@ import { path } from "../lap-telemetry/RoadMapLayers";
 import type { createReplayRenderer } from "../lap-telemetry/cockpit/replay";
 import { preset, type ReplayView } from "../lap-telemetry/cockpit/replayCamera";
 import { useCameraGestures } from "./ReplayCameraControls";
-import { placeTags, ReplayTag, type Box } from "./ReplayTags";
+import { placeTags, ReplayTag } from "./ReplayTags";
+import { KEEP_M, tagLayout, type Box } from "./tagLayout";
 
-export function FieldMap({
+export const FieldMap = memo(function FieldMap({
   geometry,
   cars,
   focus,
@@ -93,7 +96,7 @@ export function FieldMap({
       )}
     </svg>
   );
-}
+});
 
 /** A recorded lap in the drawn road's own frame. */
 function drivenPass(
@@ -237,14 +240,19 @@ export function ReplayScene({
   const { camera } = shot;
   useCameraGestures(canvas, camera, setShot);
   const view = useRef<View | null>(null);
-  const tags = useRef(new Map<number, HTMLButtonElement>());
+  const [tags] = useState(() => new Map<number, HTMLElement>());
+  const [layTags] = useState(tagLayout);
+  const tagged = useRef<{ index?: number; camera?: string }>({});
   const taken = useRef<Box[]>([]);
-  // Measured when the layout can have changed, never while the cars move.
+  const size = useRef({ width: 0, height: 0 });
+  // Measured when the layout can have changed, never while the cars move:
+  // asking for a size right after React's changes lays the page out twice.
   const over = () =>
     canvas.current!.parentElement!.querySelectorAll("[data-over-scene]");
   function measure() {
     const el = canvas.current!;
     const view = el.getBoundingClientRect();
+    size.current = { width: el.clientWidth, height: el.clientHeight };
     taken.current = [...over()].map((part) => {
       const { left, right, top, bottom } = part.getBoundingClientRect();
       return {
@@ -278,13 +286,23 @@ export function ReplayScene({
       );
       // The HUD and the map come and go with the car they are about.
       if (over().length !== taken.current.length) measure();
-      const { clientWidth: width, clientHeight: height } = canvas.current!;
-      placeTags(tags.current, labels ? points : [], {
-        width,
-        height,
-        overhead: shot.camera === "overhead",
-        taken: taken.current,
-      });
+      // Seen from another car or camera, the tags start over.
+      const { index, camera } = tagged.current;
+      const same = index === driver.index && camera === shot.camera;
+      tagged.current = { index: driver.index, camera: shot.camera };
+      placeTags(
+        tags,
+        layTags(
+          labels ? points : [],
+          {
+            ...size.current,
+            overhead: shot.camera === "overhead",
+            taken: taken.current,
+          },
+          performance.now(),
+          moving && same,
+        ),
+      );
       onDrawn(true);
     } catch (error) {
       console.error("The replay scene failed to draw", error);
@@ -408,6 +426,7 @@ export function ReplayScene({
       onDrawn(false);
     };
   }, [data, isError, layout, manifest]);
+  const followed = cars.find((c) => c.index === driver.index);
   return (
     <>
       <canvas
@@ -426,20 +445,24 @@ export function ReplayScene({
         aria-label={`${camera} camera following ${driver.name}`}
       />
       <div className="pointer-events-none absolute inset-0 isolate overflow-hidden *:pointer-events-auto">
-        {(labels ? drivers : []).map((d) => (
-          <ReplayTag
-            key={d.index}
-            ref={(el) => {
-              if (el) tags.current.set(d.index, el);
-              else tags.current.delete(d.index);
-            }}
-            car={cars.find((c) => c.index === d.index)}
-            name={d.name}
-            color={d.color}
-            position={positions?.get(d.index)}
-            select={() => select(d)}
-          />
-        ))}
+        {(labels ? drivers : []).map((d) => {
+          const car = cars.find((c) => c.index === d.index);
+          const near =
+            car &&
+            followed &&
+            Math.hypot(car.x - followed.x, car.z - followed.z) < KEEP_M + 5;
+          return (
+            <ReplayTag
+              key={d.index}
+              driver={d}
+              compound={car?.compound}
+              car={near ? car : undefined}
+              position={positions?.get(d.index)}
+              select={select}
+              tags={tags}
+            />
+          );
+        })}
       </div>
     </>
   );

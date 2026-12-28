@@ -101,7 +101,7 @@ const Events = memo(function Events({
 });
 
 type Filter = "COLLISION" | "OVERTAKE" | "field";
-export function ReplayRail({
+export const ReplayRail = memo(function ReplayRail({
   index,
   selected,
   jump,
@@ -247,4 +247,4 @@ export function ReplayRail({
       )}
     </aside>
   );
-}
+});

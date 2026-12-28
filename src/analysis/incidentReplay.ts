@@ -436,24 +436,38 @@ export function recordedAround(
  */
 export function buildFrameTimelines(
   cars: readonly (readonly RawLap[])[],
-  incident: {
-    eventFrame: number;
-    /** A full session has one car's lap timer as a shared time base. */
-    clock?: { frames: number[]; seconds: number[] };
-    /** Raw laps can be minutes long. Decode only the needed part of them. */
-    span?: (car: number) => readonly [number, number];
-    /** Frames of the save's `FLASHBACK` messages. */
-    flashbackFrames: readonly number[];
-    trackLengthM: number;
-    /** The battery's size, for its charge. */
-    ersMaxCapacityJ?: number;
-  },
+  incident: FramedIncident,
 ): (CarTimeline | null)[] {
+  const timeline = frameTimelines(cars, incident);
+  return cars.map((_, car) => timeline?.(car) ?? null);
+}
+
+interface FramedIncident {
+  eventFrame: number;
+  /** A full session has one car's lap timer as a shared time base. */
+  clock?: { frames: number[]; seconds: number[] };
+  /** Raw laps can be minutes long. Decode only the needed part of them. */
+  span?: (car: number) => readonly [number, number];
+  /** Frames of the save's `FLASHBACK` messages. */
+  flashbackFrames: readonly number[];
+  trackLengthM: number;
+  /** The battery's size, for its charge. */
+  ersMaxCapacityJ?: number;
+}
+
+/**
+ * The same, one car at a time, for a replay that must not stop to decode the
+ * whole field. Null when the recording can't say how long a frame is.
+ */
+export function frameTimelines(
+  cars: readonly (readonly RawLap[])[],
+  incident: FramedIncident,
+): ((car: number) => CarTimeline | null) | null {
   const { eventFrame, flashbackFrames, trackLengthM } = incident;
   const capacityJ = ersCapacityJ(incident);
   const allLaps = cars.flat();
   const frameMs = msPerFrame(allLaps, eventFrame);
-  if (frameMs === undefined) return cars.map(() => null);
+  if (frameMs === undefined) return null;
 
   // From the last frame kept before each flashback, over every car, to the
   // frame after its message, where driving resumes: a later first sample is
@@ -491,9 +505,9 @@ export function buildFrameTimelines(
     );
   };
 
-  return cars.map((laps, car) => {
+  return (car) => {
     const samples: { lapNumber: number; trace: LapTrace; index: number }[] = [];
-    for (const { lapNumber, trace } of [...laps].sort(
+    for (const { lapNumber, trace } of [...cars[car]].sort(
       (a, b) => a.lapNumber - b.lapNumber,
     )) {
       const ids = trace.frame_id;
@@ -521,11 +535,14 @@ export function buildFrameTimelines(
           samples.push({ lapNumber, trace, index });
     }
     if (samples.length < 2) return null;
-    const raw = (name: string) =>
-      Float64Array.from(
-        samples,
-        ({ trace, index }) => trace[name]?.[index] ?? Number.NaN,
-      );
+    const raw = (name: string) => {
+      const values = new Float64Array(samples.length);
+      for (let i = 0; i < samples.length; i++) {
+        const { trace, index } = samples[i];
+        values[i] = trace[name]?.[index] ?? Number.NaN;
+      }
+      return values;
+    };
     const channel = (name: string) => {
       const values = raw(name);
       fillGaps(values);
@@ -578,7 +595,7 @@ export function buildFrameTimelines(
         ? channel("ers.deploy_mode")
         : undefined,
     };
-  });
+  };
 }
 
 export interface CarState {

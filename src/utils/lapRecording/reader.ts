@@ -739,12 +739,16 @@ export function stringifyLapTrace(trace: LapTrace): string {
 export function parseLapTrace(
   json: Readonly<Record<string, readonly (number | null)[]>>,
 ): LapTrace {
-  return Object.fromEntries(
-    LAP_CHANNELS.flatMap((key) => {
-      const values = json[key];
-      return values ? [[key, Float32Array.from(values, (v) => v ?? NaN)]] : [];
-    }),
-  );
+  const trace: Record<string, Float32Array> = {};
+  for (const key of LAP_CHANNELS) {
+    const values = json[key];
+    if (!values) continue;
+    // A replay loads a lap per car while it plays, and `Float32Array.from`
+    // with a mapper is some ten times slower: enough to drop a frame.
+    const read = (trace[key] = new Float32Array(values.length));
+    for (let i = 0; i < values.length; i++) read[i] = values[i] ?? NaN;
+  }
+  return trace;
 }
 
 /** Compact per-recording row: each driver's best lap plus any faster partial one. */

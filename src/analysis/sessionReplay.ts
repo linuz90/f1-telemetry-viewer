@@ -18,8 +18,8 @@ import {
 import {
   MAX_FRAME_GAP_S,
   buildCarTimeline,
-  buildFrameTimelines,
   carStateAt,
+  frameTimelines,
   passageNear,
   passOnTrack,
   prepareReplayLap,
@@ -269,11 +269,16 @@ function frameClock(byCar: LoadedLap[][], nearS: number, player?: number) {
 }
 
 /** What one window worked out that the next can use again: each lap prepared,
- * and each car's last three tracks with the laps they were joined from. */
+ * each car's last three tracks with the laps they were joined from, and the
+ * last windows on the game's frames with all that went into them. */
 export const replayCache = () => ({
   laps: new WeakMap<object, PreparedLap | null>(),
   cars: new Map<number, { traces: object[]; track: ReplayTrack }[]>(),
+  windows: [] as { from: unknown[]; cars: Map<string, ReplayTrack> }[],
 });
+/** The window on screen, the ones either side, and the one before those: it is
+ * still in reach when playback moves on, until the next is ready. */
+const WINDOWS_KEPT = 4;
 /** Tells one lap's trace from another's. The query cache can hand out a copy
  * of the object that holds the arrays, but never of the arrays. */
 const traceKey = (trace: LapTrace): object => trace.lap_distance ?? trace;
@@ -367,7 +372,12 @@ export function joinCar(
   return track;
 }
 
-export function buildReplayWindow(
+/**
+ * The field around `nearS`, one car at a time: the whole of it takes longer
+ * than a frame, so playback works out the next window between frames. Asked
+ * again for the same laps, a car comes straight from `cache`.
+ */
+export function replayWindow(
   manifest: LapRecordingManifest,
   drivers: ReplayDriver[],
   laps: LoadedLap[],
@@ -376,7 +386,7 @@ export function buildReplayWindow(
   cache = replayCache(),
   /** The seconds to decode, which can differ by car. */
   span?: (driver: ReplayDriver) => readonly [number, number],
-) {
+): (driver: ReplayDriver) => ReplayTrack {
   const byCar = drivers.map((driver) =>
     laps
       .filter((l) => l.driver.index === driver.index)
@@ -385,8 +395,9 @@ export function buildReplayWindow(
   const anchor =
     laps.every((l) => l.trace.frame_id) &&
     frameClock(byCar, nearS, manifest.playerIndex);
-  if (anchor) {
-    const timelines = buildFrameTimelines(
+  const timeline =
+    anchor &&
+    frameTimelines(
       byCar.map((group) =>
         group.map((l) => ({ lapNumber: l.lap.lapNumber, trace: l.trace })),
       ),
@@ -399,13 +410,67 @@ export function buildReplayWindow(
         ersMaxCapacityJ: manifest.ersMaxCapacityJ,
       },
     );
-    if (timelines.some(Boolean)) {
-      return drivers.map((driver, i) =>
-        fieldTrack(manifest, driver, timelines[i], byCar[i]),
-      );
+  if (!timeline)
+    return (driver) =>
+      joinCar(manifest, driver, byCar[drivers.indexOf(driver)], cache);
+  // Every lap has a say in the clock the cars share, not only a car's own.
+  const from = [
+    manifest,
+    flashbacks,
+    nearS,
+    ...byCar.flat().map((l) => traceKey(l.trace)),
+  ];
+  const known = cache.windows.find(
+    (w) =>
+      w.from.length === from.length && from.every((x, k) => x === w.from[k]),
+  );
+  const window = known ?? { from, cars: new Map<string, ReplayTrack>() };
+  cache.windows = [window, ...cache.windows.filter((w) => w !== window)].slice(
+    0,
+    WINDOWS_KEPT,
+  );
+  return (driver) => {
+    const key = [driver.index, ...(span?.(driver) ?? [])].join();
+    let track = window.cars.get(key);
+    if (track?.driver !== driver) {
+      const car = drivers.indexOf(driver);
+      track = fieldTrack(manifest, driver, timeline(car), byCar[car]);
+      window.cars.set(key, track);
     }
-  }
-  return drivers.map((driver, i) => joinCar(manifest, driver, byCar[i], cache));
+    return track;
+  };
+}
+
+/** The whole field at once, for the window on screen. */
+export function buildReplayWindow(
+  manifest: LapRecordingManifest,
+  drivers: ReplayDriver[],
+  laps: LoadedLap[],
+  nearS: number,
+  flashbacks: number[],
+  cache = replayCache(),
+  span?: (driver: ReplayDriver) => readonly [number, number],
+) {
+  const car = replayWindow(
+    manifest,
+    drivers,
+    laps,
+    nearS,
+    flashbacks,
+    cache,
+    span,
+  );
+  const tracks = drivers.map(car);
+  if (tracks.some((track) => track.timeline)) return tracks;
+  // Frame numbers nobody can place in time leave each car its own lap clock.
+  return drivers.map((driver) =>
+    joinCar(
+      manifest,
+      driver,
+      laps.filter((l) => l.driver.index === driver.index),
+      cache,
+    ),
+  );
 }
 
 /** Refine the coarse lap-history jump once the actual cars have loaded. */
